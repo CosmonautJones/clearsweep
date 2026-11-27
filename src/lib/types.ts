@@ -1,16 +1,24 @@
 // Hand-written types mirroring supabase/migrations. Keep in sync with the schema.
 
-export type Role = "customer" | "crew";
+export type Role = "customer" | "crew" | "owner";
 export type JobStatus =
   | "open"
   | "accepted"
   | "in_progress"
   | "scope_adjustment_pending"
-  | "completed";
+  | "pending_review"
+  | "touch_up"
+  | "completed"
+  | "cancelled";
 export type BookingType =
-  | "pay_per_clean"
-  | "subscription_deep_baseline"
-  | "subscription_maintenance";
+  | "baseline_deep" // every new client's first clean (deep or move-out); sets the photo baseline
+  | "one_time" // any tier, after the baseline is set
+  | "subscription_maintenance" // plan member's recurring clean (standard tier, plan discount)
+  | "credit_deep"; // deep clean paid with a plan deep-clean credit
+export type Condition = "light" | "moderate" | "heavy";
+export type Flooring = "hardwood" | "vinyl" | "carpet" | "tile" | "stone";
+export type RoomType = "kitchen" | "bathroom" | "bedroom" | "living" | "other";
+export type PlanId = "essential" | "plus" | "premium";
 export type ServiceTier = "standard" | "deep" | "move_out";
 
 export interface Profile {
@@ -25,6 +33,12 @@ export interface Profile {
   baseline_job_id: string | null;
   crew_radius_miles: number;
   created_at: string;
+  subscription_plan: PlanId | null;
+  home_sqft: number | null;
+  home_bedrooms: number | null;
+  home_bathrooms: number | null;
+  home_flooring: Flooring[];
+  online: boolean;
 }
 
 export interface Job {
@@ -49,6 +63,27 @@ export interface Job {
   completed_at: string | null;
   created_at: string;
   updated_at: string;
+  hub_id: string | null;
+  distance_miles: number | null;
+  clean_subtotal: number;
+  travel_fee: number;
+  travel_fee_cleaner: number;
+  rush: boolean;
+  rush_fee: number;
+  deposit_amount: number;
+  sqft: number | null;
+  bedrooms: number | null;
+  bathrooms: number | null;
+  flooring: Flooring[];
+  condition: Condition | null;
+  labor_hours: number | null;
+  plan_id: PlanId | null;
+  quote: Quote | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  submitted_at: string | null;
+  approved_at: string | null;
+  auto_approve_at: string | null;
 }
 
 export interface JobRoom {
@@ -61,6 +96,28 @@ export interface JobRoom {
   crew_before_photo_url: string | null;
   crew_after_photo_url: string | null;
   is_completed: boolean;
+  created_at: string;
+  room_type: RoomType;
+  checkpoints: Checkpoint[];
+  /** Customer flagged this room for a touch-up during the walk-through. */
+  flagged: boolean;
+  flag_note: string | null;
+}
+
+export interface Checkpoint {
+  label: string;
+  done: boolean;
+}
+
+/** Guided detail shots (job_photos table). */
+export interface JobPhoto {
+  id: string;
+  job_id: string;
+  room_id: string;
+  stage: "customer" | "before" | "after";
+  checkpoint: string | null;
+  url: string;
+  created_by: string | null;
   created_at: string;
 }
 
@@ -89,26 +146,118 @@ export interface Payment {
   job_id: string;
   customer_id: string;
   amount: number;
-  kind: "authorization" | "adjustment" | "capture";
+  /** deposit (50% at booking) → balance (on walk-through approval). refund/forfeit on cancellation. */
+  kind: "authorization" | "deposit" | "adjustment" | "balance" | "capture" | "refund" | "forfeit";
   method_label: string;
   created_at: string;
 }
 
-/** Room payload sent to the book_job RPC. */
+/** Room payload sent to the book_clean RPC (p_rooms). */
 export interface RoomDraft {
   room_name: string;
+  room_type: RoomType;
   customer_note: string;
+  /** Required overview shot. */
   customer_photo_url: string | null;
+  /** Optional guided detail shots, one per checkpoint. */
+  detail_photos?: { checkpoint: string; url: string }[];
 }
 
-/** Returned by the complete_job RPC. */
-export interface CompletionSummary {
+/** Returned by quote_job / stored on jobs.quote. All money in dollars. */
+export interface Quote {
+  booking_type: BookingType;
+  tier: ServiceTier;
+  lines: { label: string; amount: number; muted?: boolean }[];
+  deep_rate: number;
+  clean_subtotal: number;
+  full_value: number;
+  discount: number;
+  distance_miles: number | null;
+  hub_id: string | null;
+  hub_name: string | null;
+  free_radius_miles: number | null;
+  travel_fee: number;
+  travel_fee_cleaner: number;
+  travel_fee_business: number;
+  rush: boolean;
+  rush_fee: number;
+  total: number;
+  deposit: number;
+  balance: number;
+  deposit_pct: number;
+  labor_hours: number;
+  crew_payout: number;
+  business_take: number;
+  plan_id: PlanId | null;
+  cancel_free_hours: number;
+  rush_hours: number;
+}
+
+export interface RateCard {
+  deep_base: number;
+  base_sqft: number;
+  base_bedrooms: number;
+  base_bathrooms: number;
+  per_100_sqft: number;
+  extra_bedroom: number;
+  extra_bathroom: number;
+  flooring_pct: Record<Flooring, number>;
+  condition_mult: Record<Condition, number>;
+  move_out_mult: number;
+  maintenance_ratio: number;
+  sqft_per_labor_hour: number;
+  travel_free_miles: number;
+  travel_per_mile: number;
+  travel_cleaner_share: number;
+  deposit_pct: number;
+  cancel_free_hours: number;
+  rush_hours: number;
+  rush_pct: number;
+  cleaner_pay_pct: number;
+  auto_approve_hours: number;
+  updated_at: string;
+}
+
+export interface Hub {
+  id: string;
+  name: string;
+  operator: string;
+  address: string;
+  lat: number;
+  lng: number;
+  free_radius_miles: number | null;
+  active: boolean;
+}
+
+export interface SubscriptionPlan {
+  id: PlanId;
+  label: string;
+  cadence: string;
+  visits_per_month: number;
+  maintenance_discount: number;
+  deep_credits_per_year: number;
+  rush_discount: number;
+  perks: string[];
+  sort: number;
+}
+
+/** Returned by submit_job (crew finished → awaiting customer walk-through). */
+export interface SubmitSummary {
   job_id: string;
   payout: number;
   price: number;
   duration_mins: number;
-  credit_awarded: number;
+  auto_approve_at: string;
+  touch_up: boolean;
+}
+
+/** Returned by review_job(approve=true) / finalize. */
+export interface FinalizeSummary {
+  job_id: string;
+  balance_charged: number;
   baseline_locked: boolean;
+  plan_activated: PlanId | null;
+  credits_added: number;
 }
 
 /** Postgres numeric columns arrive as strings; normalize. */

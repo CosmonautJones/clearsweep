@@ -25,12 +25,13 @@ export function timeAgo(iso: string) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-/** Customer-facing status steps (spec §4.3). */
+/** Customer-facing status steps. touch_up maps to in_progress; scope_adjustment_pending to the step it came from. */
 export const CUSTOMER_STEPS: { key: string; label: string }[] = [
   { key: "open", label: "Looking for Crew" },
   { key: "accepted", label: "Crew Assigned" },
-  { key: "in_progress", label: "Cleaning in Progress" },
-  { key: "completed", label: "Completed" },
+  { key: "in_progress", label: "Cleaning" },
+  { key: "pending_review", label: "Walk-through" },
+  { key: "completed", label: "Done" },
 ];
 
 export const STATUS_LABEL: Record<JobStatus, string> = {
@@ -38,14 +39,22 @@ export const STATUS_LABEL: Record<JobStatus, string> = {
   accepted: "Crew Assigned",
   in_progress: "Cleaning in Progress",
   scope_adjustment_pending: "Scope Change Pending",
+  pending_review: "Ready for Walk-through",
+  touch_up: "Touch-up in Progress",
   completed: "Completed",
+  cancelled: "Cancelled",
 };
 
 export const BOOKING_LABEL: Record<BookingType, string> = {
-  pay_per_clean: "Pay-Per-Clean",
-  subscription_deep_baseline: "Subscription · Baseline Deep Clean",
-  subscription_maintenance: "Subscription · Maintenance",
+  baseline_deep: "Baseline Deep Clean",
+  one_time: "One-time Clean",
+  subscription_maintenance: "Plan · Maintenance",
+  credit_deep: "Plan · Deep-clean Credit",
 };
+
+export const CONDITION_LABEL = { light: "Light", moderate: "Moderate", heavy: "Heavy" } as const;
+export const FLOORING_LABEL = { hardwood: "Hardwood", vinyl: "Vinyl / LVP", carpet: "Carpet", tile: "Tile & grout", stone: "Stone / marble" } as const;
+export const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export const TIER_LABEL: Record<ServiceTier, string> = {
   standard: "Standard",

@@ -19,4 +19,5 @@ export const DEMO_PASSWORD = "clearsweep-demo";
 export const DEMO_ACCOUNTS = {
   customer: { email: "customer@clearsweep.demo", name: "Alex Rivera" },
   crew: { email: "crew@clearsweep.demo", name: "Jordan Lee · Sparkle Squad" },
+  owner: { email: "owner@clearsweep.demo", name: "BrightClean · Owner" },
 } as const;

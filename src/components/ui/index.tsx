@@ -57,7 +57,10 @@ const STATUS_STYLE: Record<JobStatus, string> = {
   accepted: "bg-sky-100 text-sky-800",
   in_progress: "bg-brand-soft text-brand-dark",
   scope_adjustment_pending: "bg-orange-100 text-orange-800",
+  pending_review: "bg-violet-100 text-violet-800",
+  touch_up: "bg-orange-100 text-orange-800",
   completed: "bg-zinc-100 text-zinc-700",
+  cancelled: "bg-zinc-100 text-zinc-500 line-through",
 };
 export function StatusBadge({ status, label, className }: { status: JobStatus; label?: string; className?: string }) {
   return (

@@ -14,6 +14,8 @@ const KNOWN: Record<string, [number, number]> = {
   "215 n huron st": [42.2437, -83.6143],
   "1020 packard st": [42.2689, -83.7362],
   "512 washtenaw ave": [42.2508, -83.6301],
+  "118 w main st": [42.5295, -83.7802],
+  "410 e cross st": [42.2459, -83.6087],
 };
 export const DEFAULT_CENTER: [number, number] = [42.2459, -83.6200];
 

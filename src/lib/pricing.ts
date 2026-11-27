@@ -1,59 +1,11 @@
-import type { BookingType, ServiceTier } from "./types";
+import type { ServiceTier } from "./types";
 
-// Mirrors public.calc_estimate() in supabase/migrations — keep both in sync.
-// The server recomputes the price on booking; this is for the live estimate UI.
-
-export const CREDITS_FOR_FREE_DEEP = 5;
-export const CREW_PAYOUT_RATE = 0.75;
-export const MAINTENANCE_DISCOUNT = 0.2;
-
-const RATES: Record<ServiceTier, { base: number; perRoom: number; baseMins: number; perRoomMins: number }> = {
-  standard: { base: 60, perRoom: 25, baseMins: 30, perRoomMins: 30 },
-  deep: { base: 120, perRoom: 45, baseMins: 60, perRoomMins: 50 },
-  move_out: { base: 150, perRoom: 55, baseMins: 60, perRoomMins: 60 },
-};
-
-export interface Estimate {
-  price: number;
-  fullPrice: number;
-  mins: number;
-  discount: number;
-  payout: number;
-}
-
-/** Tier the server will actually use for a booking type. */
-export function effectiveTier(bookingType: BookingType, tier: ServiceTier): ServiceTier {
-  if (bookingType === "subscription_deep_baseline") return "deep";
-  if (bookingType === "subscription_maintenance") return "standard";
-  return tier;
-}
-
-export function estimate(
-  tier: ServiceTier,
-  rooms: number,
-  bookingType: BookingType,
-  redeemCredits = false,
-): Estimate {
-  const t = effectiveTier(bookingType, tier);
-  const r = RATES[t];
-  const n = Math.max(rooms, 1);
-  const fullPrice = r.base + r.perRoom * n;
-  const mins = r.baseMins + r.perRoomMins * n;
-  let price = fullPrice;
-  if (bookingType === "subscription_maintenance") price = Math.round(fullPrice * (1 - MAINTENANCE_DISCOUNT) * 100) / 100;
-  if (redeemCredits) price = 0;
-  return {
-    price,
-    fullPrice,
-    mins,
-    discount: fullPrice - price,
-    payout: Math.round(fullPrice * (bookingType === "subscription_maintenance" ? 1 - MAINTENANCE_DISCOUNT : 1) * CREW_PAYOUT_RATE * 100) / 100,
-  };
-}
+// Prices come from the server (rpc quote_job / jobs.quote) using the owner-editable rate card.
+// This file only holds customer-facing tier copy.
 
 export const TIER_INFO: Record<ServiceTier, { label: string; blurb: string; checklist: string[] }> = {
   standard: {
-    label: "Standard Maintenance",
+    label: "Maintenance",
     blurb: "Keeps a clean home clean.",
     checklist: [
       "Dust reachable surfaces & shelves",
@@ -65,7 +17,7 @@ export const TIER_INFO: Record<ServiceTier, { label: string; blurb: string; chec
   },
   deep: {
     label: "Deep Clean",
-    blurb: "Top-to-bottom reset. Required to start a subscription.",
+    blurb: "Top-to-bottom reset. Every new client starts here: it sets your photo baseline.",
     checklist: [
       "Everything in Standard",
       "Baseboards, door frames and switches",
