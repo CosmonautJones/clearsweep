@@ -41,6 +41,9 @@ export function AppShell({ role, nav, children }: { role: Role; nav: NavItem[]; 
     try {
       await signInDemo(other);
       router.replace(other === "crew" ? "/crew" : "/customer");
+    } catch (e) {
+      alert(`Couldn't switch to the ${other} account: ${e instanceof Error ? e.message : String(e)}`);
+      router.replace("/");
     } finally {
       setSwitching(false);
     }

@@ -50,7 +50,8 @@ export default function CrewJobPage() {
         .limit(1),
     ]);
     if (seq !== loadSeq.current) return;
-    if (jobRes.error || !jobRes.data) {
+    if (jobRes.error) return; // transient network error: keep showing what we have
+    if (!jobRes.data) {
       setJob(null);
       return;
     }
@@ -331,9 +332,9 @@ export default function CrewJobPage() {
             ))}
           </div>
           {!pending && (
-            <Card className="mt-3 flex items-center justify-between gap-3 p-4">
+            <Card className="mt-3 space-y-2 p-4">
               <p className="text-sm text-ink-2">Conditions worse than the photos?</p>
-              <ScopeAdjustmentButton job={job} className="shrink-0" />
+              <ScopeAdjustmentButton job={job} />
             </Card>
           )}
         </>

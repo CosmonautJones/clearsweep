@@ -74,7 +74,7 @@ export function DemoMenu() {
                 <p className="truncate font-bold">{profile.full_name}</p>
                 <p className="text-xs text-ink-3">Signed in as</p>
               </div>
-              <Pill className={profile.role === "crew" ? "bg-ink text-white" : "bg-brand-soft text-brand-dark"}>
+              <Pill className={profile.role === "crew" ? "bg-ink! text-white!" : "bg-brand-soft! text-brand-dark!"}>
                 {profile.role === "crew" ? "Crew" : "Customer"}
               </Pill>
             </div>

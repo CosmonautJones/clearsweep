@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import clsx from "clsx";
 
@@ -33,8 +34,11 @@ export function Sheet({
     };
   }, [open, onClose]);
 
-  if (!open) return null;
-  return (
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  if (!open || !mounted) return null;
+  // Portal to <body>: ancestors with backdrop-filter/transform would otherwise trap position:fixed.
+  return createPortal(
     <div className="fixed inset-0 z-[1000] flex items-end justify-center">
       <div className="absolute inset-0 bg-black/40 animate-fade-in" onClick={onClose} />
       <div
@@ -55,6 +59,7 @@ export function Sheet({
         <div className="flex-1 overflow-y-auto px-5 pb-4">{children}</div>
         {footer && <div className="border-t border-line px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

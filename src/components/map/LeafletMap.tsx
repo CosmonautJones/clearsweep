@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from "react";
 import L from "leaflet";
 import { Circle, MapContainer, Marker, TileLayer, useMap } from "react-leaflet";
-import type { JobMapProps } from "./JobMap";
+import type { JobMapProps, MapPin } from "./JobMap";
 
 const METERS_PER_MILE = 1609.344;
 const BRAND = "#0a8f6a";
@@ -46,14 +46,23 @@ function priceIcon(label: string, selected: boolean, active: boolean) {
   });
 }
 
-/** Fit the view to the radius circle whenever the center or radius changes. */
-function FitRadius({ center, radiusMiles }: { center: [number, number]; radiusMiles: number }) {
+/**
+ * Fit the view to the crew base + job pins (so nearby pins don't pile up at a
+ * 25-mile zoom). With no pins, fit the whole radius circle.
+ */
+function FitRadius({ center, radiusMiles, pins }: { center: [number, number]; radiusMiles: number; pins: MapPin[] }) {
   const map = useMap();
   const [lat, lng] = center;
+  const key = pins.map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).sort().join("|");
   useEffect(() => {
-    const bounds = L.latLng(lat, lng).toBounds(radiusMiles * METERS_PER_MILE * 2);
-    map.fitBounds(bounds, { padding: [12, 12], animate: true });
-  }, [map, lat, lng, radiusMiles]);
+    const pts = key ? key.split("|").map((s) => s.split(",").map(Number) as [number, number]) : [];
+    if (pts.length) {
+      const b = L.latLngBounds([[lat, lng], ...pts]);
+      map.fitBounds(b.pad(0.35), { padding: [40, 40], maxZoom: 13, animate: true });
+    } else {
+      map.fitBounds(L.latLng(lat, lng).toBounds(radiusMiles * METERS_PER_MILE * 2), { padding: [12, 12], animate: true });
+    }
+  }, [map, lat, lng, radiusMiles, key]);
   return null;
 }
 
@@ -132,7 +141,7 @@ export default function LeafletMap({ center, radiusMiles, pins, selectedId, onSe
           onSelect={onSelect}
         />
       ))}
-      <FitRadius center={center} radiusMiles={radiusMiles} />
+      <FitRadius center={center} radiusMiles={radiusMiles} pins={pins} />
       <PanToSelected pos={selected ? [selected.lat, selected.lng] : null} />
     </MapContainer>
   );

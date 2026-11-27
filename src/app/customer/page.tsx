@@ -24,7 +24,10 @@ export default function CustomerHome() {
   const credits = num(profile.clean_credits);
   const canRedeem = credits >= CREDITS_FOR_FREE_DEEP;
   const subActive = profile.subscription_status === "active" && !!profile.baseline_job_id;
-  const active = jobs.find((j) => j.status !== "completed");
+  const RANK: Record<string, number> = { in_progress: 0, scope_adjustment_pending: 0, accepted: 1, open: 2 };
+  const active = jobs
+    .filter((j) => j.status !== "completed")
+    .sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9))[0];
   const firstName = profile.full_name.split(" ")[0] || "there";
 
   return (

@@ -81,7 +81,7 @@ export function PhotoCapture({
           </span>
         )}
       </button>
-      <input ref={input} type="file" accept="image/*" capture="environment" className="hidden" onChange={onPick} />
+      <input ref={input} type="file" accept="image/*" className="hidden" onChange={onPick} />
       {error && <p className="mt-1 text-xs text-danger">{error}</p>}
     </div>
   );

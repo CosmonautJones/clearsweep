@@ -299,6 +299,7 @@ export default function JobTrackerPage() {
       <SectionTitle>Payments</SectionTitle>
       <PaymentHistory jobId={job.id} />
 
+      {job.crew_id && <div className="h-20" aria-hidden />}
       {job.crew_id && <ChatButton jobId={job.id} otherPartyName={crewName ?? "Your crew"} />}
     </div>
   );

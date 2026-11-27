@@ -54,7 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (role: Role) => {
       const sb = supabase();
       setLoading(true);
-      await sb.auth.signOut();
+      await sb.auth.signOut({ scope: "local" });
       const { data, error } = await sb.auth.signInWithPassword({
         email: DEMO_ACCOUNTS[role].email,
         password: DEMO_PASSWORD,
@@ -71,7 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    await supabase().auth.signOut();
+    await supabase().auth.signOut({ scope: "local" });
     setSession(null);
     setProfile(null);
   }, []);
