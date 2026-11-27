@@ -8,9 +8,10 @@ import type { JobMapProps, MapPin } from "./JobMap";
 const METERS_PER_MILE = 1609.344;
 const BRAND = "#0a8f6a";
 
-const TILE_URL = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
+// CARTO basemaps now require an API key; use standard OSM tiles, softened via CSS (globals.css).
+const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const TILE_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
@@ -121,7 +122,7 @@ export default function LeafletMap({ center, radiusMiles, pins, selectedId, onSe
       className="h-full w-full"
       style={{ height: "100%", width: "100%" }}
     >
-      <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} subdomains="abcd" maxZoom={19} />
+      <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} maxZoom={19} className="cs-tiles" />
       <Circle
         center={center}
         radius={radiusMiles * METERS_PER_MILE}

@@ -47,3 +47,8 @@ body {
   font-family: inherit;
   z-index: 0;
 }
+
+/* Soft, low-contrast basemap (DoorDash/Positron feel) */
+.cs-tiles {
+  filter: grayscale(1) contrast(0.85) brightness(1.08);
+}
