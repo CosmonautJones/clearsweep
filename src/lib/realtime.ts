@@ -1,0 +1,41 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { supabase } from "./supabase";
+
+type Table = "jobs" | "job_rooms" | "scope_adjustments" | "messages" | "profiles";
+
+/**
+ * Subscribe to Postgres changes on one or more tables and call `onChange` for each event.
+ * Typical use: refetch on change. `filter` uses Supabase syntax, e.g. `job_id=eq.<uuid>`.
+ *
+ *   useRealtime([{ table: "job_rooms", filter: `job_id=eq.${id}` }], () => reload(), [id]);
+ */
+export function useRealtime(
+  subs: { table: Table; filter?: string }[],
+  onChange: (payload: { table: string; eventType: string; new: Record<string, unknown>; old: Record<string, unknown> }) => void,
+  deps: unknown[],
+) {
+  const cb = useRef(onChange);
+  cb.current = onChange;
+
+  useEffect(() => {
+    if (subs.some((s) => s.filter?.includes("undefined") || s.filter?.endsWith("eq."))) return;
+    const sb = supabase();
+    const name = `rt-${subs.map((s) => `${s.table}:${s.filter ?? "*"}`).join("|")}-${Math.random().toString(36).slice(2, 7)}`;
+    let channel = sb.channel(name);
+    for (const s of subs) {
+      channel = channel.on(
+        "postgres_changes" as never,
+        { event: "*", schema: "public", table: s.table, ...(s.filter ? { filter: s.filter } : {}) } as never,
+        ((payload: { table: string; eventType: string; new: Record<string, unknown>; old: Record<string, unknown> }) =>
+          cb.current(payload)) as never,
+      );
+    }
+    channel.subscribe();
+    return () => {
+      sb.removeChannel(channel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
