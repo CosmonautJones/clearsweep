@@ -1,4 +1,13 @@
 "use client";
-export default function Page() {
-  return <p className="p-4 text-ink-3">Coming soon</p>;
+
+import { Suspense } from "react";
+import { PageLoader } from "@/components/ui";
+import { BookWizard } from "@/components/customer/booking/BookWizard";
+
+export default function BookPage() {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <BookWizard />
+    </Suspense>
+  );
 }

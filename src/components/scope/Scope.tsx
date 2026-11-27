@@ -1,11 +1,392 @@
 "use client";
-import type { Job } from "@/lib/types";
-// STUB — owned by the shared agent.
-/** CUSTOMER: live prompt for a pending scope adjustment on this job (Approve / Decline). Renders null if none pending. Also lists past adjustments compactly. */
-export function ScopeAdjustmentPrompt(_props: { job: Job }) {
-  return null;
+
+import { useCallback, useEffect, useState } from "react";
+import clsx from "clsx";
+import { ArrowRight, Check, Clock, Hourglass, Scale, X } from "lucide-react";
+import { Button, ErrorNote } from "@/components/ui";
+import { Sheet } from "@/components/ui/Sheet";
+import { supabase } from "@/lib/supabase";
+import { useRealtime } from "@/lib/realtime";
+import { duration, errMsg, money, timeAgo } from "@/lib/format";
+import { CREW_PAYOUT_RATE } from "@/lib/pricing";
+import { num } from "@/lib/types";
+import type { Job, JobStatus, ScopeAdjustment } from "@/lib/types";
+
+/** Live list of scope adjustments for a job, newest first. */
+function useAdjustments(jobId: string) {
+  const [items, setItems] = useState<ScopeAdjustment[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!jobId) return;
+    const { data } = await supabase()
+      .from("scope_adjustments")
+      .select("*")
+      .eq("job_id", jobId)
+      .order("created_at", { ascending: false });
+    setItems(
+      ((data as ScopeAdjustment[]) ?? []).map((a) => ({
+        ...a,
+        proposed_price: num(a.proposed_price),
+        proposed_duration_mins: num(a.proposed_duration_mins),
+      })),
+    );
+    setLoaded(true);
+  }, [jobId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // Job row changes too (status flips) — covers any missed adjustment event.
+  useRealtime(
+    jobId
+      ? [
+          { table: "scope_adjustments", filter: `job_id=eq.${jobId}` },
+          { table: "jobs", filter: `id=eq.${jobId}` },
+        ]
+      : [],
+    () => load(),
+    [jobId, load],
+  );
+
+  return { items, setItems, loaded, reload: load };
 }
+
+const signed = (n: number, fmt: (v: number) => string) => (n === 0 ? "no change" : `${n > 0 ? "+" : "−"}${fmt(Math.abs(n))}`);
+
+function HistoryLine({ a }: { a: ScopeAdjustment }) {
+  const approved = a.status === "approved";
+  return (
+    <div className="flex items-start gap-2 text-sm">
+      <span
+        className={clsx(
+          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+          approved ? "bg-brand-soft text-brand-dark" : "bg-surface-2 text-ink-3",
+        )}
+      >
+        {approved ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-ink-2">
+          <span className="font-semibold text-ink">{approved ? "Approved" : "Declined"}</span> scope change to{" "}
+          <span className="font-semibold">{money(a.proposed_price)}</span> · {duration(a.proposed_duration_mins)}
+        </p>
+        <p className="truncate text-xs text-ink-3">
+          “{a.reason}” · {timeAgo(a.responded_at ?? a.created_at)}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** CUSTOMER: live prompt for a pending scope adjustment on this job (Approve / Decline). Renders null if none pending. Also lists past adjustments compactly. */
+export function ScopeAdjustmentPrompt({ job }: { job: Job }) {
+  const { items, reload } = useAdjustments(job.id);
+  const [busy, setBusy] = useState<"approve" | "decline" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const pending = items.find((a) => a.status === "pending");
+  const past = items.filter((a) => a.status !== "pending");
+  if (!pending && past.length === 0) return null;
+
+  const oldPrice = num(job.estimated_price);
+  const oldMins = num(job.estimated_duration_mins);
+
+  const respond = async (approve: boolean) => {
+    if (!pending) return;
+    setBusy(approve ? "approve" : "decline");
+    setError(null);
+    try {
+      const { error: e } = await supabase().rpc("respond_scope_adjustment", {
+        p_adjustment_id: pending.id,
+        p_approve: approve,
+      });
+      if (e) throw e;
+      await reload();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      {pending && (
+        <div className="overflow-hidden rounded-2xl border-2 border-orange-400 bg-white shadow-card">
+          <div className="flex items-center gap-2 bg-orange-50 px-4 py-2.5 text-orange-800">
+            <Scale className="h-5 w-5" />
+            <p className="font-bold">Crew requested a scope change</p>
+            <span className="ml-auto text-xs font-medium text-orange-700">{timeAgo(pending.created_at)}</span>
+          </div>
+          <div className="space-y-3 p-4">
+            <p className="rounded-xl bg-surface-2 px-3 py-2 text-[15px] text-ink-2">“{pending.reason}”</p>
+            <div className="grid grid-cols-2 gap-2">
+              <CompareTile
+                label="Price"
+                from={money(oldPrice)}
+                to={money(pending.proposed_price)}
+                delta={signed(pending.proposed_price - oldPrice, money)}
+              />
+              <CompareTile
+                label="Time"
+                from={duration(oldMins)}
+                to={duration(pending.proposed_duration_mins)}
+                delta={signed(pending.proposed_duration_mins - oldMins, duration)}
+              />
+            </div>
+            <p className="text-xs text-ink-3">
+              Approving updates your test-mode authorization. You&apos;re only charged when the job is complete.
+            </p>
+            <ErrorNote>{error}</ErrorNote>
+            <div className="flex gap-2">
+              <Button variant="secondary" size="lg" full loading={busy === "decline"} disabled={!!busy} onClick={() => respond(false)}>
+                Decline
+              </Button>
+              <Button size="lg" full loading={busy === "approve"} disabled={!!busy} onClick={() => respond(true)}>
+                Approve
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      {past.length > 0 && (
+        <div className="space-y-2.5 rounded-2xl border border-line/60 bg-white px-4 py-3 shadow-card">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">Scope changes</p>
+          {past.map((a) => (
+            <HistoryLine key={a.id} a={a} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CompareTile({ label, from, to, delta }: { label: string; from: string; to: string; delta: string }) {
+  return (
+    <div className="rounded-xl border border-line p-3">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">{label}</p>
+      <div className="mt-1 flex items-center gap-1.5">
+        <span className="text-sm text-ink-3 line-through">{from}</span>
+        <ArrowRight className="h-3.5 w-3.5 text-ink-3" />
+        <span className="text-lg font-extrabold">{to}</span>
+      </div>
+      <p className="text-xs font-semibold text-orange-700">{delta}</p>
+    </div>
+  );
+}
+
+const QUICK_REASONS = [
+  "Heavier buildup than the photos showed",
+  "Extra room not in the booking",
+  "Pet hair throughout",
+  "Clutter needs clearing before cleaning",
+];
+
 /** CREW: "Request Scope Adjustment" button + form sheet (revised price, time, reason). Disabled unless job is accepted / in_progress. Shows pending state live. */
-export function ScopeAdjustmentButton(_props: { job: Job; className?: string }) {
-  return null;
+export function ScopeAdjustmentButton({ job, className }: { job: Job; className?: string }) {
+  const { items, setItems } = useAdjustments(job.id);
+  const [open, setOpen] = useState(false);
+  const [price, setPrice] = useState("");
+  const [mins, setMins] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const latest = items[0];
+  // Prefer the adjustment row (live) over a possibly stale job prop.
+  let status: JobStatus = job.status;
+  if (latest?.status === "pending") status = "scope_adjustment_pending";
+  else if (status === "scope_adjustment_pending" && latest) status = latest.prev_status;
+
+  const curPrice = num(job.estimated_price);
+  const curMins = num(job.estimated_duration_mins);
+
+  if (status === "scope_adjustment_pending") {
+    return (
+      <div
+        aria-disabled
+        className={clsx(
+          "flex h-12 w-full items-center justify-center gap-2 rounded-full bg-orange-100 px-5 text-[15px] font-semibold text-orange-800",
+          className,
+        )}
+      >
+        <Hourglass className="h-4 w-4 animate-pulse" />
+        Waiting for customer approval…
+      </div>
+    );
+  }
+
+  const enabled = status === "accepted" || status === "in_progress";
+  const lastOutcome = latest && latest.status !== "pending" && Date.now() - new Date(latest.responded_at ?? 0).getTime() < 3600_000 ? latest : null;
+
+  const openForm = () => {
+    setPrice(String(curPrice));
+    setMins(String(curMins));
+    setReason("");
+    setError(null);
+    setOpen(true);
+  };
+
+  const p = parseFloat(price);
+  const m = parseInt(mins, 10);
+  const valid = p > 0 && m > 0 && reason.trim().length > 0;
+  const dPrice = Number.isFinite(p) ? Math.round((p - curPrice) * 100) / 100 : 0;
+  const dMins = Number.isFinite(m) ? m - curMins : 0;
+
+  const submit = async () => {
+    if (!valid) {
+      setError("Enter a price, time and reason");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const { data, error: e } = await supabase().rpc("request_scope_adjustment", {
+        p_job_id: job.id,
+        p_price: Math.round(p * 100) / 100,
+        p_mins: m,
+        p_reason: reason.trim(),
+      });
+      if (e) throw e;
+      // Show the waiting pill immediately; realtime will confirm.
+      setItems((prev) => [
+        {
+          id: String(data),
+          job_id: job.id,
+          proposed_price: p,
+          proposed_duration_mins: m,
+          reason: reason.trim(),
+          status: "pending",
+          prev_status: job.status,
+          created_at: new Date().toISOString(),
+          responded_at: null,
+        },
+        ...prev.filter((x) => x.id !== String(data)),
+      ]);
+      setOpen(false);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className={clsx("w-full", className)}>
+        <Button
+          variant="ghost"
+          full
+          size="md"
+          disabled={!enabled}
+          onClick={openForm}
+          className="h-12 border-2 border-orange-400 text-orange-800 hover:bg-orange-50"
+        >
+          <Scale className="h-4 w-4" />
+          Request Scope Adjustment
+        </Button>
+        {lastOutcome && (
+          <p className={clsx("mt-1.5 text-center text-xs font-semibold", lastOutcome.status === "approved" ? "text-brand-dark" : "text-ink-3")}>
+            Customer {lastOutcome.status === "approved" ? "approved" : "declined"} {money(lastOutcome.proposed_price)} ·{" "}
+            {duration(lastOutcome.proposed_duration_mins)}
+          </p>
+        )}
+      </div>
+
+      <Sheet
+        open={open}
+        onClose={() => !busy && setOpen(false)}
+        title="Request scope adjustment"
+        footer={
+          <Button size="lg" full loading={busy} disabled={!valid} onClick={submit}>
+            Send to customer
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-ink-3">
+            On-site conditions don&apos;t match the booking? Propose a new price and time — the customer gets a live prompt to
+            approve.
+          </p>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-bold uppercase tracking-wider text-ink-3">Revised price</span>
+              <div className="mt-1 flex h-12 items-center rounded-xl border border-line bg-white px-3 focus-within:border-brand">
+                <span className="text-ink-3">$</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={1}
+                  step={5}
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  className="w-full bg-transparent pl-1 text-lg font-bold outline-none"
+                />
+              </div>
+              <span className="mt-1 block text-xs text-ink-3">Now {money(curPrice)}</span>
+            </label>
+            <label className="block">
+              <span className="text-xs font-bold uppercase tracking-wider text-ink-3">Revised time</span>
+              <div className="mt-1 flex h-12 items-center rounded-xl border border-line bg-white px-3 focus-within:border-brand">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={15}
+                  step={15}
+                  value={mins}
+                  onChange={(e) => setMins(e.target.value)}
+                  className="w-full bg-transparent text-lg font-bold outline-none"
+                />
+                <span className="text-sm text-ink-3">min</span>
+              </div>
+              <span className="mt-1 block text-xs text-ink-3">Now {duration(curMins)}</span>
+            </label>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl bg-orange-50 px-3 py-2.5 text-sm">
+            <span className="flex items-center gap-1.5 font-semibold text-orange-800">
+              <Clock className="h-4 w-4" />
+              {signed(dPrice, money)} · {signed(dMins, duration)}
+            </span>
+            {Number.isFinite(p) && p > 0 && (
+              <span className="text-ink-2">
+                Your payout <span className="font-bold">{money(Math.round(p * CREW_PAYOUT_RATE * 100) / 100)}</span>
+              </span>
+            )}
+          </div>
+
+          <label className="block">
+            <span className="text-xs font-bold uppercase tracking-wider text-ink-3">Reason</span>
+            <textarea
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={3}
+              maxLength={500}
+              placeholder="What's different from the booking?"
+              className="mt-1 w-full resize-none rounded-xl border border-line bg-white px-3 py-2.5 text-[15px] outline-none focus:border-brand"
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {QUICK_REASONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setReason(r)}
+                className={clsx(
+                  "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
+                  reason === r ? "border-brand bg-brand-soft text-brand-dark" : "border-line text-ink-2 hover:bg-surface-2",
+                )}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+          <ErrorNote>{error}</ErrorNote>
+        </div>
+      </Sheet>
+    </>
+  );
 }
