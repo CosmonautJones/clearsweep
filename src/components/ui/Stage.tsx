@@ -56,6 +56,7 @@ export function CompareSlider({
 }) {
   const [pos, setPos] = useState(50);
   const box = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; active: boolean } | null>(null);
   const move = (clientX: number) => {
     const r = box.current?.getBoundingClientRect();
     if (!r) return;
@@ -64,12 +65,28 @@ export function CompareSlider({
   return (
     <div
       ref={box}
-      className={clsx("relative aspect-[4/3] touch-none select-none overflow-hidden rounded-xl bg-surface-2", className)}
+      // touch-pan-y: vertical swipes still scroll the page; horizontal drags move the wipe.
+      className={clsx("relative aspect-[4/3] touch-pan-y select-none overflow-hidden rounded-xl bg-surface-2", className)}
       onPointerDown={(e) => {
-        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-        move(e.clientX);
+        drag.current = { x: e.clientX, active: false };
       }}
-      onPointerMove={(e) => e.buttons && move(e.clientX)}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        if (!d.active && Math.abs(e.clientX - d.x) > 6) {
+          d.active = true;
+          (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+        }
+        if (d.active) move(e.clientX);
+      }}
+      onPointerUp={(e) => {
+        // A tap (no drag) jumps the wipe to that spot.
+        if (drag.current && !drag.current.active) move(e.clientX);
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={right} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />

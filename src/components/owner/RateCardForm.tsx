@@ -94,11 +94,12 @@ function getVal(rate: RateCard, key: string): number {
   return b ? ((v as Record<string, number>)[b] ?? 0) : (v as number);
 }
 const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
-const toInput = (v: number, kind: Kind) => String(kind === "pct" ? round(v * 100, 2) : v);
+const toInput = (v: number, kind: Kind) => String(kind === "pct" ? round(v * 100, 1) : v);
 const fromInput = (s: string, kind: Kind, key: string) => {
   const n = parseFloat(s);
   if (!Number.isFinite(n)) return NaN;
-  const v = kind === "pct" ? round(n / 100, 4) : n;
+  // DB stores rates as numeric(5,3) → one decimal place of percent.
+  const v = kind === "pct" ? round(n / 100, 3) : n;
   return INT_KEYS.has(key.split(".")[0]) ? Math.round(v) : v;
 };
 const AFFIX: Record<Kind, { prefix?: string; suffix?: string; step: number }> = {
@@ -197,7 +198,7 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
         </Panel>
       ))}
 
-      <div className="sticky bottom-20 z-[400] rounded-2xl border border-line bg-white/95 p-3 shadow-2xl backdrop-blur">
+      <div className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[400] rounded-2xl border border-line bg-white/95 p-3 shadow-2xl backdrop-blur">
         <ErrorNote>{error}</ErrorNote>
         <div className="flex items-center gap-2">
           <p className="min-w-0 flex-1 text-xs text-ink-3">

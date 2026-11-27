@@ -25,7 +25,7 @@ import {
 } from "@/components/crew/crewData";
 import { acceptJob, isTakenError, setOnline as rpcSetOnline } from "@/components/crew/crewActions";
 import { supabase } from "@/lib/supabase";
-import { useRealtime } from "@/lib/realtime";
+import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
 import { DEFAULT_CENTER, milesBetween } from "@/lib/geo";
 import { STATUS_LABEL, errMsg, money } from "@/lib/format";
 import type { Hub, Job } from "@/lib/types";
@@ -150,7 +150,8 @@ export default function CrewRadarPage() {
   }, []);
 
   // Live: new jobs appear, taken jobs disappear. RLS scopes which rows we hear about.
-  useRealtime([{ table: "jobs" }], () => load(), [load]);
+  const loadSoon = useDebouncedCallback(load, 250);
+  useRealtime([{ table: "jobs" }], () => loadSoon(), [loadSoon]);
 
   useEffect(() => {
     const t = setInterval(load, POLL_MS);

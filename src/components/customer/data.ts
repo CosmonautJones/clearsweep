@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { useRealtime } from "@/lib/realtime";
+import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
 import { errMsg } from "@/lib/format";
 import { num, type Job, type JobPhoto, type JobRoom, type JobStatus, type SubscriptionPlan } from "@/lib/types";
 
@@ -139,12 +139,13 @@ export function useMyJobs(uid: string | undefined) {
   useEffect(() => {
     load();
   }, [load]);
+  const reloadSoon = useDebouncedCallback(load, 250);
 
   // job_rooms can't be filtered by customer; RLS limits events to rooms this user can see.
   useRealtime(
     uid ? [{ table: "jobs", filter: `customer_id=eq.${uid}` }, { table: "job_rooms" }] : [],
-    () => load(),
-    [uid, load],
+    () => reloadSoon(),
+    [uid, reloadSoon],
   );
 
   return { jobs, error, reload: load };

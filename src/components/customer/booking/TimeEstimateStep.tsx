@@ -153,10 +153,12 @@ export function QuoteCard({
       </Card>
     );
 
+  const staleError = error ? <ErrorNote>{`Couldn't update the price: ${error}`}</ErrorNote> : null;
   const freeRadius = quote.free_radius_miles;
   return (
     <div className="space-y-3">
-      <Card className={clsx("p-4 transition-opacity", loading && "opacity-60")}>
+      {staleError}
+      <Card className={clsx("p-4 transition-opacity", (loading || error) && "opacity-60")}>
         <div className="mb-1 flex items-center gap-2">
           <Receipt className="h-5 w-5 text-brand" />
           <p className="font-extrabold">Transparent estimate</p>

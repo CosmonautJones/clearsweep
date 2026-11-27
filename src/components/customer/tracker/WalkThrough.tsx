@@ -22,8 +22,9 @@ export function useAutoApproveLabel(at: string | null) {
   if (!at) return null;
   const ms = new Date(at).getTime() - now;
   if (ms <= 0) return "Auto-approving now";
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.max(1, Math.round((ms % 3_600_000) / 60_000));
+  const total = Math.max(1, Math.ceil(ms / 60_000));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
   return `Auto-approves in ${h >= 1 ? `${h} h${h < 6 ? ` ${m} m` : ""}` : `${m} min`} if you do nothing`;
 }
 

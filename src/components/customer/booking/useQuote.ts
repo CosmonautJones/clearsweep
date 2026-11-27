@@ -61,6 +61,8 @@ export function useQuote(input: QuoteInput | null, delay = 300) {
 
   useEffect(() => {
     if (!key) {
+      seq.current++; // drop any in-flight response
+      setQuote(null);
       setLoading(false);
       return;
     }

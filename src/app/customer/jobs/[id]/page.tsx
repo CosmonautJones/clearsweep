@@ -25,7 +25,7 @@ import { ChatButton } from "@/components/chat/ChatDrawer";
 import { ScopeAdjustmentPrompt } from "@/components/scope/Scope";
 import { PaymentHistory } from "@/components/checkout/SimulatedCheckout";
 import { supabase } from "@/lib/supabase";
-import { useRealtime } from "@/lib/realtime";
+import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
 import { BOOKING_LABEL, TIER_LABEL, duration, errMsg, money, windowLabel } from "@/lib/format";
 import { type FinalizeSummary, type Job, type JobPhoto, type JobRoom } from "@/lib/types";
 import { balanceOf, groupPhotos, normalizeJob, roomKey, roomProgress, sortRooms } from "@/components/customer/data";
@@ -128,6 +128,9 @@ export default function JobTrackerPage() {
     return () => t.forEach(clearTimeout);
   }, []);
 
+  const loadJobSoon = useDebouncedCallback(loadJob, 150);
+  const loadRoomsSoon = useDebouncedCallback(loadRooms, 150);
+  const loadPhotosSoon = useDebouncedCallback(loadPhotos, 150);
   useRealtime(
     id
       ? [
@@ -137,15 +140,15 @@ export default function JobTrackerPage() {
         ]
       : [],
     (p) => {
-      if (p.table === "jobs") loadJob();
-      else if (p.table === "job_rooms") loadRooms();
+      if (p.table === "jobs") loadJobSoon();
+      else if (p.table === "job_rooms") loadRoomsSoon();
       else {
-        loadPhotos();
+        loadPhotosSoon();
         const rid = p.new?.room_id;
         if (p.eventType === "INSERT" && typeof rid === "string") flashRooms([rid]);
       }
     },
-    [id, loadJob, loadRooms, loadPhotos, flashRooms],
+    [id, loadJobSoon, loadRoomsSoon, loadPhotosSoon, flashRooms],
   );
 
   // Crew name (profiles are readable by any signed-in user).
@@ -386,9 +389,10 @@ export default function JobTrackerPage() {
             <XCircle className="h-4 w-4" /> Cancel clean
           </Button>
           <CancelNote job={job} />
-          <CancelSheet job={job} open={cancelOpen} onClose={() => setCancelOpen(false)} />
         </>
       )}
+      {/* Outside the canCancel guard so the refund/kept result stays visible after status flips to cancelled. */}
+      <CancelSheet job={job} open={cancelOpen} onClose={() => setCancelOpen(false)} />
 
       <SectionTitle>Payments</SectionTitle>
       <PaymentHistory jobId={job.id} />
@@ -397,7 +401,7 @@ export default function JobTrackerPage() {
       {job.crew_id && !cancelled && (
         <>
           <div className="h-20" aria-hidden />
-          <ChatButton jobId={job.id} otherPartyName={crewName ?? "Your crew"} className={review ? "bottom-44!" : undefined} />
+          <ChatButton jobId={job.id} otherPartyName={crewName ?? "Your crew"} className={review ? "bottom-[calc(12rem+env(safe-area-inset-bottom))]!" : undefined} />
         </>
       )}
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { supabase } from "./supabase";
 
 export type Table =
@@ -47,4 +47,21 @@ export function useRealtime(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
+}
+
+/**
+ * Returns a stable function that runs `fn` once, `ms` after the last call.
+ * Use for realtime refetches so bursts (e.g. Fast-Verify) collapse into one reload.
+ */
+export function useDebouncedCallback(fn: () => void, ms = 200) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  return useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => ref.current(), ms);
+  }, [ms]);
 }
