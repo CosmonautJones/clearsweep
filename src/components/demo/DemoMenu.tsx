@@ -2,17 +2,19 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Database, LogOut, MoreVertical, Smartphone, UserRound } from "lucide-react";
+import { Check, Database, LogOut, MoreVertical, Palette, Smartphone, UserRound } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, ErrorNote, Pill } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { supabase } from "@/lib/supabase";
 import { APP_VERSION } from "@/lib/version";
 import { errMsg } from "@/lib/format";
+import { useTheme } from "@/lib/themes";
 
 /** Header button that opens the demo/settings sheet: reset seed data, account, sign out, how-to. */
 export function DemoMenu() {
   const { profile, signOut } = useAuth();
+  const { theme, setTheme, themes } = useTheme();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -107,6 +109,29 @@ export function DemoMenu() {
                 </Button>
               )}
             </div>
+          </div>
+
+          <div className="rounded-2xl border border-line p-4">
+            <div className="flex items-center gap-2 font-bold">
+              <Palette className="h-5 w-5 text-brand" /> Theme
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {themes.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTheme(t.id)}
+                  className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-semibold ${
+                    theme === t.id ? "border-ink bg-surface-2" : "border-line"
+                  }`}
+                  aria-pressed={theme === t.id}
+                >
+                  <span className="h-4 w-4 rounded-full" style={{ background: t.brand }} />
+                  {t.label}
+                  {theme === t.id && <Check className="h-3.5 w-3.5" />}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-ink-3">Saved on this device. Share a link with ?theme=ocean to preset it.</p>
           </div>
 
           <div className="rounded-2xl bg-brand-soft/60 p-4">

@@ -4,6 +4,7 @@ import "./globals.css";
 import "leaflet/dist/leaflet.css";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { RegisterSW } from "@/components/RegisterSW";
+import { THEME_BOOT_SCRIPT } from "@/lib/themes";
 
 export const metadata: Metadata = {
   title: "ClearSweep — See every room get clean",
@@ -18,12 +19,15 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   viewportFit: "cover",
-  themeColor: "#0a8f6a",
+  themeColor: "#eb1700",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+      </head>
       <body>
         <AuthProvider>{children}</AuthProvider>
         <RegisterSW />

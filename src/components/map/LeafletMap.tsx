@@ -6,7 +6,6 @@ import { Circle, MapContainer, Marker, TileLayer, useMap } from "react-leaflet";
 import type { JobMapProps, MapPin } from "./JobMap";
 
 const METERS_PER_MILE = 1609.344;
-const BRAND = "#0a8f6a";
 
 // CARTO basemaps now require an API key; use standard OSM tiles, softened via CSS (globals.css).
 const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -126,7 +125,7 @@ export default function LeafletMap({ center, radiusMiles, pins, selectedId, onSe
       <Circle
         center={center}
         radius={radiusMiles * METERS_PER_MILE}
-        pathOptions={{ color: BRAND, weight: 1.5, opacity: 0.6, fillColor: BRAND, fillOpacity: 0.07 }}
+        pathOptions={{ className: "cs-radius", weight: 1.5, opacity: 0.6, fillOpacity: 0.07 }}
         interactive={false}
       />
       <Marker position={center} icon={baseIcon} interactive={false} zIndexOffset={-100} />
