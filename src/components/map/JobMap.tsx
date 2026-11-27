@@ -12,6 +12,14 @@ export interface MapPin {
   active?: boolean;
 }
 
+/** A business hub (e.g. BrightClean Ypsilanti) with its free-travel radius. */
+export interface MapHub {
+  lat: number;
+  lng: number;
+  label: string;
+  freeRadiusMiles?: number | null;
+}
+
 export interface JobMapProps {
   center: [number, number];
   radiusMiles: number;
@@ -19,6 +27,13 @@ export interface JobMapProps {
   selectedId?: string | null;
   onSelect?: (id: string) => void;
   className?: string;
+  /** Dasher-style dark basemap. */
+  dark?: boolean;
+  /** Hubs drawn as a distinct marker plus a dashed free-radius ring. */
+  hubs?: MapHub[];
+  /** Pixels covered by overlays at the top / bottom (floating bars, sheets) — kept clear when fitting pins. */
+  insetTop?: number;
+  insetBottom?: number;
 }
 
 // Leaflet touches `window` at import time, so the real map is client-only.
@@ -27,11 +42,11 @@ const LeafletMap = dynamic(() => import("./LeafletMap"), {
   loading: () => <div className="h-full w-full animate-pulse bg-surface-2" />,
 });
 
-/** Crew radar map: base location (pulsing dot), radius circle and price-tag job pins. CARTO Positron tiles over OSM. */
-export function JobMap({ className, ...props }: JobMapProps) {
+/** Crew radar map: base location (pulsing dot), radius circle, hubs and price-tag job pins over OSM tiles. */
+export function JobMap({ className, dark, ...props }: JobMapProps) {
   return (
-    <div className={clsx("relative isolate overflow-hidden bg-surface-2", className)}>
-      <LeafletMap {...props} />
+    <div className={clsx("relative isolate overflow-hidden", dark ? "cs-dark bg-[#16181d]" : "bg-surface-2", className)}>
+      <LeafletMap {...props} dark={dark} />
     </div>
   );
 }

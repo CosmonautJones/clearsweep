@@ -1,149 +1,224 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import clsx from "clsx";
-import { ArrowLeft, ArrowRight, ChevronRight, Gift, Info, Repeat, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, CalendarCheck, Info } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
-import { Button, Card, ErrorNote } from "@/components/ui";
-import { SimulatedCheckout } from "@/components/checkout/SimulatedCheckout";
+import { Button, Card, ErrorNote, PageLoader } from "@/components/ui";
+import { SimulatedCheckout, type CheckoutLine } from "@/components/checkout/SimulatedCheckout";
 import { supabase } from "@/lib/supabase";
 import { demoGeocode } from "@/lib/geo";
-import { errMsg } from "@/lib/format";
-import { CREDITS_FOR_FREE_DEEP } from "@/lib/pricing";
-import { num, type BookingType, type RoomDraft, type ServiceTier } from "@/lib/types";
+import { errMsg, money, pct } from "@/lib/format";
+import { num, type BookingType, type Condition, type Flooring, type PlanId, type RoomType, type ServiceTier } from "@/lib/types";
+import { useSubscriptionPlans } from "../data";
 import { ActionBar, ActionBarSpacer } from "./ActionBar";
+import { Notice } from "./Controls";
+import { HomeProfileStep, tiersFor, type HomeForm } from "./HomeProfileStep";
+import { PlanStep } from "./PlanStep";
+import { MAX_ROOMS, RoomScopeStep, newRoom, toRoomDrafts, type RoomForm } from "./RoomScopeStep";
 import { StepIndicator } from "./StepIndicator";
-import { LocationTierStep } from "./LocationTierStep";
-import { RoomScopeStep, newRoom, type RoomForm } from "./RoomScopeStep";
 import {
   TIME_WINDOWS,
   TimeEstimateStep,
-  nextSevenDays,
+  firstOpenWindow,
+  nextDays,
   windowAvailable,
   windowISO,
   type WindowKey,
 } from "./TimeEstimateStep";
-import { buildQuote } from "./lines";
+import { useQuote, type QuoteInput } from "./useQuote";
 
-const BOOKING_TYPES: BookingType[] = ["pay_per_clean", "subscription_deep_baseline", "subscription_maintenance"];
-const TIERS: ServiceTier[] = ["standard", "deep", "move_out"];
-
-function firstOpenWindow(day: Date): WindowKey | null {
-  return TIME_WINDOWS.find((w) => windowAvailable(day, w))?.key ?? null;
-}
+type StepId = "home" | "plan" | "rooms" | "time";
+const STEP_LABEL: Record<StepId, string> = { home: "Your home", plan: "Plan", rooms: "Room photos", time: "Time & price" };
+const BOOKING_TYPES: BookingType[] = ["baseline_deep", "one_time", "subscription_maintenance", "credit_deep"];
+const PLAN_IDS: PlanId[] = ["essential", "plus", "premium"];
 
 export function BookWizard() {
-  const { profile, refreshProfile } = useAuth();
+  const { profile, session, refreshProfile } = useAuth();
   const router = useRouter();
   const params = useSearchParams();
+  const { plans, error: plansError } = useSubscriptionPlans();
 
+  // ---- what this customer may book ----
+  const hasBaseline = !!profile?.baseline_job_id;
+  const planActive = profile?.subscription_status === "active" && !!profile?.subscription_plan;
   const credits = num(profile?.clean_credits);
-  const subActive = profile?.subscription_status === "active" && !!profile?.baseline_job_id;
+  const available = useMemo<BookingType[]>(() => {
+    if (!hasBaseline) return ["baseline_deep"];
+    const out: BookingType[] = [];
+    if (planActive) out.push("subscription_maintenance");
+    if (planActive && credits >= 1) out.push("credit_deep");
+    out.push("one_time");
+    return out;
+  }, [hasBaseline, planActive, credits]);
 
-  // ---- initial state from search params (profile is loaded — AppShell gates children) ----
-  const [notice, setNotice] = useState<string | null>(null);
-  const [bookingType, setBookingType] = useState<BookingType | null>(() => {
-    const t = params.get("type") as BookingType | null;
-    if (!t || !BOOKING_TYPES.includes(t)) return null;
-    if (t === "subscription_maintenance" && !subActive) return "subscription_deep_baseline";
-    return t;
-  });
-  const [step, setStep] = useState(() => (bookingType ? 1 : 0));
-  const [chosenTier, setChosenTier] = useState<ServiceTier>(() => {
-    const t = params.get("tier") as ServiceTier | null;
-    return t && TIERS.includes(t) ? t : "standard";
-  });
-  const [redeem, setRedeem] = useState(
-    () => params.get("redeem") === "1" && bookingType === "pay_per_clean" && credits >= CREDITS_FOR_FREE_DEEP,
+  const requested = params.get("type") as BookingType | null;
+  const [bookingType, setBookingType] = useState<BookingType>(() =>
+    requested && available.includes(requested) ? requested : available[0],
   );
-  const [address, setAddress] = useState(profile?.address ?? "");
+  const notice = useMemo(() => {
+    if (!requested || !BOOKING_TYPES.includes(requested) || available.includes(requested)) return null;
+    if (!hasBaseline)
+      return "New clients start with a Baseline Deep Clean: it sets the photo standard every later clean is checked against.";
+    if (requested === "baseline_deep") return "Your baseline is already set, so pick any clean below.";
+    if (requested === "credit_deep") return planActive ? "You have no deep-clean credits left." : "Deep-clean credits come with a plan.";
+    return "Maintenance cleans need an active plan. You can still book a one-time clean.";
+  }, [requested, available, hasBaseline, planActive]);
+
+  const [tier, setTier] = useState<ServiceTier>(() => {
+    const t = params.get("tier") as ServiceTier | null;
+    const allowed = tiersFor(bookingType);
+    return t && allowed.includes(t) ? t : allowed[0];
+  });
+  const [plan, setPlan] = useState<PlanId | null>(() => {
+    const p = params.get("plan") as PlanId | null;
+    return p && PLAN_IDS.includes(p) ? p : null;
+  });
+
+  const [home, setHome] = useState<HomeForm>(() => ({
+    address: profile?.address ?? "",
+    sqft: profile?.home_sqft ? num(profile.home_sqft) : 1200,
+    bedrooms: profile?.home_bedrooms != null ? num(profile.home_bedrooms) : 2,
+    bathrooms: profile?.home_bathrooms != null ? num(profile.home_bathrooms) : 1,
+    flooring: (profile?.home_flooring ?? []) as Flooring[],
+    condition: "moderate" as Condition,
+  }));
   const [rooms, setRooms] = useState<RoomForm[]>([]);
   const [layoutNotes, setLayoutNotes] = useState("");
   const [prefilled, setPrefilled] = useState(false);
-  const days = useMemo(() => nextSevenDays(), []);
-  const [day, setDay] = useState<Date | null>(() => days.find((d) => firstOpenWindow(d)) ?? null);
-  const [win, setWin] = useState<WindowKey | null>(() => (day ? firstOpenWindow(day) : null));
+  const days = useMemo(() => nextDays(14), []);
+  // Default to the first window a full day out, so the first estimate isn't a rush price.
+  const [initial] = useState(() => {
+    const later = new Date(Date.now() + 24 * 3_600_000);
+    for (const d of days) {
+      const w = TIME_WINDOWS.find((x) => windowAvailable(d, x, later));
+      if (w) return { day: d, win: w.key as WindowKey };
+    }
+    const d = days.find((x) => firstOpenWindow(x)) ?? null;
+    return { day: d, win: d ? firstOpenWindow(d) : null };
+  });
+  const [day, setDay] = useState<Date | null>(initial.day);
+  const [win, setWin] = useState<WindowKey | null>(initial.win);
+  const [stepIdx, setStepIdx] = useState(0);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bookedId = useRef<string | null>(null);
 
-  // Explain any param coercion once.
-  const noticeShown = useRef(false);
-  useEffect(() => {
-    if (noticeShown.current) return;
-    noticeShown.current = true;
-    if (params.get("type") === "subscription_maintenance" && !subActive)
-      setNotice("Maintenance cleans unlock after your baseline Deep Clean — let's book that first.");
-    else if (params.get("redeem") === "1" && credits < CREDITS_FOR_FREE_DEEP)
-      setNotice(`You need ${CREDITS_FOR_FREE_DEEP} Clean Credits to redeem a free Deep Clean (you have ${credits}).`);
-  }, [params, subActive, credits]);
+  const steps: StepId[] = bookingType === "baseline_deep" ? ["home", "plan", "rooms", "time"] : ["home", "rooms", "time"];
+  const step = steps[Math.min(stepIdx, steps.length - 1)];
 
-  // Maintenance convenience: prefill room names from the baseline job.
-  const baselineId = profile?.baseline_job_id;
+  // ---- new client with a baseline already booked? (server rejects a second one) ----
+  const uid = session?.user.id;
+  const [openBaseline, setOpenBaseline] = useState<string | null | undefined>(hasBaseline ? null : undefined);
   useEffect(() => {
-    if (bookingType !== "subscription_maintenance" || !baselineId || prefilled) return;
-    let cancelled = false;
+    if (hasBaseline || !uid) {
+      setOpenBaseline(null);
+      return;
+    }
+    let alive = true;
+    supabase()
+      .from("jobs")
+      .select("id")
+      .eq("customer_id", uid)
+      .eq("booking_type", "baseline_deep")
+      .not("status", "in", "(cancelled,completed)")
+      .limit(1)
+      .then(({ data }) => alive && setOpenBaseline((data as { id: string }[] | null)?.[0]?.id ?? null));
+    return () => {
+      alive = false;
+    };
+  }, [hasBaseline, uid]);
+
+  // ---- returning clients: prefill rooms (names + types) from the baseline job ----
+  const baselineId = profile?.baseline_job_id ?? null;
+  const prefillTried = useRef(false);
+  useEffect(() => {
+    if (!baselineId || prefillTried.current) return;
+    prefillTried.current = true;
     supabase()
       .from("job_rooms")
-      .select("room_name, sort_order")
+      .select("room_name, room_type, sort_order")
       .eq("job_id", baselineId)
       .order("sort_order")
       .then(({ data }) => {
-        if (cancelled || !data?.length) return;
+        if (!data?.length) return;
+        const out: RoomForm[] = [];
+        for (const r of (data as { room_name: string; room_type: RoomType | null }[]).slice(0, MAX_ROOMS))
+          out.push(newRoom(r.room_name, r.room_type ?? "other", out.map((o) => o.room_name)));
+        // Runs on mount while the customer is still on step 1, so rooms are empty in practice.
+        setRooms((prev) => (prev.length ? prev : out));
         setPrefilled(true);
-        setRooms((prev) => {
-          if (prev.length) return prev;
-          const out: RoomForm[] = [];
-          for (const r of data as { room_name: string }[]) out.push(newRoom(r.room_name, out.map((o) => o.room_name)));
-          return out;
-        });
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [bookingType, baselineId, prefilled]);
+  }, [baselineId]);
 
-  const quote = useMemo(
-    () => buildQuote(bookingType ?? "pay_per_clean", chosenTier, rooms.length, redeem),
-    [bookingType, chosenTier, rooms.length, redeem],
-  );
+  // ---- location ----
+  const addr = home.address.trim();
+  const coords = useMemo<[number, number] | null>(() => {
+    if (addr.length < 5) return null;
+    if (profile?.address && profile.address.trim() === addr && profile.lat != null && profile.lng != null)
+      return [num(profile.lat), num(profile.lng)];
+    return demoGeocode(addr);
+  }, [addr, profile?.address, profile?.lat, profile?.lng]);
+
+  const winDef = TIME_WINDOWS.find((w) => w.key === win);
+  const timeOk = !!day && !!winDef && windowAvailable(day, winDef);
+  const iso = day && win ? windowISO(day, win) : null;
+
+  // ---- live server quote ----
+  const quoteInput: QuoteInput | null = coords
+    ? {
+        p_booking_type: bookingType,
+        p_tier: tier,
+        p_sqft: Math.round(home.sqft),
+        p_bedrooms: Math.round(home.bedrooms),
+        p_bathrooms: home.bathrooms,
+        p_flooring: home.flooring,
+        p_condition: home.condition,
+        p_lat: coords[0],
+        p_lng: coords[1],
+        p_scheduled_window: iso?.start ?? null,
+        p_plan: bookingType === "baseline_deep" ? plan : null,
+      }
+    : null;
+  const { quote, loading: quoteLoading, error: quoteError } = useQuote(quoteInput);
 
   // ---- validation ----
   const missingPhotos = rooms.filter((r) => !r.customer_photo_url).length;
   const unnamed = rooms.some((r) => !r.room_name.trim());
-  const step1Ok = address.trim().length >= 5;
-  const step2Ok = rooms.length > 0 && missingPhotos === 0 && !unnamed;
-  const step3Ok = !!day && !!win && windowAvailable(day, TIME_WINDOWS.find((w) => w.key === win)!);
-
+  const ok: Record<StepId, boolean> = {
+    home: !!coords,
+    plan: true,
+    rooms: rooms.length > 0 && missingPhotos === 0 && !unnamed,
+    time: timeOk && !!quote && !quoteLoading && !quoteError,
+  };
   const hint =
-    step === 1 && !step1Ok
+    step === "home" && !coords
       ? "Enter the address to clean"
-      : step === 2 && rooms.length === 0
+      : step === "rooms" && rooms.length === 0
         ? "Add at least one room"
-        : step === 2 && missingPhotos > 0
-          ? `Add a photo for every room (${missingPhotos} missing)`
-          : step === 2 && unnamed
+        : step === "rooms" && missingPhotos > 0
+          ? `Add an overview photo for every room (${missingPhotos} missing)`
+          : step === "rooms" && unnamed
             ? "Give every room a name"
-            : step === 3 && !step3Ok
+            : step === "time" && !timeOk
               ? "Pick a day and arrival window"
-              : null;
+              : quoteError
+                ? quoteError
+                : quote
+                  ? `Est. total ${money(quote.total)}${quote.deposit > 0 ? ` · ${money(quote.deposit)} due today` : ""}`
+                  : null;
 
-  const go = (n: number) => {
+  const go = (i: number) => {
     setError(null);
-    setStep(n);
+    setStepIdx(i);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const choosePlan = (t: BookingType) => {
+  const chooseType = (t: BookingType) => {
     setBookingType(t);
-    if (t !== "pay_per_clean") setRedeem(false);
-    if (t !== "subscription_maintenance" && prefilled) {
-      // Drop untouched baseline prefills when switching away from maintenance.
-      setRooms((prev) => prev.filter((r) => r.customer_photo_url || r.customer_note));
-      setPrefilled(false);
-    }
-    go(1);
+    const allowed = tiersFor(t);
+    setTier((cur) => (allowed.includes(cur) ? cur : allowed[0]));
   };
 
   const onDay = (d: Date) => {
@@ -152,31 +227,33 @@ export function BookWizard() {
     if (!current || !windowAvailable(d, current)) setWin(firstOpenWindow(d));
   };
 
+  const typeBlurb = (t: BookingType) => {
+    const p = plans?.find((x) => x.id === profile?.subscription_plan);
+    if (t === "subscription_maintenance")
+      return p ? `${p.label} plan · ${pct(p.maintenance_discount)} off, checked against your baseline` : "Plan discount, checked against your baseline";
+    if (t === "credit_deep") return `Spend 1 of your ${credits} credit${credits === 1 ? "" : "s"}: the clean itself is $0`;
+    return "Any tier, whenever you need it";
+  };
+
   const confirmBooking = async (cardLast4: string) => {
-    if (!bookingType || !day || !win) throw new Error("Pick a time first");
+    if (!coords || !iso) throw new Error("Pick a time first");
     setError(null);
-    const addr = address.trim();
-    const coords: [number, number] =
-      profile?.address && profile.address.trim() === addr && profile.lat != null && profile.lng != null
-        ? [num(profile.lat), num(profile.lng)]
-        : demoGeocode(addr);
-    const { start, end } = windowISO(day, win);
-    const payload: RoomDraft[] = rooms.map((r) => ({
-      room_name: r.room_name.trim(),
-      customer_note: r.customer_note.trim(),
-      customer_photo_url: r.customer_photo_url,
-    }));
-    const { data, error: rpcError } = await supabase().rpc("book_job", {
+    const { data, error: rpcError } = await supabase().rpc("book_clean", {
       p_booking_type: bookingType,
-      p_service_tier: quote.tier,
+      p_tier: tier,
       p_address: addr,
       p_lat: coords[0],
       p_lng: coords[1],
-      p_scheduled_window: start,
-      p_scheduled_end: end,
+      p_sqft: Math.round(home.sqft),
+      p_bedrooms: Math.round(home.bedrooms),
+      p_bathrooms: home.bathrooms,
+      p_flooring: home.flooring,
+      p_condition: home.condition,
+      p_scheduled_window: iso.start,
+      p_scheduled_end: iso.end,
       p_layout_notes: layoutNotes.trim() || null,
-      p_rooms: payload,
-      p_redeem_credits: redeem,
+      p_rooms: toRoomDrafts(rooms),
+      p_plan: bookingType === "baseline_deep" ? plan : null,
       p_card_last4: cardLast4,
     });
     if (rpcError || !data) {
@@ -186,7 +263,7 @@ export function BookWizard() {
     }
     bookedId.current = String(data);
     await refreshProfile();
-    // Let the "authorized" animation play, then jump to the live tracker.
+    // Let the success animation play, then jump to the live tracker.
     setTimeout(() => {
       if (bookedId.current) router.replace(`/customer/jobs/${bookedId.current}`);
     }, 1100);
@@ -197,80 +274,79 @@ export function BookWizard() {
     else setCheckoutOpen(false);
   };
 
-  // ---- Step 0: choose a plan ----
-  if (step === 0 || !bookingType) {
+  if (!profile || openBaseline === undefined) return <PageLoader />;
+
+  if (openBaseline) {
     return (
-      <div className="space-y-3">
-        <div className="px-1 pt-1">
-          <h1 className="text-2xl font-extrabold tracking-tight">Book a clean</h1>
-          <p className="text-sm text-ink-2">How would you like to book?</p>
-        </div>
-        {notice && <Notice>{notice}</Notice>}
-        <PlanCard
-          onClick={() => choosePlan("pay_per_clean")}
-          icon={<Gift className="h-5 w-5" />}
-          tag="Option A"
-          title="Pay-Per-Clean"
-          body="Any tier, whenever you need it. Earns +1 Clean Credit on completion — 5 credits = a free Deep Clean."
-          badge={`${Math.min(credits, CREDITS_FOR_FREE_DEEP)}/${CREDITS_FOR_FREE_DEEP} credits`}
-        />
-        {subActive ? (
-          <PlanCard
-            onClick={() => choosePlan("subscription_maintenance")}
-            icon={<Repeat className="h-5 w-5" />}
-            tag="Option B · Subscription"
-            title="Maintenance clean"
-            body="Your Baseline is locked. Standard tier at 20% off, with today's photos compared against your Baseline."
-            badge="20% off"
-          />
-        ) : (
-          <PlanCard
-            onClick={() => choosePlan("subscription_deep_baseline")}
-            icon={<ShieldCheck className="h-5 w-5" />}
-            tag="Option B · Subscription"
-            title="Start with a Baseline Deep Clean"
-            body="One Deep Clean sets your home's visual Baseline, then unlocks recurring maintenance cleans at 20% off."
-            badge="Step 1 of plan"
-          />
-        )}
-      </div>
+      <Card className="mt-2 space-y-3 p-5 text-center">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-brand-soft text-brand">
+          <CalendarCheck className="h-7 w-7" />
+        </span>
+        <p className="text-xl font-extrabold">Your Baseline Deep Clean is booked</p>
+        <p className="text-sm text-ink-2">
+          Once you approve its walk-through, your baseline is locked and you can book maintenance and one-time cleans.
+        </p>
+        <Link
+          href={`/customer/jobs/${openBaseline}`}
+          className="flex h-12 items-center justify-center gap-2 rounded-full bg-brand font-bold text-white hover:bg-brand-dark"
+        >
+          Track it <ArrowRight className="h-4 w-4" />
+        </Link>
+      </Card>
     );
   }
 
+  const checkoutLines: CheckoutLine[] = quote
+    ? [
+        ...quote.lines,
+        { label: "Clean total", amount: quote.total, muted: true },
+        { label: `Due today (${pct(quote.deposit_pct)} deposit)`, amount: quote.deposit },
+        { label: "Balance after you approve the walk-through", amount: quote.balance, muted: true },
+      ]
+    : [];
+
   return (
     <div>
-      <StepIndicator current={step} />
-      {notice && step === 1 && (
-        <div className="mb-3">
-          <Notice>{notice}</Notice>
+      <StepIndicator
+        steps={steps.map((s) => STEP_LABEL[s])}
+        current={Math.min(stepIdx, steps.length - 1)}
+        backLabel={stepIdx === 0 ? "Cancel" : "Back"}
+        onBack={() => (stepIdx === 0 ? router.push("/customer") : go(stepIdx - 1))}
+      />
+
+      {notice && stepIdx === 0 && (
+        <div className="mb-4">
+          <Notice>
+            <span className="flex items-start gap-1.5">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {notice}
+            </span>
+          </Notice>
         </div>
       )}
 
-      {step === 1 && (
-        <>
-          <PlanSummary bookingType={bookingType} redeem={redeem} onChange={() => go(0)} />
-          <LocationTierStep
-            bookingType={bookingType}
-            address={address}
-            onAddress={setAddress}
-            tier={quote.tier}
-            onTier={setChosenTier}
-            redeem={redeem}
-            onRedeem={setRedeem}
-            credits={credits}
-          />
-        </>
+      {step === "home" && (
+        <HomeProfileStep
+          bookingType={bookingType}
+          availableTypes={available}
+          onBookingType={chooseType}
+          typeBlurb={typeBlurb}
+          home={home}
+          onHome={(patch) => setHome((h) => ({ ...h, ...patch }))}
+          tier={tier}
+          onTier={setTier}
+        />
       )}
-      {step === 2 && (
+      {step === "plan" && <PlanStep plans={plans} error={plansError} plan={plan} onPlan={setPlan} />}
+      {step === "rooms" && (
         <RoomScopeStep
           rooms={rooms}
           onRooms={setRooms}
           layoutNotes={layoutNotes}
           onLayoutNotes={setLayoutNotes}
-          prefilledFromBaseline={prefilled && bookingType === "subscription_maintenance"}
+          prefilledFromBaseline={prefilled}
         />
       )}
-      {step === 3 && (
+      {step === "time" && (
         <>
           <TimeEstimateStep
             days={days}
@@ -279,6 +355,8 @@ export function BookWizard() {
             win={win}
             onWin={setWin}
             quote={quote}
+            loading={quoteLoading}
+            error={quoteError}
             bookingType={bookingType}
             roomCount={rooms.length}
           />
@@ -290,96 +368,27 @@ export function BookWizard() {
 
       <ActionBarSpacer />
       <ActionBar hint={hint}>
-        <Button variant="secondary" size="lg" className="w-28 shrink-0" onClick={() => go(step - 1)}>
-          <ArrowLeft className="h-4 w-4" /> Back
-        </Button>
-        {step < 3 ? (
-          <Button size="lg" className="flex-1" disabled={step === 1 ? !step1Ok : !step2Ok} onClick={() => go(step + 1)}>
+        {step !== "time" ? (
+          <Button size="lg" full disabled={!ok[step]} onClick={() => go(stepIdx + 1)}>
             Continue <ArrowRight className="h-4 w-4" />
           </Button>
         ) : (
-          <Button size="lg" className="flex-1" disabled={!step3Ok} onClick={() => setCheckoutOpen(true)}>
-            Continue to checkout
+          <Button size="lg" full disabled={!ok.time} onClick={() => setCheckoutOpen(true)}>
+            {quote && quote.deposit > 0 ? `Continue · ${money(quote.deposit)} due today` : "Continue to confirm"}
           </Button>
         )}
       </ActionBar>
 
-      <SimulatedCheckout
-        open={checkoutOpen}
-        onClose={closeCheckout}
-        lines={quote.lines}
-        total={quote.price}
-        onConfirm={confirmBooking}
-      />
-    </div>
-  );
-}
-
-function Notice({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {children}
-    </p>
-  );
-}
-
-function PlanCard({
-  onClick,
-  icon,
-  tag,
-  title,
-  body,
-  badge,
-}: {
-  onClick: () => void;
-  icon: React.ReactNode;
-  tag: string;
-  title: string;
-  body: string;
-  badge: string;
-}) {
-  return (
-    <button type="button" onClick={onClick} className="block w-full text-left">
-      <Card className="flex items-center gap-3 p-4 transition active:scale-[0.99]">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
-          {icon}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-3">{tag}</span>
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-bold text-ink-2">{badge}</span>
-          </span>
-          <span className="mt-1 block text-lg font-extrabold">{title}</span>
-          <span className="block text-sm text-ink-2">{body}</span>
-        </span>
-        <ChevronRight className="h-5 w-5 shrink-0 text-ink-3" />
-      </Card>
-    </button>
-  );
-}
-
-function PlanSummary({ bookingType, redeem, onChange }: { bookingType: BookingType; redeem: boolean; onChange: () => void }) {
-  const label =
-    bookingType === "pay_per_clean"
-      ? redeem
-        ? "Pay-Per-Clean · free with credits"
-        : "Pay-Per-Clean · earns +1 credit"
-      : bookingType === "subscription_deep_baseline"
-        ? "Subscription · Baseline Deep Clean"
-        : "Subscription · Maintenance (20% off)";
-  return (
-    <div
-      className={clsx(
-        "mb-4 flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5",
-        bookingType === "pay_per_clean" ? "bg-surface-2" : "bg-brand-soft",
+      {quote && (
+        <SimulatedCheckout
+          open={checkoutOpen}
+          onClose={closeCheckout}
+          lines={checkoutLines}
+          total={quote.deposit}
+          confirmLabel={quote.deposit > 0 ? `Pay deposit ${money(quote.deposit)}` : "Confirm clean"}
+          onConfirm={confirmBooking}
+        />
       )}
-    >
-      <span className="flex items-center gap-2 text-sm font-semibold">
-        <Sparkles className="h-4 w-4 text-brand" /> {label}
-      </span>
-      <button type="button" onClick={onChange} className="text-sm font-semibold text-brand">
-        Change
-      </button>
     </div>
   );
 }

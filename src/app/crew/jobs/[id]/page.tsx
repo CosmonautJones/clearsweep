@@ -4,20 +4,38 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import clsx from "clsx";
-import { ArrowLeft, Clock, ExternalLink, Hourglass, MapPin, PlayCircle, ScanSearch, SearchX, StickyNote } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Ban, ClipboardCheck, Hourglass, PlayCircle, ScanSearch, SearchX, Send, Wand2 } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
-import { Button, Card, EmptyState, ErrorNote, PageLoader, Photo, Pill, SectionTitle, StatusBadge } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
+import { StagedPhoto } from "@/components/ui/Stage";
 import { ChatButton } from "@/components/chat/ChatDrawer";
 import { ScopeAdjustmentButton } from "@/components/scope/Scope";
-import { RoomTaskCard } from "@/components/crew/RoomTaskCard";
-import { CompletionSheet, PayoutBreakdown, type PayoutData } from "@/components/crew/PayoutSummary";
-import { BottomBar, BottomBarSpacer, Stat } from "@/components/crew/CrewUI";
-import { fetchNames, mapsUrl, minsBetween, normalizeJob, payoutOf, rewardLine } from "@/components/crew/crewData";
+import { ActiveJobHeader } from "@/components/crew/ActiveJobHeader";
+import { RoomTaskCard, type RoomPatch } from "@/components/crew/RoomTaskCard";
+import { CompletedPayout, PendingReviewCard, SubmitSheet, type PayoutData } from "@/components/crew/PayoutSummary";
+import { BottomBar, BottomBarSpacer, Toast } from "@/components/crew/CrewUI";
+import {
+  SUBMITTABLE_STATUSES,
+  WORKING_STATUSES,
+  checkpointsDone,
+  cleanShareOf,
+  fetchNames,
+  minsBetween,
+  normalizeJob,
+  normalizeRoom,
+  payoutOf,
+  travelShareOf,
+} from "@/components/crew/crewData";
+import { fastVerifyAll, startJob as rpcStartJob, submitJob } from "@/components/crew/crewActions";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
-import { BOOKING_LABEL, TIER_LABEL, duration, errMsg, money, windowLabel } from "@/lib/format";
-import type { CompletionSummary, Job, JobRoom, JobStatus, ScopeAdjustment } from "@/lib/types";
+import { duration, errMsg, money } from "@/lib/format";
+import type { Job, JobPhoto, JobRoom, JobStatus, ScopeAdjustment } from "@/lib/types";
 import { num } from "@/lib/types";
+
+type RtTable = Parameters<typeof useRealtime>[0][number]["table"];
+// job_photos is in the realtime publication; cast in case the shared Table union hasn't caught up.
+const JOB_PHOTOS = "job_photos" as string as RtTable;
 
 export default function CrewJobPage() {
   const { id } = useParams<{ id: string }>();
@@ -26,19 +44,23 @@ export default function CrewJobPage() {
 
   const [job, setJob] = useState<Job | null | undefined>(undefined);
   const [rooms, setRooms] = useState<JobRoom[]>([]);
+  const [photos, setPhotos] = useState<Record<string, JobPhoto[]>>({});
   const [customerName, setCustomerName] = useState("Customer");
   const [pendingAdj, setPendingAdj] = useState<ScopeAdjustment | null>(null);
   const [openId, setOpenId] = useState<string | null | undefined>(undefined);
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [summary, setSummary] = useState<PayoutData | null>(null);
+  const [submitted, setSubmitted] = useState<{ data: PayoutData; autoApproveAt: string | null; touchUp: boolean } | null>(null);
+  const [verifying, setVerifying] = useState<{ done: number; total: number } | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" | "success" } | null>(null);
+  const clearToast = useCallback(() => setToast(null), []);
   const loadSeq = useRef(0);
 
   const load = useCallback(async () => {
     if (!id) return;
     const seq = ++loadSeq.current;
     const sb = supabase();
-    const [jobRes, roomRes, adjRes] = await Promise.all([
+    const [jobRes, roomRes, adjRes, photoRes] = await Promise.all([
       sb.from("jobs").select("*").eq("id", id).maybeSingle(),
       sb.from("job_rooms").select("*").eq("job_id", id).order("sort_order", { ascending: true }),
       sb
@@ -48,6 +70,7 @@ export default function CrewJobPage() {
         .eq("status", "pending")
         .order("created_at", { ascending: false })
         .limit(1),
+      sb.from("job_photos").select("*").eq("job_id", id).order("created_at", { ascending: true }),
     ]);
     if (seq !== loadSeq.current) return;
     if (jobRes.error) return; // transient network error: keep showing what we have
@@ -56,12 +79,19 @@ export default function CrewJobPage() {
       return;
     }
     const j = normalizeJob(jobRes.data as Job);
-    const names = await fetchNames([j.customer_id]);
+    const names = await fetchNames([j.customer_id]).catch(() => ({}) as Record<string, string>);
     if (seq !== loadSeq.current) return;
     setJob(j);
-    setRooms(((roomRes.data ?? []) as JobRoom[]).slice().sort((a, b) => a.sort_order - b.sort_order));
-    setPendingAdj(((adjRes.data ?? []) as ScopeAdjustment[])[0] ?? null);
-    setCustomerName(names[j.customer_id] ?? "Customer");
+    if (!roomRes.error) {
+      setRooms(((roomRes.data ?? []) as JobRoom[]).map(normalizeRoom).sort((a, b) => a.sort_order - b.sort_order));
+    }
+    if (!adjRes.error) setPendingAdj(((adjRes.data ?? []) as ScopeAdjustment[])[0] ?? null);
+    if (!photoRes.error) {
+      const m: Record<string, JobPhoto[]> = {};
+      for (const p of (photoRes.data ?? []) as JobPhoto[]) (m[p.room_id] ??= []).push(p);
+      setPhotos(m);
+    }
+    if (names[j.customer_id]) setCustomerName(names[j.customer_id]);
   }, [id]);
 
   useEffect(() => {
@@ -80,25 +110,41 @@ export default function CrewJobPage() {
     [
       { table: "jobs", filter: `id=eq.${id}` },
       { table: "job_rooms", filter: `job_id=eq.${id}` },
+      { table: JOB_PHOTOS, filter: `job_id=eq.${id}` },
       { table: "scope_adjustments", filter: `job_id=eq.${id}` },
     ],
     scheduleLoad,
     [id, scheduleLoad],
   );
 
-  const patchRoom = useCallback(
-    (roomId: string, patch: Partial<JobRoom>) => {
-      setRooms((rs) => rs.map((r) => (r.id === roomId ? { ...r, ...patch } : r)));
-      // Finished a room → auto-advance to the next unfinished one (top to bottom).
-      if (patch.is_completed) setOpenId(rooms.find((r) => r.id !== roomId && !r.is_completed)?.id ?? null);
-    },
-    [rooms],
+  // Refetch when the tab comes back (phones suspend websockets).
+  useEffect(() => {
+    const onVis = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [load]);
+
+  const status = job?.status;
+  const pending = status === "scope_adjustment_pending";
+  // While a scope change is pending, show the stage the job was in before the request.
+  const stage: JobStatus | undefined = pending ? ((pendingAdj?.prev_status as JobStatus) ?? "in_progress") : status;
+  const touchUp = stage === "touch_up";
+  const working = stage === "in_progress" || stage === "touch_up";
+
+  // Touch-up: customer-flagged rooms first.
+  const ordered = useMemo(
+    () => (touchUp ? [...rooms].sort((a, b) => Number(b.flagged) - Number(a.flagged) || a.sort_order - b.sort_order) : rooms),
+    [rooms, touchUp],
   );
 
-  const doneCount = rooms.filter((r) => r.is_completed).length;
-  const missingAfter = useMemo(() => rooms.filter((r) => !r.crew_after_photo_url), [rooms]);
-  const firstIncomplete = rooms.find((r) => !r.is_completed);
-  const effectiveOpen = openId === undefined ? (firstIncomplete?.id ?? null) : openId;
+  const patchRoom = useCallback(
+    (roomId: string, patch: RoomPatch) => {
+      setRooms((rs) => rs.map((r) => (r.id === roomId ? { ...r, ...patch } : r)));
+      // Finished a room → auto-advance to the next unfinished one (top to bottom).
+      if (patch.is_completed) setOpenId(ordered.find((r) => r.id !== roomId && !r.is_completed)?.id ?? null);
+    },
+    [ordered],
+  );
 
   if (job === undefined) return <PageLoader />;
 
@@ -133,17 +179,26 @@ export default function CrewJobPage() {
     );
   }
 
-  const pending = job.status === "scope_adjustment_pending";
-  // While a scope change is pending, show the stage the job was in before the request.
-  const stage: JobStatus = pending ? ((pendingAdj?.prev_status as JobStatus) ?? "in_progress") : job.status;
-  const working = stage === "in_progress";
-  const canUpload = job.status === "in_progress" || pending;
-  const canComplete = job.status === "in_progress" && rooms.length > 0 && missingAfter.length === 0;
-  const completeHint = pending
+  const canUpload = WORKING_STATUSES.includes(job.status);
+  const doneRooms = rooms.filter((r) => r.is_completed).length;
+  const cpTotal = rooms.reduce((s, r) => s + r.checkpoints.length, 0);
+  const cpDone = rooms.reduce((s, r) => s + checkpointsDone(r.checkpoints), 0);
+  const missingAfter = rooms.filter((r) => !r.crew_after_photo_url);
+  const flaggedOpen = touchUp ? rooms.filter((r) => r.flagged && !r.is_completed) : [];
+  const canSubmit = SUBMITTABLE_STATUSES.includes(job.status) && rooms.length > 0 && missingAfter.length === 0;
+  const submitHint = pending
     ? "Waiting for the customer to answer your scope change."
     : missingAfter.length
-      ? `Add After photo${missingAfter.length === 1 ? "" : "s"}: ${missingAfter.map((r) => r.room_name).join(", ")}`
-      : null;
+      ? `After photo needed: ${missingAfter.map((r) => r.room_name).join(", ")}`
+      : flaggedOpen.length
+        ? `Re-shoot & complete flagged room${flaggedOpen.length === 1 ? "" : "s"}: ${flaggedOpen.map((r) => r.room_name).join(", ")}`
+        : null;
+
+  const firstOpen = (touchUp ? flaggedOpen[0] : undefined) ?? ordered.find((r) => !r.is_completed);
+  const effectiveOpen = openId === undefined ? (firstOpen?.id ?? null) : openId;
+
+  const travel = travelShareOf(job);
+  const payoutData = (mins: number | null): PayoutData => ({ payout: payoutOf(job), clean: cleanShareOf(job), travel, mins });
 
   const run = async (fn: () => Promise<void>) => {
     setActing(true);
@@ -159,38 +214,70 @@ export default function CrewJobPage() {
 
   const startJob = () =>
     run(async () => {
-      const { error } = await supabase().rpc("start_job", { p_job_id: job.id });
-      if (error) throw error;
+      await rpcStartJob(job.id);
       setJob({ ...job, status: "in_progress", started_at: new Date().toISOString() });
       setOpenId(undefined);
       await load();
     });
 
-  const completeJob = () =>
+  const submit = () =>
     run(async () => {
-      const { data, error } = await supabase().rpc("complete_job", { p_job_id: job.id });
-      if (error) throw error;
-      const s = (data ?? {}) as Partial<CompletionSummary>;
-      setSummary({
-        payout: num(s.payout ?? job.crew_payout),
-        price: num(s.price ?? job.estimated_price),
-        mins: s.duration_mins == null ? null : num(s.duration_mins),
-        reward: rewardLine(job, num(s.credit_awarded), !!s.baseline_locked),
-        baselineLocked: !!s.baseline_locked,
+      const wasTouchUp = job.status === "touch_up";
+      const s = await submitJob(job.id);
+      const payout = s.payout || payoutOf(job);
+      setSubmitted({
+        data: {
+          payout,
+          travel,
+          clean: Math.max(0, Math.round((payout - travel) * 100) / 100),
+          mins: s.duration_mins || minsBetween(job.started_at, new Date().toISOString()),
+        },
+        autoApproveAt: s.auto_approve_at || job.auto_approve_at,
+        touchUp: s.touch_up || wasTouchUp,
       });
       await load();
     });
 
-  const completedData: PayoutData | null =
-    job.status === "completed"
-      ? {
-          payout: payoutOf(job),
-          price: job.estimated_price,
-          mins: minsBetween(job.started_at, job.completed_at),
-          reward: rewardLine(job),
-          baselineLocked: job.booking_type === "subscription_deep_baseline",
-        }
-      : null;
+  const fastVerify = async () => {
+    setActionError(null);
+    setVerifying({ done: 0, total: rooms.length });
+    try {
+      const n = await fastVerifyAll(rooms, { touchUp, onProgress: (done, total) => setVerifying({ done, total }) });
+      await load();
+      setOpenId(null);
+      setToast({ msg: n ? `Demo: ${n} room${n === 1 ? "" : "s"} photo-verified` : "Every room is already verified", tone: "success" });
+    } catch (e) {
+      setActionError(errMsg(e));
+      load();
+    } finally {
+      setVerifying(null);
+    }
+  };
+
+  const gallery = (
+    <div className="space-y-3">
+      {rooms.map((r) => (
+        <Card key={r.id} className="p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-bold">{r.room_name}</span>
+            {r.checkpoints.length > 0 && (
+              <span className="text-xs font-semibold text-ink-3">
+                {checkpointsDone(r.checkpoints)}/{r.checkpoints.length} checks
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <StagedPhoto src={r.crew_before_photo_url} stage="before" alt={`${r.room_name} before`} />
+            <StagedPhoto src={r.crew_after_photo_url} stage="after" alt={`${r.room_name} after`} />
+          </div>
+          {r.flagged && r.flag_note && <p className="mt-2 text-xs text-orange-800">Customer note: “{r.flag_note}”</p>}
+        </Card>
+      ))}
+    </div>
+  );
+
+  const hasBar = stage === "accepted" || working;
+  const showChat = job.status !== "completed" && job.status !== "cancelled";
 
   return (
     <div>
@@ -198,62 +285,7 @@ export default function CrewJobPage() {
         <ArrowLeft className="h-4 w-4" /> My Jobs
       </Link>
 
-      {/* Header */}
-      <Card className="p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <StatusBadge status={job.status} />
-            <h1 className="mt-2 truncate text-xl font-extrabold">{customerName}</h1>
-          </div>
-          <div className="text-right">
-            <div className="text-3xl font-black leading-none tracking-tight text-brand">{money(payoutOf(job))}</div>
-            <div className="mt-1 text-xs text-ink-3">payout · job {money(job.estimated_price)}</div>
-          </div>
-        </div>
-
-        <a
-          href={mapsUrl(job.address)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-3 flex items-center gap-2 rounded-xl bg-surface px-3 py-2.5 text-sm font-semibold active:bg-surface-2"
-        >
-          <MapPin className="h-4 w-4 shrink-0 text-brand" />
-          <span className="min-w-0 flex-1 truncate">{job.address}</span>
-          <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-brand">
-            Open in Maps <ExternalLink className="h-3.5 w-3.5" />
-          </span>
-        </a>
-
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <Stat label="Window" value={<span className="text-sm">{windowLabel(job.scheduled_window, job.scheduled_end)}</span>} />
-          <Stat
-            label="Est. duration"
-            value={
-              <span className="flex items-center gap-1">
-                <Clock className="h-4 w-4 text-ink-3" /> {duration(job.estimated_duration_mins)}
-              </span>
-            }
-          />
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <Pill className="bg-brand-soft text-brand-dark">{TIER_LABEL[job.service_tier]}</Pill>
-          <Pill>{BOOKING_LABEL[job.booking_type]}</Pill>
-          <Pill>
-            {rooms.length} room{rooms.length === 1 ? "" : "s"}
-          </Pill>
-        </div>
-
-        {job.layout_notes && (
-          <div className="mt-3 flex gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-            <StickyNote className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>
-              <span className="font-semibold">Layout notes: </span>
-              {job.layout_notes}
-            </p>
-          </div>
-        )}
-      </Card>
+      <ActiveJobHeader job={job} customerName={customerName} roomCount={rooms.length} />
 
       {pending && (
         <div className="mt-3 flex gap-3 rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 text-orange-900">
@@ -262,11 +294,24 @@ export default function CrewJobPage() {
             <p className="font-bold">Waiting for customer to approve scope change</p>
             {pendingAdj && (
               <p className="mt-0.5">
-                Proposed {money(num(pendingAdj.proposed_price))} · {duration(num(pendingAdj.proposed_duration_mins))}
+                New total {money(num(pendingAdj.proposed_price))} · {duration(num(pendingAdj.proposed_duration_mins))}
                 {pendingAdj.reason ? ` — “${pendingAdj.reason}”` : ""}
               </p>
             )}
-            {canUpload && <p className="mt-0.5 text-orange-800/80">You can keep uploading room photos meanwhile.</p>}
+            <p className="mt-0.5 text-orange-800/80">You can keep uploading room photos meanwhile.</p>
+          </div>
+        </div>
+      )}
+
+      {touchUp && (
+        <div className="mt-3 flex gap-3 rounded-2xl bg-orange-500 px-4 py-3 text-white shadow-card">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div className="text-sm">
+            <p className="font-extrabold">Touch-up requested</p>
+            <p className="mt-0.5 text-white/90">
+              The customer flagged {rooms.filter((r) => r.flagged).length} room{rooms.filter((r) => r.flagged).length === 1 ? "" : "s"} in the
+              walk-through. Fix them, re-shoot the After photos, then submit again.
+            </p>
           </div>
         </div>
       )}
@@ -279,55 +324,80 @@ export default function CrewJobPage() {
             <div className="flex gap-3">
               <ScanSearch className="h-6 w-6 shrink-0 text-brand" />
               <p className="text-sm text-ink-2">
-                Walk each room and compare it to the customer&apos;s photos. If conditions exceed what was booked,
-                request a scope adjustment <span className="font-semibold">before</span> you start.
+                Walk each room and compare it to the customer&apos;s photos. If conditions exceed what was booked, request a scope
+                adjustment <span className="font-semibold">before</span> you start.
               </p>
             </div>
             <ScopeAdjustmentButton job={job} className="mt-3 w-full" />
           </Card>
           <div className="mt-3 space-y-3">
-            {rooms.map((r, i) => (
-              <Card key={r.id} className="p-2.5">
-                <Photo src={r.customer_photo_url} alt={r.room_name} label={`${i + 1}. ${r.room_name}`} />
-                <p className={clsx("mt-2 px-1 text-sm", r.customer_note ? "text-ink-2" : "text-ink-3")}>
-                  {r.customer_note ? `“${r.customer_note}”` : "No notes for this room."}
-                </p>
-              </Card>
-            ))}
+            {rooms.map((r, i) => {
+              const guided = (photos[r.id] ?? []).filter((p) => p.stage === "customer");
+              return (
+                <Card key={r.id} className="p-2.5">
+                  <div className="mb-2 px-1 font-bold">
+                    {i + 1}. {r.room_name}
+                  </div>
+                  <StagedPhoto src={r.customer_photo_url} stage="customer" alt={r.room_name} />
+                  <p className={clsx("mt-2 px-1 text-sm", r.customer_note ? "text-ink-2" : "text-ink-3")}>
+                    {r.customer_note ? `“${r.customer_note}”` : "No notes for this room."}
+                  </p>
+                  {guided.length > 0 && (
+                    <div className="mt-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+                      {guided.map((p) => (
+                        <div key={p.id} className="w-24 shrink-0">
+                          <StagedPhoto src={p.url} stage="customer" alt={p.checkpoint ?? "Detail"} className="rounded-lg" />
+                          <div className="mt-0.5 truncate text-[10px] font-semibold text-ink-3">{p.checkpoint ?? "Detail"}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {r.checkpoints.length > 0 && (
+                    <p className="mt-1.5 px-1 text-xs text-ink-3">Checklist: {r.checkpoints.map((c) => c.label).join(" · ")}</p>
+                  )}
+                </Card>
+              );
+            })}
           </div>
         </>
       )}
 
-      {/* IN PROGRESS (or pending from in progress): room checklist */}
+      {/* IN PROGRESS / TOUCH-UP: top-to-bottom room checklist */}
       {working && (
         <>
-          <SectionTitle>
-            Room checklist
-          </SectionTitle>
+          <SectionTitle>{touchUp ? "Touch-up checklist" : "Room checklist"}</SectionTitle>
           <Card className="mb-3 p-4">
-            <div className="flex items-baseline justify-between">
+            <div className="flex items-baseline justify-between gap-2">
               <span className="text-lg font-extrabold">
-                {doneCount} of {rooms.length} rooms complete
+                {doneRooms} of {rooms.length} rooms
               </span>
-              <span className="text-xs font-semibold text-ink-3">Top to bottom</span>
+              {cpTotal > 0 && (
+                <span className="text-sm font-bold text-ink-3">
+                  {cpDone}/{cpTotal} checkpoints
+                </span>
+              )}
             </div>
             <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-surface-2">
               <div
                 className="h-full rounded-full bg-brand transition-all duration-500"
-                style={{ width: `${rooms.length ? (doneCount / rooms.length) * 100 : 0}%` }}
+                style={{ width: `${rooms.length ? (doneRooms / rooms.length) * 100 : 0}%` }}
               />
             </div>
+            <p className="mt-2 text-xs text-ink-3">Work top to bottom. Tap a room for its checklist and photos.</p>
           </Card>
           <div className="space-y-3">
-            {rooms.map((r, i) => (
+            {ordered.map((r) => (
               <RoomTaskCard
                 key={r.id}
                 room={r}
-                index={i}
+                index={rooms.indexOf(r)}
                 open={effectiveOpen === r.id}
                 onToggle={() => setOpenId(effectiveOpen === r.id ? null : r.id)}
-                editable={canUpload}
+                editable={canUpload && !verifying}
+                touchUp={touchUp}
+                photos={photos[r.id] ?? []}
                 onChanged={patchRoom}
+                onPhotoAdded={scheduleLoad}
               />
             ))}
           </div>
@@ -340,62 +410,116 @@ export default function CrewJobPage() {
         </>
       )}
 
-      {/* COMPLETED */}
-      {completedData && (
+      {/* PENDING REVIEW */}
+      {job.status === "pending_review" && (
         <>
-          <SectionTitle>Payout summary</SectionTitle>
-          <PayoutBreakdown data={completedData} />
-          <SectionTitle>Before &amp; after</SectionTitle>
-          <div className="space-y-3">
-            {rooms.map((r) => (
-              <Card key={r.id} className="p-3">
-                <div className="mb-2 font-bold">{r.room_name}</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Photo src={r.crew_before_photo_url} alt={`${r.room_name} before`} label="Before" />
-                  <Photo src={r.crew_after_photo_url} alt={`${r.room_name} after`} label="After" />
-                </div>
-              </Card>
-            ))}
-          </div>
+          <SectionTitle>Digital walk-through</SectionTitle>
+          <PendingReviewCard autoApproveAt={job.auto_approve_at} payout={payoutData(minsBetween(job.started_at, job.submitted_at))} />
+          <SectionTitle>Your before &amp; after</SectionTitle>
+          {gallery}
         </>
       )}
 
-      {job.status !== "completed" && (
+      {/* COMPLETED */}
+      {job.status === "completed" && (
+        <>
+          <SectionTitle>Payout summary</SectionTitle>
+          <CompletedPayout
+            baseline={job.booking_type === "baseline_deep"}
+            data={payoutData(minsBetween(job.started_at, job.submitted_at ?? job.completed_at))}
+          />
+          <SectionTitle>Before &amp; after</SectionTitle>
+          {gallery}
+        </>
+      )}
+
+      {/* CANCELLED */}
+      {job.status === "cancelled" && (
+        <Card className="mt-3 flex gap-3 p-4">
+          <Ban className="h-6 w-6 shrink-0 text-ink-3" />
+          <div className="text-sm">
+            <p className="font-bold">This job was cancelled</p>
+            <p className="mt-0.5 text-ink-3">
+              {job.cancel_reason ? `Reason: “${job.cancel_reason}”. ` : ""}No action needed — it no longer counts toward your schedule.
+            </p>
+            <Link href="/crew" className="mt-2 inline-block font-bold text-brand">
+              Find another job
+            </Link>
+          </div>
+        </Card>
+      )}
+
+      {showChat && (
         <ChatButton
           jobId={job.id}
           otherPartyName={customerName}
           // Float above the sticky action bar instead of covering it.
-          className={stage === "accepted" || working ? "bottom-[calc(11rem+env(safe-area-inset-bottom))]!" : undefined}
+          className={
+            working
+              ? "bottom-[calc(13.5rem+env(safe-area-inset-bottom))]!"
+              : stage === "accepted"
+                ? "bottom-[calc(10.5rem+env(safe-area-inset-bottom))]!"
+                : undefined
+          }
         />
       )}
 
       {/* Sticky primary action */}
+      {hasBar && <BottomBarSpacer />}
+      {working && <div aria-hidden className="h-14" />}
+
       {stage === "accepted" && (
-        <>
-          <BottomBarSpacer />
-          <BottomBar>
-            <ErrorNote>{actionError}</ErrorNote>
-            <Button size="lg" full loading={acting} disabled={pending} onClick={startJob} className={clsx(actionError && "mt-2")}>
-              <PlayCircle className="h-5 w-5" /> Start Cleaning
-            </Button>
-            {pending && <p className="mt-1.5 text-center text-xs text-ink-3">Waiting for the customer to answer your scope change.</p>}
-          </BottomBar>
-        </>
-      )}
-      {working && (
-        <>
-          <BottomBarSpacer />
-          <BottomBar>
-            <ErrorNote>{actionError}</ErrorNote>
-            <Button size="lg" full loading={acting} disabled={!canComplete} onClick={completeJob} className={clsx(actionError && "mt-2")}>
-              Complete Job · {money(payoutOf(job))}
-            </Button>
-            {!canComplete && completeHint && <p className="mt-1.5 truncate text-center text-xs text-ink-3">{completeHint}</p>}
-          </BottomBar>
-        </>
+        <BottomBar>
+          <ErrorNote>{actionError}</ErrorNote>
+          <Button size="lg" full loading={acting} disabled={pending} onClick={startJob} className={clsx(actionError && "mt-2")}>
+            <PlayCircle className="h-5 w-5" /> Start cleaning
+          </Button>
+          {pending && <p className="mt-1.5 text-center text-xs text-ink-3">Waiting for the customer to answer your scope change.</p>}
+        </BottomBar>
       )}
 
-      <CompletionSheet data={summary} onClose={() => setSummary(null)} />
+      {working && (
+        <BottomBar>
+          <ErrorNote>{actionError}</ErrorNote>
+          <div className={clsx("mb-2 flex items-center justify-between gap-2 text-xs font-bold", actionError && "mt-2")}>
+            <span className="flex items-center gap-1 text-ink-2">
+              <ClipboardCheck className="h-4 w-4 text-ink-3" />
+              {doneRooms} of {rooms.length} rooms{cpTotal > 0 ? ` · ${cpDone}/${cpTotal} checkpoints` : ""}
+            </span>
+            {canUpload && (
+              <button
+                type="button"
+                onClick={fastVerify}
+                disabled={!!verifying || acting}
+                className="flex shrink-0 items-center gap-1 rounded-full border border-dashed border-brand/60 px-2.5 py-1 font-extrabold text-brand disabled:opacity-60"
+                title="Demo shortcut: fills demo photos, ticks every checkpoint and completes each room"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                {verifying ? `Verifying ${verifying.done}/${verifying.total}…` : "Fast-Verify (demo)"}
+              </button>
+            )}
+          </div>
+          <Button
+            size="lg"
+            full
+            loading={acting}
+            disabled={!canSubmit || !!verifying}
+            onClick={submit}
+            className={clsx(canSubmit && "shadow-lg shadow-brand/25")}
+          >
+            <Send className="h-5 w-5" /> {touchUp ? "Resubmit for walk-through" : "Submit for walk-through"}
+          </Button>
+          {submitHint && <p className="mt-1.5 truncate text-center text-xs text-ink-3">{submitHint}</p>}
+        </BottomBar>
+      )}
+
+      <SubmitSheet
+        data={submitted?.data ?? null}
+        autoApproveAt={submitted?.autoApproveAt ?? null}
+        touchUp={!!submitted?.touchUp}
+        onClose={() => setSubmitted(null)}
+      />
+      <Toast message={toast?.msg ?? null} tone={toast?.tone} onDone={clearToast} />
     </div>
   );
 }

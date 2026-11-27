@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarDays, ChevronRight, Gift, ImageIcon, LayoutGrid } from "lucide-react";
+import clsx from "clsx";
+import { CalendarDays, ChevronRight, ImageIcon, LayoutGrid, Wallet } from "lucide-react";
 import { Card, Pill, StatusBadge } from "@/components/ui";
 import { BOOKING_LABEL, TIER_LABEL, money, windowLabel } from "@/lib/format";
 import { jobThumb, roomProgress, type JobWithRooms } from "./data";
@@ -10,10 +11,17 @@ import { jobThumb, roomProgress, type JobWithRooms } from "./data";
 export function JobCard({ job }: { job: JobWithRooms }) {
   const thumb = jobThumb(job);
   const { done, total } = roomProgress(job.job_rooms);
-  const free = job.credits_redeemed > 0;
+  const review = job.status === "pending_review";
+  const live = ["in_progress", "touch_up", "scope_adjustment_pending"].includes(job.status);
   return (
     <Link href={`/customer/jobs/${job.id}`} className="block">
-      <Card className="flex gap-3 p-3 transition active:scale-[0.99]">
+      <Card
+        className={clsx(
+          "flex gap-3 p-3 transition active:scale-[0.99]",
+          review && "ring-2 ring-violet-400",
+          job.status === "cancelled" && "opacity-70",
+        )}
+      >
         <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-surface-2">
           {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -26,10 +34,10 @@ export function JobCard({ job }: { job: JobWithRooms }) {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
-            <p className="truncate font-bold">{TIER_LABEL[job.service_tier]}</p>
-            <p className="shrink-0 font-bold">{free ? "Free" : money(job.estimated_price)}</p>
+            <p className="truncate font-extrabold">{TIER_LABEL[job.service_tier]}</p>
+            <p className="shrink-0 font-extrabold tabular-nums">{money(job.estimated_price)}</p>
           </div>
-          <p className="truncate text-xs text-ink-3">{BOOKING_LABEL[job.booking_type]}</p>
+          <p className="truncate text-xs font-semibold text-ink-3">{BOOKING_LABEL[job.booking_type]}</p>
           <p className="mt-1 flex items-center gap-1 truncate text-xs text-ink-2">
             <CalendarDays className="h-3.5 w-3.5 shrink-0" />
             {windowLabel(job.scheduled_window, job.scheduled_end)}
@@ -38,14 +46,15 @@ export function JobCard({ job }: { job: JobWithRooms }) {
             <StatusBadge status={job.status} />
             <Pill>
               <LayoutGrid className="h-3 w-3" />
-              {job.status === "completed" || done === 0 ? `${total} room${total === 1 ? "" : "s"}` : `${done}/${total} rooms`}
+              {live && total ? `${done}/${total} rooms` : `${total} room${total === 1 ? "" : "s"}`}
             </Pill>
-            {free && (
-              <Pill className="bg-brand-soft text-brand-dark">
-                <Gift className="h-3 w-3" /> Credits
+            {job.deposit_amount > 0 && job.status !== "completed" && job.status !== "cancelled" && (
+              <Pill>
+                <Wallet className="h-3 w-3" /> {money(job.deposit_amount)} deposit paid
               </Pill>
             )}
           </div>
+          {review && <p className="mt-2 text-xs font-extrabold text-violet-700">Walk-through ready: review & approve</p>}
         </div>
         <ChevronRight className="h-5 w-5 shrink-0 self-center text-ink-3" />
       </Card>

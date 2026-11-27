@@ -30,7 +30,10 @@ function TestBadge() {
   );
 }
 
-/** Test-mode payment sheet. Prefilled test card 4242…; calls onConfirm(cardLast4) and shows a processing → authorized animation. */
+/**
+ * Test-mode payment sheet (deposit model). Prefilled test card 4242…; calls onConfirm(cardLast4) and shows a
+ * processing → paid animation. Callers pass the itemized quote as `lines` and `total` = amount due now (the deposit).
+ */
 export function SimulatedCheckout({
   open,
   onClose,
@@ -91,7 +94,7 @@ export function SimulatedCheckout({
     if (stage !== "processing") onClose();
   };
 
-  const label = confirmLabel ?? (free ? "Confirm free clean" : `Authorize ${money(total)}`);
+  const label = confirmLabel ?? (free ? "Confirm booking" : `Pay deposit ${money(total)}`);
 
   return (
     <Sheet
@@ -124,15 +127,15 @@ export function SimulatedCheckout({
           <span className="flex h-20 w-20 items-center justify-center rounded-full bg-brand-soft text-brand animate-fade-in">
             <CheckCircle2 className="h-12 w-12" />
           </span>
-          <p className="text-xl font-extrabold">{free ? "Free clean confirmed" : "Payment authorized"}</p>
+          <p className="text-xl font-extrabold">{free ? "Booking confirmed" : "Deposit paid"}</p>
           <p className="max-w-xs text-sm text-ink-3">
             {free
-              ? "Your Clean Credits covered this one — nothing to pay."
-              : "Payment authorized — you won't be charged until the job is complete."}
+              ? "Nothing due today. Any balance is charged after you approve the walk-through."
+              : "Deposit paid — balance is charged after you approve the walk-through."}
           </p>
           {!free && (
             <p className="rounded-full bg-surface-2 px-3 py-1 text-xs font-semibold text-ink-2">
-              {money(total)} hold · Test Visa •••• {cardDigits.slice(-4)}
+              {money(total)} paid · Test Visa •••• {cardDigits.slice(-4)}
             </p>
           )}
         </div>
@@ -151,7 +154,7 @@ export function SimulatedCheckout({
               ))}
             </div>
             <div className="flex items-center justify-between rounded-b-2xl bg-surface-2 px-4 py-3">
-              <span className="font-bold">Total</span>
+              <span className="font-bold">Due today</span>
               <span className="text-xl font-extrabold tabular-nums">{money(Math.max(total, 0))}</span>
             </div>
           </div>
@@ -209,7 +212,10 @@ export function SimulatedCheckout({
               />
             </div>
             <p className="mt-1.5 text-[11px] text-ink-3">
-              Test card prefilled. {free ? "" : "We place a hold now and charge only after the crew finishes."}
+              Test card prefilled.{" "}
+              {free
+                ? "Saved for any balance after the walk-through."
+                : "Only the deposit is charged now. Cancel 48 h+ ahead for a full deposit refund."}
             </p>
           </div>
 
@@ -221,17 +227,31 @@ export function SimulatedCheckout({
 }
 
 const KIND_LABEL: Record<Payment["kind"], string> = {
-  authorization: "Authorized",
+  deposit: "Deposit (50%)",
+  balance: "Balance after walk-through",
+  refund: "Deposit refunded",
+  forfeit: "Deposit kept (late cancellation)",
   adjustment: "Scope adjustment",
-  capture: "Charged",
+  authorization: "Authorized (legacy)",
+  capture: "Charged (legacy)",
 };
 const KIND_STYLE: Record<Payment["kind"], string> = {
-  authorization: "bg-sky-100 text-sky-800",
+  deposit: "bg-sky-100 text-sky-800",
+  balance: "bg-brand-soft text-brand-dark",
+  refund: "bg-emerald-100 text-emerald-800",
+  forfeit: "bg-zinc-200 text-zinc-700",
   adjustment: "bg-orange-100 text-orange-800",
-  capture: "bg-brand-soft text-brand-dark",
+  authorization: "bg-zinc-100 text-zinc-600",
+  capture: "bg-zinc-100 text-zinc-600",
 };
 
-/** Receipt list for a job (payments table, live). */
+/**
+ * Money that actually moved for a payment row. `forfeit` only records that the deposit already paid was kept
+ * (amount = deposit), and legacy `authorization` was a hold — neither changes what the customer paid.
+ */
+const paidDelta = (p: Payment) => (p.kind === "forfeit" || p.kind === "authorization" ? 0 : p.amount);
+
+/** Receipt list for a job (payments table, live) with a running total paid. */
 export function PaymentHistory({ jobId }: { jobId: string }) {
   const [items, setItems] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -256,22 +276,34 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
     load();
   }, [load]);
 
-  // `payments` isn't in the realtime publication; every payment is written in the same
-  // transaction as a jobs / scope_adjustments change, so refetch on those.
+  // payments is in the realtime publication; jobs too (status flips land in the same transaction).
   useRealtime(
     jobId
       ? [
+          { table: "payments", filter: `job_id=eq.${jobId}` },
           { table: "jobs", filter: `id=eq.${jobId}` },
-          { table: "scope_adjustments", filter: `job_id=eq.${jobId}` },
         ]
       : [],
     () => load(),
     [jobId, load],
   );
 
-  const captured = items.filter((p) => p.kind === "capture").reduce((s, p) => s + p.amount, 0);
-  const held = items.filter((p) => p.kind !== "capture").reduce((s, p) => s + p.amount, 0);
-  const isCaptured = items.some((p) => p.kind === "capture");
+  let running = 0;
+  const rows = items.map((p) => {
+    running = Math.round((running + paidDelta(p)) * 100) / 100;
+    return { p, running };
+  });
+  const totalPaid = running;
+  const hasBalance = items.some((p) => p.kind === "balance" || p.kind === "capture");
+  const refunded = items.some((p) => p.kind === "refund");
+  const kept = items.some((p) => p.kind === "forfeit");
+  const footLabel = hasBalance
+    ? "Total paid"
+    : refunded
+      ? "Total paid (after refund)"
+      : kept
+        ? "Total paid (deposit kept)"
+        : "Paid so far · balance after walk-through";
 
   return (
     <div className="rounded-2xl border border-line/60 bg-white shadow-card">
@@ -290,29 +322,32 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
       ) : (
         <>
           <ul className="divide-y divide-line">
-            {items.map((p) => (
+            {rows.map(({ p, running: r }) => (
               <li key={p.id} className="flex items-center gap-3 px-4 py-2.5">
-                <span className={clsx("rounded-full px-2 py-0.5 text-[11px] font-bold", KIND_STYLE[p.kind])}>
-                  {KIND_LABEL[p.kind]}
-                </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs text-ink-3">
-                    {p.method_label} ·{" "}
+                  <span className={clsx("inline-block rounded-full px-2 py-0.5 text-[11px] font-bold", KIND_STYLE[p.kind] ?? "bg-surface-2 text-ink-2")}>
+                    {KIND_LABEL[p.kind] ?? p.kind}
+                  </span>
+                  <p className="mt-0.5 truncate text-xs text-ink-3">
+                    {p.method_label ? `${p.method_label} · ` : ""}
                     {new Date(p.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}{" "}
                     {new Date(p.created_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
                   </p>
                 </div>
-                <span className="font-semibold tabular-nums">
-                  {p.kind === "adjustment" && p.amount > 0 ? "+" : ""}
-                  {p.amount < 0 ? `−${money(-p.amount)}` : money(p.amount)}
-                </span>
+                <div className="text-right">
+                  <p className={clsx("font-semibold tabular-nums", paidDelta(p) === 0 && "text-ink-3", p.amount < 0 && "text-emerald-700")}>
+                    {p.amount < 0 ? `−${money(-p.amount)}` : `${p.kind === "adjustment" ? "+" : ""}${money(p.amount)}`}
+                  </p>
+                  <p className="text-[11px] tabular-nums text-ink-3">{paidDelta(p) === 0 ? "no charge" : `paid ${money(r)}`}</p>
+                </div>
               </li>
             ))}
           </ul>
           <div className="flex items-center justify-between rounded-b-2xl bg-surface-2 px-4 py-3">
-            <span className="text-sm font-bold">{isCaptured ? "Total charged" : "Authorized (not yet charged)"}</span>
-            <span className="text-lg font-extrabold tabular-nums">{money(isCaptured ? captured : held)}</span>
+            <span className="text-sm font-bold">{footLabel}</span>
+            <span className="text-lg font-extrabold tabular-nums">{money(totalPaid)}</span>
           </div>
+          <ErrorNote>{error}</ErrorNote>
         </>
       )}
     </div>

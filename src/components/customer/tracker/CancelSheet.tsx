@@ -1,0 +1,144 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { BadgeCheck, CircleAlert } from "lucide-react";
+import { Button, ErrorNote } from "@/components/ui";
+import { Sheet } from "@/components/ui/Sheet";
+import { supabase } from "@/lib/supabase";
+import { errMsg, money } from "@/lib/format";
+import { num, type Job } from "@/lib/types";
+
+interface CancelResult {
+  refunded: boolean;
+  deposit: number;
+  hours_before: number;
+  cancel_free_hours: number;
+}
+
+/** Outcome of cancelling right now, using the rate-card hours stored on the job's quote. */
+export function cancelOutcome(job: Job, now = Date.now()) {
+  const freeHours = job.quote?.cancel_free_hours != null ? num(job.quote.cancel_free_hours) : 48;
+  const hoursBefore = (new Date(job.scheduled_window).getTime() - now) / 3_600_000;
+  return { freeHours, hoursBefore, refund: hoursBefore >= freeHours, deposit: job.deposit_amount };
+}
+
+function hoursText(h: number) {
+  if (h < 1) return "less than an hour";
+  if (h < 48) return `${Math.floor(h)} h`;
+  return `${Math.floor(h / 24)} days`;
+}
+
+/** Confirm sheet for cancel_job; states the exact refund / forfeit outcome before the customer commits. */
+export function CancelSheet({ job, open, onClose }: { job: Job; open: boolean; onClose: () => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<CancelResult | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open) return;
+    setNow(Date.now());
+    setError(null);
+  }, [open]);
+
+  const o = cancelOutcome(job, now);
+
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    const { data, error: e } = await supabase().rpc("cancel_job", { p_job_id: job.id, p_reason: reason.trim() || null });
+    setBusy(false);
+    if (e || !data) return setError(errMsg(e ?? "Couldn't cancel"));
+    const r = data as CancelResult;
+    setResult({ ...r, deposit: num(r.deposit), hours_before: num(r.hours_before), cancel_free_hours: num(r.cancel_free_hours) });
+  };
+
+  return (
+    <Sheet
+      open={open}
+      onClose={busy ? () => {} : onClose}
+      title={result ? "Clean cancelled" : "Cancel this clean?"}
+      footer={
+        result ? (
+          <Button size="lg" full onClick={onClose}>
+            Done
+          </Button>
+        ) : (
+          <div className="flex gap-2">
+            <Button variant="secondary" size="lg" className="flex-1" disabled={busy} onClick={onClose}>
+              Keep it
+            </Button>
+            <Button variant="danger" size="lg" className="flex-1" loading={busy} onClick={confirm}>
+              {o.refund || o.deposit <= 0 ? "Cancel clean" : `Cancel & forfeit ${money(o.deposit)}`}
+            </Button>
+          </div>
+        )
+      }
+    >
+      {result ? (
+        <div className="flex flex-col items-center gap-3 py-6 text-center">
+          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-surface-2 text-ink-2">
+            <BadgeCheck className="h-9 w-9" />
+          </span>
+          <p className="text-lg font-extrabold">
+            {result.deposit <= 0
+              ? "Nothing was charged"
+              : result.refunded
+                ? `${money(result.deposit)} deposit refunded`
+                : `${money(result.deposit)} deposit kept`}
+          </p>
+          <p className="max-w-xs text-sm text-ink-3">
+            Cancelled {hoursText(result.hours_before)} before the start ({result.cancel_free_hours} h free-cancellation
+            window).
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {o.deposit <= 0 ? (
+            <Outcome good title="Nothing to refund">No deposit was paid for this clean.</Outcome>
+          ) : o.refund ? (
+            <Outcome good title={`Your ${money(o.deposit)} deposit is refunded`}>
+              Your clean starts in {hoursText(o.hoursBefore)}, which is outside the {o.freeHours} h window, so you get the
+              full deposit back.
+            </Outcome>
+          ) : (
+            <Outcome title={`Your ${money(o.deposit)} deposit is kept`}>
+              Your clean starts in {hoursText(Math.max(0, o.hoursBefore))}. Cancellations within {o.freeHours} h of the
+              start keep the deposit, since the crew has already reserved the time.
+            </Outcome>
+          )}
+          {job.credits_redeemed > 0 && (
+            <p className="text-sm text-ink-2">The deep-clean credit you used goes back to your balance.</p>
+          )}
+          <div>
+            <label htmlFor="cancel-reason" className="mb-1.5 block text-sm font-bold">
+              Reason <span className="font-medium text-ink-3">(optional)</span>
+            </label>
+            <textarea
+              id="cancel-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={2}
+              maxLength={300}
+              placeholder="Plans changed, found another time…"
+              className="w-full resize-none rounded-xl border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand"
+            />
+          </div>
+          <ErrorNote>{error}</ErrorNote>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function Outcome({ good, title, children }: { good?: boolean; title: string; children: React.ReactNode }) {
+  return (
+    <div className={good ? "rounded-2xl bg-emerald-50 p-4 text-emerald-900" : "rounded-2xl bg-red-50 p-4 text-red-900"}>
+      <p className="flex items-center gap-2 font-extrabold">
+        {good ? <BadgeCheck className="h-5 w-5" /> : <CircleAlert className="h-5 w-5" />} {title}
+      </p>
+      <p className="mt-1 text-sm">{children}</p>
+    </div>
+  );
+}

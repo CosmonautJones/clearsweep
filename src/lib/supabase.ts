@@ -2,6 +2,7 @@
 
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Role } from "./types";
 
 let client: SupabaseClient | null = null;
 
@@ -21,3 +22,15 @@ export const DEMO_ACCOUNTS = {
   crew: { email: "crew@clearsweep.demo", name: "Jordan Lee · Sparkle Squad" },
   owner: { email: "owner@clearsweep.demo", name: "BrightClean · Owner" },
 } as const;
+
+/** Home route for each demo role. Use this everywhere routing depends on the signed-in role. */
+export function homeFor(role: Role | null | undefined): "/customer" | "/crew" | "/owner" {
+  return role === "crew" ? "/crew" : role === "owner" ? "/owner" : "/customer";
+}
+
+/** Display copy for the role switcher / landing. */
+export const ROLE_INFO: Record<Role, { label: string; who: string }> = {
+  customer: { label: "Customer", who: "Alex · Plus member" },
+  crew: { label: "Cleaning Crew", who: "Jordan · Sparkle Squad" },
+  owner: { label: "Business Owner", who: "BrightClean" },
+};

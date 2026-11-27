@@ -1,53 +1,79 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Award, PartyPopper, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Hourglass, PartyPopper, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { duration, money } from "@/lib/format";
 import { Stat } from "./CrewUI";
+import { timeLeft } from "./crewData";
 
 export interface PayoutData {
+  /** Total payout (clean + travel). */
   payout: number;
-  price: number;
+  clean: number;
+  travel: number;
   /** Minutes on the job (null if unknown). */
   mins: number | null;
-  reward: string;
-  baselineLocked: boolean;
 }
 
-/** Payout breakdown block (used inline on completed jobs and inside the celebration sheet). */
-export function PayoutBreakdown({ data }: { data: PayoutData }) {
-  const RewardIcon = data.baselineLocked ? ShieldCheck : Award;
+/** Big payout block with the clean / travel split. */
+export function PayoutBreakdown({ data, label = "You earned", note }: { data: PayoutData; label?: string; note?: string }) {
   return (
     <div className="space-y-3">
-      <div className="rounded-2xl bg-brand px-4 py-5 text-center text-white">
-        <div className="text-xs font-bold uppercase tracking-widest text-white/70">You earned</div>
-        <div className="mt-1 text-5xl font-black tracking-tight">{money(data.payout)}</div>
-        <div className="mt-1 text-xs text-white/80">Simulated payout · demo mode</div>
+      <div className="rounded-2xl bg-ink px-4 py-5 text-center text-white">
+        <div className="text-xs font-bold uppercase tracking-widest text-white/60">{label}</div>
+        <div className="mt-1 text-5xl font-black tracking-tight text-brand tabular-nums">{money(data.payout)}</div>
+        <div className="mt-1 text-xs text-white/70">{note ?? "Simulated payout · demo mode"}</div>
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        <Stat label="Job price" value={money(data.price)} />
-        <Stat label="Time on job" value={data.mins == null ? "—" : duration(Math.max(1, data.mins))} />
-      </div>
-      <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2.5 text-sm font-semibold text-brand-dark">
-        <RewardIcon className="h-5 w-5 shrink-0" />
-        {data.reward}
+      <div className="grid grid-cols-3 gap-2">
+        <Stat label="Cleaning" value={money(data.clean)} />
+        <Stat label="Travel" value={money(data.travel)} />
+        <Stat label="Time" value={data.mins == null ? "—" : duration(Math.max(1, data.mins))} />
       </div>
     </div>
   );
 }
 
-/** Celebration sheet shown right after complete_job succeeds. */
-export function CompletionSheet({ data, onClose }: { data: PayoutData | null; onClose: () => void }) {
+/** Re-renders every 30 s so countdowns stay fresh. */
+export function useNow(ms = 30_000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+
+function autoApproveLine(iso: string | null | undefined, now: number) {
+  if (!iso) return "The customer has 24 h to review. It auto-approves after that.";
+  const left = timeLeft(iso, now);
+  const at = new Date(iso).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return left ? `Auto-approves in ${left} (${at}) if they don't respond.` : "Auto-approval is due now.";
+}
+
+/** Shown right after submit_job succeeds. */
+export function SubmitSheet({
+  data,
+  autoApproveAt,
+  touchUp,
+  onClose,
+}: {
+  data: PayoutData | null;
+  autoApproveAt: string | null;
+  touchUp: boolean;
+  onClose: () => void;
+}) {
   const router = useRouter();
+  const now = useNow();
   return (
     <Sheet
       open={!!data}
       onClose={onClose}
       title={
         <span className="flex items-center gap-2">
-          <PartyPopper className="h-5 w-5 text-brand" /> Job complete!
+          <PartyPopper className="h-5 w-5 text-brand" /> {touchUp ? "Touch-up submitted!" : "Submitted for walk-through!"}
         </span>
       }
       footer={
@@ -62,13 +88,54 @@ export function CompletionSheet({ data, onClose }: { data: PayoutData | null; on
       }
     >
       {data && (
-        <div className="pb-2">
-          <p className="mb-3 text-sm text-ink-3">
-            Every room is photo-documented. The customer can see your before &amp; after shots now.
-          </p>
-          <PayoutBreakdown data={data} />
+        <div className="space-y-3 pb-2">
+          <PayoutBreakdown data={data} label="Pending payout" note="Released when the customer approves" />
+          <div className="flex gap-2 rounded-xl bg-violet-50 px-3 py-2.5 text-sm text-violet-900">
+            <Hourglass className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>
+              <span className="font-bold">Customer has 24 h to review</span> your before &amp; after photos room by room.{" "}
+              {autoApproveLine(autoApproveAt, now)}
+            </p>
+          </div>
         </div>
       )}
     </Sheet>
+  );
+}
+
+/** pending_review: waiting for the customer's digital walk-through. */
+export function PendingReviewCard({ autoApproveAt, payout }: { autoApproveAt: string | null; payout: PayoutData }) {
+  const now = useNow();
+  const left = timeLeft(autoApproveAt, now);
+  return (
+    <div className="space-y-3">
+      <div className="rounded-2xl border border-violet-200 bg-violet-50 px-4 py-4 text-violet-900">
+        <div className="flex items-center gap-2 font-extrabold">
+          <Hourglass className="h-5 w-5 animate-pulse" /> Customer is reviewing
+        </div>
+        <p className="mt-1 text-sm">They&apos;re walking through your photos room by room. They can approve or flag rooms for a touch-up.</p>
+        <div className="mt-3 rounded-xl bg-white/70 px-3 py-2 text-center">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-violet-700">Auto-approves in</div>
+          <div className="text-2xl font-black tabular-nums">{left ?? "any moment"}</div>
+        </div>
+      </div>
+      <PayoutBreakdown data={payout} label="Pending payout" note="Released on approval" />
+    </div>
+  );
+}
+
+/** completed: final payout summary. */
+export function CompletedPayout({ data, baseline }: { data: PayoutData; baseline?: boolean }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2.5 text-sm font-semibold text-emerald-800">
+        <CheckCircle2 className="h-5 w-5 shrink-0" /> Walk-through approved — payout released.
+      </div>
+      <PayoutBreakdown data={data} />
+      <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2.5 text-sm font-semibold text-brand-dark">
+        <ShieldCheck className="h-5 w-5 shrink-0" />
+        {baseline ? "Your After photos are now this home's Baseline." : "Your After photos are on file for this home."}
+      </div>
+    </div>
   );
 }

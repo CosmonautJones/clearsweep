@@ -1,13 +1,32 @@
 "use client";
 
 import { supabase } from "@/lib/supabase";
-import type { Job, JobRoom, JobStatus, Profile } from "@/lib/types";
+import type { Checkpoint, Job, JobPhoto, JobRoom, JobStatus, Profile, RoomType } from "@/lib/types";
 import { num } from "@/lib/types";
 
-/** Statuses where the crew is on the hook for a job. */
-export const ACTIVE_STATUSES: JobStatus[] = ["accepted", "in_progress", "scope_adjustment_pending"];
-/** Statuses where the crew is on-site working. */
-export const WORKING_STATUSES: JobStatus[] = ["in_progress", "scope_adjustment_pending"];
+/** Statuses where the crew is on the hook for a job (shown in the radar's active banner). */
+export const ACTIVE_STATUSES: JobStatus[] = [
+  "accepted",
+  "in_progress",
+  "scope_adjustment_pending",
+  "touch_up",
+  "pending_review",
+];
+/** Statuses where the crew is on-site and may upload photos / tick checkpoints. */
+export const WORKING_STATUSES: JobStatus[] = ["in_progress", "scope_adjustment_pending", "touch_up"];
+/** submit_job is only allowed from these. */
+export const SUBMITTABLE_STATUSES: JobStatus[] = ["in_progress", "touch_up"];
+
+/** Banner priority: the job that most needs the crew's attention first. */
+const PRIORITY: Partial<Record<JobStatus, number>> = {
+  touch_up: 0,
+  in_progress: 1,
+  scope_adjustment_pending: 2,
+  accepted: 3,
+  pending_review: 4,
+};
+export const byAttention = (a: Pick<Job, "status" | "scheduled_window">, b: Pick<Job, "status" | "scheduled_window">) =>
+  (PRIORITY[a.status] ?? 9) - (PRIORITY[b.status] ?? 9) || a.scheduled_window.localeCompare(b.scheduled_window);
 
 export type NameMap = Record<string, string>;
 
@@ -22,7 +41,15 @@ export function areaOf(address?: string | null) {
 
 export const mapsUrl = (address: string) => `https://maps.google.com/?q=${encodeURIComponent(address)}`;
 
+/** Total crew payout (clean share + travel share). */
 export const payoutOf = (j: Pick<Job, "crew_payout">) => num(j.crew_payout);
+/** Crew's travel share (already included in crew_payout). */
+export const travelShareOf = (j: Pick<Job, "travel_fee_cleaner">) => num(j.travel_fee_cleaner);
+/** Crew's cleaning share = payout minus travel share. */
+export const cleanShareOf = (j: Pick<Job, "crew_payout" | "travel_fee_cleaner">) =>
+  Math.max(0, Math.round((payoutOf(j) - travelShareOf(j)) * 100) / 100);
+
+const nOrNull = (v: unknown) => (v == null ? null : num(v));
 
 /** Normalize numeric columns that PostgREST may send as strings. */
 export function normalizeJob(j: Job): Job {
@@ -32,8 +59,29 @@ export function normalizeJob(j: Job): Job {
     estimated_duration_mins: num(j.estimated_duration_mins),
     crew_payout: num(j.crew_payout),
     credits_redeemed: num(j.credits_redeemed),
-    lat: j.lat == null ? null : num(j.lat),
-    lng: j.lng == null ? null : num(j.lng),
+    clean_subtotal: num(j.clean_subtotal),
+    travel_fee: num(j.travel_fee),
+    travel_fee_cleaner: num(j.travel_fee_cleaner),
+    rush: !!j.rush,
+    rush_fee: num(j.rush_fee),
+    deposit_amount: num(j.deposit_amount),
+    sqft: nOrNull(j.sqft),
+    bedrooms: nOrNull(j.bedrooms),
+    bathrooms: nOrNull(j.bathrooms),
+    labor_hours: nOrNull(j.labor_hours),
+    distance_miles: nOrNull(j.distance_miles),
+    flooring: Array.isArray(j.flooring) ? j.flooring : [],
+    lat: nOrNull(j.lat),
+    lng: nOrNull(j.lng),
+  };
+}
+
+export function normalizeRoom(r: JobRoom): JobRoom {
+  return {
+    ...r,
+    checkpoints: Array.isArray(r.checkpoints) ? r.checkpoints.map((c) => ({ label: String(c.label), done: !!c.done })) : [],
+    flagged: !!r.flagged,
+    room_type: r.room_type ?? "other",
   };
 }
 
@@ -56,7 +104,20 @@ export async function fetchRoomsByJob(jobIds: string[]): Promise<Record<string, 
     .order("sort_order", { ascending: true });
   if (error) throw error;
   const out: Record<string, JobRoom[]> = {};
-  for (const r of (data ?? []) as JobRoom[]) (out[r.job_id] ??= []).push(r);
+  for (const r of (data ?? []) as JobRoom[]) (out[r.job_id] ??= []).push(normalizeRoom(r));
+  return out;
+}
+
+/** Guided detail shots for one job, grouped by room id. */
+export async function fetchPhotosByRoom(jobId: string): Promise<Record<string, JobPhoto[]>> {
+  const { data, error } = await supabase()
+    .from("job_photos")
+    .select("*")
+    .eq("job_id", jobId)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  const out: Record<string, JobPhoto[]> = {};
+  for (const p of (data ?? []) as JobPhoto[]) (out[p.room_id] ??= []).push(p);
   return out;
 }
 
@@ -66,12 +127,49 @@ export function minsBetween(a?: string | null, b?: string | null) {
   return Math.max(0, (new Date(b).getTime() - new Date(a).getTime()) / 60000);
 }
 
-/** Customer reward line shown in payout summaries. */
-export function rewardLine(j: Pick<Job, "booking_type" | "credits_redeemed">, creditAwarded?: number, baselineLocked?: boolean) {
-  const baseline = baselineLocked ?? j.booking_type === "subscription_deep_baseline";
-  const credit = creditAwarded ?? (j.booking_type === "pay_per_clean" && num(j.credits_redeemed) === 0 ? 1 : 0);
-  if (baseline) return "Customer's subscription baseline locked";
-  if (credit > 0) return `Customer earned +${credit} Clean Credit`;
-  if (j.booking_type === "pay_per_clean") return "Customer redeemed a free Deep Clean";
-  return "Subscription maintenance clean logged";
+/** When a completed job's payout counts as earned (approval time, else completion/submission). */
+export const earnedAt = (j: Pick<Job, "approved_at" | "completed_at" | "submitted_at">) =>
+  j.approved_at ?? j.completed_at ?? j.submitted_at ?? null;
+
+export function isToday(iso: string | null | undefined, now = new Date()) {
+  if (!iso) return false;
+  const d = new Date(iso);
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
 }
+
+/** "3h 12m left" style countdown (null once passed). */
+export function timeLeft(iso: string | null | undefined, now = Date.now()) {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime() - now;
+  if (ms <= 0) return null;
+  const mins = Math.ceil(ms / 60000);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+
+/** Fast-Verify demo images (public/demo/rooms). */
+const DEMO_TYPE: Record<RoomType, string> = {
+  kitchen: "kitchen",
+  bathroom: "bathroom",
+  bedroom: "bedroom",
+  living: "living",
+  other: "living",
+};
+export const demoRoomImage = (type: RoomType | null | undefined, stage: "dirty" | "clean") =>
+  `/demo/rooms/${DEMO_TYPE[type ?? "other"] ?? "living"}-${stage}.svg`;
+
+export const checkpointsDone = (cps: Checkpoint[]) => cps.filter((c) => c.done).length;
+
+/** "2 bd · 1.5 ba" */
+export function bedBath(j: Pick<Job, "bedrooms" | "bathrooms">) {
+  const parts: string[] = [];
+  if (j.bedrooms != null) parts.push(`${j.bedrooms} bd`);
+  if (j.bathrooms != null) parts.push(`${j.bathrooms} ba`);
+  return parts.join(" · ");
+}
+
+export const sqftLabel = (n: number | null | undefined) => (n ? `${n.toLocaleString("en-US")} sq ft` : null);
+
+export const hoursLabel = (h: number | null | undefined) =>
+  h == null ? null : `${h % 1 ? h.toFixed(1) : h} labor hr${h === 1 ? "" : "s"}`;

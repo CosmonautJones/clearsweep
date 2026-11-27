@@ -2,12 +2,39 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Home, Sparkles, Truck, Camera, Radio, ShieldCheck } from "lucide-react";
+import { Briefcase, Camera, ChevronRight, ClipboardCheck, Home, Loader2, MapPin, Receipt, Sparkles, Truck } from "lucide-react";
+import clsx from "clsx";
 import { useAuth } from "@/components/providers/AuthProvider";
-import { Button, ErrorNote, PageLoader } from "@/components/ui";
+import { ErrorNote, PageLoader } from "@/components/ui";
 import { APP_VERSION } from "@/lib/version";
+import { homeFor } from "@/lib/supabase";
 import { errMsg } from "@/lib/format";
 import type { Role } from "@/lib/types";
+
+const ENTRIES: {
+  role: Role;
+  title: string;
+  who: string;
+  icon: React.ComponentType<{ className?: string }>;
+  tone: string;
+}[] = [
+  { role: "customer", title: "Continue as Customer", who: "Alex · Plus member", icon: Home, tone: "bg-brand text-white hover:bg-brand-dark" },
+  { role: "crew", title: "Continue as Cleaning Crew", who: "Jordan · Sparkle Squad", icon: Truck, tone: "bg-ink text-white hover:opacity-90" },
+  {
+    role: "owner",
+    title: "Continue as Business Owner",
+    who: "BrightClean · rates, hubs & jobs",
+    icon: Briefcase,
+    tone: "bg-white text-ink border-2 border-ink hover:bg-surface-2",
+  },
+];
+
+const PROPS: { icon: React.ComponentType<{ className?: string }>; title: string; body: string }[] = [
+  { icon: Camera, title: "Photo-verified cleans", body: "Before & after shots for every room, live as the crew works." },
+  { icon: ClipboardCheck, title: "Digital walk-through", body: "Approve room by room, or flag a touch-up before you pay the balance." },
+  { icon: Receipt, title: "Transparent pricing", body: "Itemized quote, 50% deposit to book, clear 48-hour cancellation policy." },
+  { icon: MapPin, title: "Local hubs", body: "Free within each hub's radius; a small per-mile travel fee beyond it." },
+];
 
 export default function Landing() {
   const { session, profile, loading, signInDemo } = useAuth();
@@ -16,63 +43,101 @@ export default function Landing() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!loading && session && profile) router.replace(profile.role === "crew" ? "/crew" : "/customer");
-  }, [loading, session, profile, router]);
+    if (!loading && session && profile && !busy) router.replace(homeFor(profile.role));
+  }, [loading, session, profile, router, busy]);
 
   const go = async (role: Role) => {
     setBusy(role);
     setError(null);
     try {
       await signInDemo(role);
-      router.replace(role === "crew" ? "/crew" : "/customer");
+      router.replace(homeFor(role));
     } catch (e) {
       setError(errMsg(e));
-    } finally {
       setBusy(null);
     }
   };
 
-  if (loading || (session && profile)) return <PageLoader />;
+  if (!busy && (loading || (session && profile))) return <PageLoader />;
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-md flex-col px-6 pb-10 pt-14">
-      <div className="flex items-center gap-2">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand text-white">
-          <Sparkles className="h-5 w-5" />
-        </span>
-        <span className="text-2xl font-extrabold tracking-tight">ClearSweep</span>
-        <span className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] font-semibold text-ink-3">v{APP_VERSION}</span>
-      </div>
+    <div className="mx-auto flex min-h-dvh max-w-md flex-col bg-surface">
+      {/* Hero */}
+      <section className="relative overflow-hidden bg-brand px-6 pb-10 pt-10 text-white">
+        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/10" />
+        <div className="pointer-events-none absolute -bottom-20 -left-10 h-48 w-48 rounded-full bg-black/10" />
+        <div className="relative flex items-center gap-2">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-brand">
+            <Sparkles className="h-5 w-5" />
+          </span>
+          <div className="leading-tight">
+            <p className="text-xl font-black tracking-tight">ClearSweep</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-white/80">by BrightClean</p>
+          </div>
+          <span className="ml-auto rounded-md bg-white/20 px-1.5 py-0.5 text-[11px] font-bold">v{APP_VERSION}</span>
+        </div>
 
-      <h1 className="mt-10 text-[34px] font-extrabold leading-[1.05] tracking-tight">
-        See every room
-        <br />
-        get clean.
-      </h1>
-      <p className="mt-3 text-ink-2">
-        Photograph what you want cleaned. Crews see the exact scope before they accept, then post before &amp; after
-        photos room by room, live.
-      </p>
-
-      <ul className="mt-8 space-y-3 text-sm text-ink-2">
-        <li className="flex items-center gap-3"><Camera className="h-5 w-5 text-brand" /> Room-by-room photo scope</li>
-        <li className="flex items-center gap-3"><Radio className="h-5 w-5 text-brand" /> Live before/after feed &amp; chat</li>
-        <li className="flex items-center gap-3"><ShieldCheck className="h-5 w-5 text-brand" /> Transparent price before you book</li>
-      </ul>
-
-      <div className="mt-auto space-y-3 pt-10">
-        <p className="text-center text-xs font-semibold uppercase tracking-wider text-ink-3">Demo — pick a side</p>
-        <Button size="lg" full loading={busy === "customer"} disabled={!!busy} onClick={() => go("customer")}>
-          <Home className="h-5 w-5" /> Continue as Customer
-        </Button>
-        <Button size="lg" full variant="dark" loading={busy === "crew"} disabled={!!busy} onClick={() => go("crew")}>
-          <Truck className="h-5 w-5" /> Continue as Cleaning Crew
-        </Button>
-        <ErrorNote>{error}</ErrorNote>
-        <p className="text-center text-xs text-ink-3">
-          Tip: open the Customer view on your phone and the Crew view on another device to watch updates sync live.
+        <h1 className="relative mt-9 text-[36px] font-black leading-[1.02] tracking-tight">
+          See every room
+          <br />
+          get clean.
+        </h1>
+        <p className="relative mt-3 max-w-xs text-[15px] text-white/90">
+          Ten years of BrightClean know-how, now on your phone: photo-verified cleans you sign off before you pay the
+          balance.
         </p>
-      </div>
+      </section>
+
+      {/* Value props */}
+      <section className="-mt-5 px-4">
+        <div className="grid grid-cols-2 gap-2.5">
+          {PROPS.map((p) => {
+            const Icon = p.icon;
+            return (
+              <div key={p.title} className="rounded-2xl border border-line/60 bg-white p-3.5 shadow-card">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-soft text-brand">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <p className="mt-2 text-sm font-extrabold leading-tight">{p.title}</p>
+                <p className="mt-1 text-xs leading-snug text-ink-3">{p.body}</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Demo entry */}
+      <section className="mt-auto space-y-2.5 px-4 pb-10 pt-8">
+        <p className="text-center text-xs font-bold uppercase tracking-wider text-ink-3">Try the demo — pick a seat</p>
+        {ENTRIES.map((e) => {
+          const Icon = e.icon;
+          return (
+            <button
+              key={e.role}
+              onClick={() => go(e.role)}
+              disabled={!!busy}
+              className={clsx(
+                "flex w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left transition active:scale-[0.99] disabled:opacity-60",
+                e.tone,
+              )}
+            >
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/10">
+                {busy === e.role ? <Loader2 className="h-5 w-5 animate-spin" /> : <Icon className="h-5 w-5" />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-extrabold">{e.title}</span>
+                <span className="block truncate text-xs opacity-75">{e.who}</span>
+              </span>
+              <ChevronRight className="h-5 w-5 opacity-70" />
+            </button>
+          );
+        })}
+        <ErrorNote>{error}</ErrorNote>
+        <p className="pt-1 text-center text-xs text-ink-3">
+          Tip: open the Customer view on your phone and the Crew (or Owner) view on another device to watch updates sync
+          live.
+        </p>
+      </section>
     </div>
   );
 }

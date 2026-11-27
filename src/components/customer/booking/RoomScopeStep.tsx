@@ -1,45 +1,60 @@
 "use client";
 
-import { useState } from "react";
-import { Camera, Info, Plus, Trash2, X } from "lucide-react";
+import { useRef, useState } from "react";
+import clsx from "clsx";
+import { Camera, Info, Loader2, Plus, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui";
+import { StageBadge } from "@/components/ui/Stage";
 import { PhotoCapture } from "@/components/PhotoCapture";
+import { useAuth } from "@/components/providers/AuthProvider";
+import { uploadPhoto } from "@/lib/photos";
+import { errMsg } from "@/lib/format";
+import type { RoomDraft, RoomType } from "@/lib/types";
+import { QUICK_ROOMS, ROOM_CHECKPOINTS, ROOM_TYPE_LABEL, guessRoomType, uniqueRoomName } from "../rooms";
+import { FieldLabel, Notice } from "./Controls";
+
+export const MAX_ROOMS = 20;
 
 export interface RoomForm {
   key: string;
   room_name: string;
+  room_type: RoomType;
   customer_note: string;
   customer_photo_url: string | null;
-}
-
-export const QUICK_ROOMS = [
-  "Kitchen",
-  "Bathroom",
-  "Bedroom",
-  "Living Room",
-  "Dining Room",
-  "Office",
-  "Laundry",
-  "Hallway",
-  "Garage",
-] as const;
-
-/** "Bedroom" → "Bedroom 2" (lowest free number) if the name is already used. */
-export function uniqueRoomName(base: string, existing: string[]): string {
-  const taken = new Set(existing.map((n) => n.trim().toLowerCase()));
-  const clean = base.trim();
-  if (!taken.has(clean.toLowerCase())) return clean;
-  for (let n = 2; ; n++) {
-    const candidate = `${clean} ${n}`;
-    if (!taken.has(candidate.toLowerCase())) return candidate;
-  }
+  /** checkpoint label → photo url */
+  details: Record<string, string>;
 }
 
 let seq = 0;
-export function newRoom(name: string, existing: string[]): RoomForm {
+export function newRoom(name: string, type: RoomType, existing: string[]): RoomForm {
   seq += 1;
-  return { key: `r${Date.now()}-${seq}`, room_name: uniqueRoomName(name, existing), customer_note: "", customer_photo_url: null };
+  return {
+    key: `r${Date.now()}-${seq}`,
+    room_name: uniqueRoomName(name, existing),
+    room_type: type,
+    customer_note: "",
+    customer_photo_url: null,
+    details: {},
+  };
 }
+
+export function toRoomDrafts(rooms: RoomForm[]): RoomDraft[] {
+  return rooms.map((r) => {
+    const valid = new Set(ROOM_CHECKPOINTS[r.room_type]);
+    const detail_photos = Object.entries(r.details)
+      .filter(([cp, url]) => valid.has(cp) && url)
+      .map(([checkpoint, url]) => ({ checkpoint, url }));
+    return {
+      room_name: r.room_name.trim(),
+      room_type: r.room_type,
+      customer_note: r.customer_note.trim(),
+      customer_photo_url: r.customer_photo_url,
+      ...(detail_photos.length ? { detail_photos } : {}),
+    };
+  });
+}
+
+const TYPES = Object.keys(ROOM_TYPE_LABEL) as RoomType[];
 
 export function RoomScopeStep({
   rooms,
@@ -55,52 +70,68 @@ export function RoomScopeStep({
   prefilledFromBaseline: boolean;
 }) {
   const [custom, setCustom] = useState<string | null>(null);
+  const full = rooms.length >= MAX_ROOMS;
 
-  const add = (name: string) => {
-    if (!name.trim()) return;
-    onRooms((prev) => [...prev, newRoom(name, prev.map((r) => r.room_name))]);
+  const add = (name: string, type: RoomType) => {
+    if (!name.trim() || full) return;
+    onRooms((prev) => [...prev, newRoom(name, type, prev.map((r) => r.room_name))]);
   };
   const update = (key: string, patch: Partial<RoomForm>) =>
     onRooms((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const setDetail = (key: string, cp: string, url: string | null) =>
+    onRooms((prev) =>
+      prev.map((r) => {
+        if (r.key !== key) return r;
+        const details = { ...r.details };
+        if (url) details[cp] = url;
+        else delete details[cp];
+        return { ...r, details };
+      }),
+    );
   const remove = (key: string) => onRooms((prev) => prev.filter((r) => r.key !== key));
 
-  const missing = rooms.filter((r) => !r.customer_photo_url).length;
-
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div>
         <h2 className="text-xl font-extrabold">Show us each room</h2>
-        <p className="text-sm text-ink-2">
-          Snap a quick photo of every room you want cleaned. Your crew sees exactly what they&apos;re walking into — no
-          surprises on either side.
-        </p>
+        <p className="text-sm text-ink-2">One overview photo per room is required. Detail shots are optional.</p>
       </div>
 
+      <Notice tone="sky">
+        <span className="font-extrabold">Why photos?</span> Crews see the exact layout and mess level before they
+        accept, so the price is accurate and nobody gets surprised on arrival.
+      </Notice>
+
       {prefilledFromBaseline && (
-        <p className="flex items-start gap-2 rounded-xl bg-brand-soft px-3 py-2 text-xs font-medium text-brand-dark">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          Rooms prefilled from your Baseline Deep Clean. Add a fresh photo of each so the crew sees today&apos;s state.
-        </p>
+        <Notice tone="brand">
+          <span className="flex items-start gap-1.5">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            Rooms prefilled from your Baseline Deep Clean. Add a fresh photo of each so the crew sees today&apos;s state,
+            and remove any you want skipped.
+          </span>
+        </Notice>
       )}
 
       <div>
-        <p className="mb-2 text-sm font-bold">Quick add</p>
+        <FieldLabel hint={`${rooms.length}/${MAX_ROOMS}`}>Quick add</FieldLabel>
         <div className="flex flex-wrap gap-2">
-          {QUICK_ROOMS.map((name) => (
+          {QUICK_ROOMS.map((q) => (
             <button
-              key={name}
+              key={q.name}
               type="button"
-              onClick={() => add(name)}
-              className="flex h-10 items-center gap-1 rounded-full border border-line bg-white px-3.5 text-sm font-semibold text-ink-2 active:scale-95 hover:border-brand hover:text-brand"
+              disabled={full}
+              onClick={() => add(q.name, q.type)}
+              className="flex h-10 items-center gap-1 rounded-full border border-line bg-white px-3.5 text-sm font-semibold text-ink-2 hover:border-brand hover:text-brand active:scale-95 disabled:opacity-40"
             >
-              <Plus className="h-3.5 w-3.5" /> {name}
+              <Plus className="h-3.5 w-3.5" /> {q.name}
             </button>
           ))}
           {custom === null ? (
             <button
               type="button"
+              disabled={full}
               onClick={() => setCustom("")}
-              className="flex h-10 items-center gap-1 rounded-full border border-dashed border-ink-3 bg-white px-3.5 text-sm font-semibold text-ink-2 active:scale-95"
+              className="flex h-10 items-center gap-1 rounded-full border border-dashed border-ink-3 bg-white px-3.5 text-sm font-semibold text-ink-2 active:scale-95 disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5" /> Custom
             </button>
@@ -109,7 +140,7 @@ export function RoomScopeStep({
               className="flex w-full items-center gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                add(custom);
+                add(custom, guessRoomType(custom));
                 setCustom(null);
               }}
             >
@@ -149,70 +180,175 @@ export function RoomScopeStep({
         </div>
       ) : (
         <div className="space-y-3">
-          {rooms.map((room, i) => (
-            <Card key={room.key} className="p-3.5">
-              <div className="mb-2.5 flex items-center gap-2">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-2 text-xs font-bold">
-                  {i + 1}
-                </span>
-                <input
-                  value={room.room_name}
-                  onChange={(e) => update(room.key, { room_name: e.target.value })}
-                  aria-label="Room name"
-                  maxLength={40}
-                  className="min-w-0 flex-1 rounded-lg bg-transparent px-1 py-1 text-base font-bold outline-none focus:bg-surface-2"
+          {rooms.map((room, i) => {
+            const cps = ROOM_CHECKPOINTS[room.room_type];
+            const shots = cps.filter((c) => room.details[c]).length;
+            return (
+              <Card key={room.key} className="space-y-3 p-3.5">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-bold text-white">
+                    {i + 1}
+                  </span>
+                  <input
+                    value={room.room_name}
+                    onChange={(e) => update(room.key, { room_name: e.target.value })}
+                    aria-label="Room name"
+                    maxLength={40}
+                    className="min-w-0 flex-1 rounded-lg bg-transparent px-1 py-1 text-base font-extrabold outline-none focus:bg-surface-2"
+                  />
+                  <select
+                    value={room.room_type}
+                    onChange={(e) => update(room.key, { room_type: e.target.value as RoomType })}
+                    aria-label="Room type"
+                    className="h-8 rounded-lg bg-surface-2 px-2 text-xs font-bold text-ink-2 outline-none"
+                  >
+                    {TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {ROOM_TYPE_LABEL[t]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => remove(room.key)}
+                    className="flex h-9 w-9 items-center justify-center rounded-full text-ink-3 hover:bg-red-50 hover:text-danger"
+                    aria-label={`Remove ${room.room_name}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <PhotoCapture
+                    value={room.customer_photo_url}
+                    folder="scope"
+                    label={`Overview of ${room.room_name || "this room"}`}
+                    onUploaded={(url) => update(room.key, { customer_photo_url: url })}
+                  />
+                  {room.customer_photo_url && <StageBadge stage="customer" className="pointer-events-none absolute left-2 top-2" />}
+                </div>
+                {!room.customer_photo_url && (
+                  <p className="-mt-1.5 text-xs font-semibold text-warn">Overview photo required</p>
+                )}
+
+                <div>
+                  <p className="mb-1.5 flex items-center justify-between text-xs font-bold text-ink-2">
+                    <span>Detail shots · optional</span>
+                    <span className="text-ink-3">
+                      {shots}/{cps.length}
+                    </span>
+                  </p>
+                  <div className="-mx-3.5 flex gap-2 overflow-x-auto px-3.5 pb-1 [scrollbar-width:none]">
+                    {cps.map((cp) => (
+                      <DetailShotTile
+                        key={cp}
+                        label={cp}
+                        value={room.details[cp] ?? null}
+                        onChange={(url) => setDetail(room.key, cp, url)}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <textarea
+                  value={room.customer_note}
+                  onChange={(e) => update(room.key, { customer_note: e.target.value })}
+                  placeholder="Focus areas or notes (e.g. grease on stovetop, skip the desk)"
+                  rows={2}
+                  maxLength={300}
+                  className="w-full resize-none rounded-xl border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand"
                 />
-                <button
-                  type="button"
-                  onClick={() => remove(room.key)}
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-ink-3 hover:bg-red-50 hover:text-danger"
-                  aria-label={`Remove ${room.room_name}`}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-              <PhotoCapture
-                value={room.customer_photo_url}
-                folder="scope"
-                label={`Photo of ${room.room_name || "this room"}`}
-                onUploaded={(url) => update(room.key, { customer_photo_url: url })}
-              />
-              {!room.customer_photo_url && (
-                <p className="mt-1.5 text-xs font-medium text-warn">A photo is required for every room.</p>
-              )}
-              <textarea
-                value={room.customer_note}
-                onChange={(e) => update(room.key, { customer_note: e.target.value })}
-                placeholder="Focus areas or notes (e.g. grease on stovetop, skip the desk)"
-                rows={2}
-                maxLength={300}
-                className="mt-2.5 w-full resize-none rounded-xl border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand"
-              />
-            </Card>
-          ))}
+              </Card>
+            );
+          })}
         </div>
       )}
 
       <div>
-        <label htmlFor="layout" className="mb-1.5 block text-sm font-bold">
-          Home layout notes
-        </label>
+        <FieldLabel>Home layout notes</FieldLabel>
         <textarea
-          id="layout"
           value={layoutNotes}
           onChange={(e) => onLayoutNotes(e.target.value)}
           placeholder="Entry instructions, pets, parking, lockbox code…"
+          aria-label="Home layout notes"
           rows={3}
           maxLength={500}
           className="w-full resize-none rounded-2xl border border-line bg-white px-3 py-2.5 text-sm outline-none focus:border-brand"
         />
       </div>
+    </div>
+  );
+}
 
-      {rooms.length > 0 && missing > 0 && (
-        <p className="text-center text-xs text-ink-3">
-          {missing} room{missing === 1 ? "" : "s"} still need{missing === 1 ? "s" : ""} a photo
-        </p>
-      )}
+/** Small optional "+ shot" tile for one checkpoint. Tap to add, tap the × to clear. */
+function DetailShotTile({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string | null;
+  onChange: (url: string | null) => void;
+}) {
+  const { session } = useAuth();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !session) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onChange(await uploadPhoto(file, session.user.id, "scope"));
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="w-[88px] shrink-0">
+      <div className="relative">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => input.current?.click()}
+          title={error ?? label}
+          className={clsx(
+            "relative flex h-[66px] w-full items-center justify-center overflow-hidden rounded-xl border-2 border-dashed transition",
+            value ? "border-transparent" : error ? "border-danger bg-red-50" : "border-line bg-surface hover:border-brand",
+          )}
+        >
+          {value ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={value} alt={label} className="h-full w-full object-cover" />
+          ) : busy ? (
+            <Loader2 className="h-5 w-5 animate-spin text-brand" />
+          ) : (
+            <span className="flex items-center gap-0.5 text-xs font-bold text-ink-3">
+              <Plus className="h-3.5 w-3.5" /> shot
+            </span>
+          )}
+        </button>
+        {value && !busy && (
+          <button
+            type="button"
+            onClick={() => onChange(null)}
+            aria-label={`Remove ${label} shot`}
+            className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink text-white shadow"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      <p className={clsx("mt-1 line-clamp-2 text-[10px] font-semibold leading-tight", error ? "text-danger" : "text-ink-3")}>
+        {error ? "Upload failed, tap to retry" : label}
+      </p>
+      <input ref={input} type="file" accept="image/*" className="hidden" onChange={onPick} />
     </div>
   );
 }

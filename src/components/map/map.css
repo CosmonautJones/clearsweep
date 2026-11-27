@@ -1,0 +1,24 @@
+/* Crew radar map extras (imported by LeafletMap). globals.css keeps the base light treatment. */
+
+/* Dasher-style dark basemap: invert the OSM tiles, then rotate hues back so water stays blue-ish. */
+.cs-dark .cs-tiles {
+  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9) saturate(0.6);
+}
+.cs-dark.leaflet-container,
+.cs-dark .leaflet-container {
+  background: #16181d;
+}
+.cs-dark .leaflet-control-attribution {
+  background: rgba(17, 18, 20, 0.7) !important;
+  color: #9ca3af;
+}
+.cs-dark .leaflet-control-attribution a {
+  color: #d1d5db;
+}
+
+/* BrightClean hub free-travel ring (no travel fee inside it). */
+.cs-hub-ring {
+  stroke: #10b981;
+  fill: #10b981;
+  stroke-dasharray: 6 6;
+}

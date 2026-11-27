@@ -1,0 +1,220 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { RotateCcw, Save } from "lucide-react";
+import { Button, ErrorNote } from "@/components/ui";
+import { NumField, Panel } from "./OwnerUI";
+import { supabase } from "@/lib/supabase";
+import { CONDITION_LABEL, errMsg, FLOORING_LABEL } from "@/lib/format";
+import type { RateCard } from "@/lib/types";
+
+type Kind = "money" | "pct" | "int" | "mult" | "hours" | "miles" | "sqft";
+interface FieldDef {
+  /** Top-level key, or "flooring_pct.tile" / "condition_mult.heavy". */
+  key: string;
+  label: string;
+  kind: Kind;
+  hint?: string;
+}
+
+const FLOORS = Object.keys(FLOORING_LABEL) as (keyof typeof FLOORING_LABEL)[];
+const CONDS = Object.keys(CONDITION_LABEL) as (keyof typeof CONDITION_LABEL)[];
+
+export const RATE_GROUPS: { title: string; blurb?: string; fields: FieldDef[] }[] = [
+  {
+    title: "Base deep clean",
+    blurb: "Price of a deep clean for the base home size.",
+    fields: [
+      { key: "deep_base", label: "Deep clean base", kind: "money" },
+      { key: "base_sqft", label: "Base size", kind: "sqft" },
+      { key: "base_bedrooms", label: "Base bedrooms", kind: "int" },
+      { key: "base_bathrooms", label: "Base bathrooms", kind: "int" },
+    ],
+  },
+  {
+    title: "Size add-ons",
+    fields: [
+      { key: "per_100_sqft", label: "Per extra 100 sq ft", kind: "money" },
+      { key: "extra_bedroom", label: "Per extra bedroom", kind: "money" },
+      { key: "extra_bathroom", label: "Per extra bathroom", kind: "money" },
+    ],
+  },
+  {
+    title: "Flooring surcharge",
+    blurb: "Added on top of the clean price for each floor type in the home.",
+    fields: FLOORS.map((f) => ({ key: `flooring_pct.${f}`, label: FLOORING_LABEL[f], kind: "pct" as const })),
+  },
+  {
+    title: "Condition multipliers",
+    blurb: "1.00× = no change. Heavy buildup takes longer.",
+    fields: CONDS.map((c) => ({ key: `condition_mult.${c}`, label: CONDITION_LABEL[c], kind: "mult" as const })),
+  },
+  {
+    title: "Service tiers",
+    fields: [
+      { key: "move_out_mult", label: "Move-in/out vs deep", kind: "mult", hint: "e.g. 1.25× deep price" },
+      { key: "maintenance_ratio", label: "Maintenance vs deep", kind: "pct", hint: "Standard clean as % of deep" },
+    ],
+  },
+  {
+    title: "Labor",
+    fields: [{ key: "sqft_per_labor_hour", label: "Sq ft cleaned per labor hour", kind: "sqft", hint: "Drives time estimates" }],
+  },
+  {
+    title: "Travel",
+    blurb: "Hubs can override the free radius on the Hubs tab.",
+    fields: [
+      { key: "travel_free_miles", label: "Free radius (default)", kind: "miles" },
+      { key: "travel_per_mile", label: "Fee per mile beyond", kind: "money" },
+      { key: "travel_cleaner_share", label: "Cleaner's share of travel", kind: "pct" },
+    ],
+  },
+  {
+    title: "Policies",
+    fields: [
+      { key: "deposit_pct", label: "Deposit at booking", kind: "pct" },
+      { key: "cancel_free_hours", label: "Free cancellation until", kind: "hours", hint: "Hours before the clean" },
+      { key: "rush_hours", label: "Rush if booked within", kind: "hours" },
+      { key: "rush_pct", label: "Rush surcharge", kind: "pct" },
+      { key: "auto_approve_hours", label: "Walk-through auto-approves after", kind: "hours" },
+    ],
+  },
+  {
+    title: "Cleaner pay",
+    fields: [{ key: "cleaner_pay_pct", label: "Cleaner pay (of clean + rush)", kind: "pct" }],
+  },
+];
+
+const ALL_FIELDS = RATE_GROUPS.flatMap((g) => g.fields);
+const INT_KEYS = new Set(["base_sqft", "base_bedrooms", "base_bathrooms", "sqft_per_labor_hour", "cancel_free_hours", "rush_hours", "auto_approve_hours"]);
+
+function getVal(rate: RateCard, key: string): number {
+  const [a, b] = key.split(".");
+  const v = (rate as unknown as Record<string, unknown>)[a];
+  return b ? ((v as Record<string, number>)[b] ?? 0) : (v as number);
+}
+const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
+const toInput = (v: number, kind: Kind) => String(kind === "pct" ? round(v * 100, 2) : v);
+const fromInput = (s: string, kind: Kind, key: string) => {
+  const n = parseFloat(s);
+  if (!Number.isFinite(n)) return NaN;
+  const v = kind === "pct" ? round(n / 100, 4) : n;
+  return INT_KEYS.has(key.split(".")[0]) ? Math.round(v) : v;
+};
+const AFFIX: Record<Kind, { prefix?: string; suffix?: string; step: number }> = {
+  money: { prefix: "$", step: 1 },
+  pct: { suffix: "%", step: 1 },
+  int: { step: 1 },
+  mult: { suffix: "×", step: 0.05 },
+  hours: { suffix: "hrs", step: 1 },
+  miles: { suffix: "mi", step: 1 },
+  sqft: { suffix: "sq ft", step: 50 },
+};
+
+function draftFrom(rate: RateCard) {
+  return Object.fromEntries(ALL_FIELDS.map((f) => [f.key, toInput(getVal(rate, f.key), f.kind)]));
+}
+
+/** Owner-editable rate card. Saves via rpc('update_rate_card', {p}); reports dirty state up for the preview. */
+export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSaved: () => void; onDirty: (d: boolean) => void }) {
+  const base = useMemo(() => draftFrom(rate), [rate]);
+  const [draft, setDraft] = useState<Record<string, string>>(base);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+
+  // Live rate-card change from elsewhere (another owner tab) → refresh untouched form.
+  // Compare parsed numbers so "450" vs "450.0" isn't a change.
+  const dirtyKeys = ALL_FIELDS.filter((f) => {
+    const d = fromInput(draft[f.key] ?? "", f.kind, f.key);
+    return !(d === fromInput(base[f.key], f.kind, f.key));
+  }).map((f) => f.key);
+  const dirty = dirtyKeys.length > 0;
+  useEffect(() => {
+    if (!dirty) setDraft(base);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base]);
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+
+  const invalid = new Set(
+    ALL_FIELDS.filter((f) => {
+      const v = fromInput(draft[f.key], f.kind, f.key);
+      if (!Number.isFinite(v) || v < 0) return true;
+      if (f.kind === "mult" && v <= 0) return true;
+      if (f.key === "sqft_per_labor_hour" && v <= 0) return true;
+      if (f.kind === "pct" && (f.key === "deposit_pct" || f.key === "cleaner_pay_pct" || f.key === "travel_cleaner_share") && v > 1) return true;
+      return false;
+    }).map((f) => f.key),
+  );
+
+  const save = async () => {
+    if (invalid.size) {
+      setError("Fix the highlighted fields first");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const p: Record<string, unknown> = {};
+    for (const f of ALL_FIELDS) {
+      const v = fromInput(draft[f.key], f.kind, f.key);
+      const [a, b] = f.key.split(".");
+      if (b) p[a] = { ...((p[a] as Record<string, number>) ?? {}), [b]: v };
+      else p[a] = v;
+    }
+    try {
+      const { error: e } = await supabase().rpc("update_rate_card", { p });
+      if (e) throw e;
+      setSavedAt(Date.now());
+      onSaved();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      {RATE_GROUPS.map((g) => (
+        <Panel key={g.title} title={g.title}>
+          {g.blurb && <p className="-mt-2 mb-3 text-xs text-ink-3">{g.blurb}</p>}
+          <div className="grid grid-cols-2 gap-3">
+            {g.fields.map((f) => (
+              <NumField
+                key={f.key}
+                label={f.label}
+                hint={f.hint}
+                value={draft[f.key] ?? ""}
+                onChange={(v) => setDraft((d) => ({ ...d, [f.key]: v }))}
+                prefix={AFFIX[f.kind].prefix}
+                suffix={AFFIX[f.kind].suffix}
+                step={AFFIX[f.kind].step}
+                invalid={invalid.has(f.key)}
+                className={dirtyKeys.includes(f.key) ? "[&_div]:bg-brand-soft/40" : undefined}
+              />
+            ))}
+          </div>
+        </Panel>
+      ))}
+
+      <div className="sticky bottom-20 z-[400] rounded-2xl border border-line bg-white/95 p-3 shadow-2xl backdrop-blur">
+        <ErrorNote>{error}</ErrorNote>
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 text-xs text-ink-3">
+            {dirty
+              ? `${dirtyKeys.length} unsaved change${dirtyKeys.length === 1 ? "" : "s"}`
+              : savedAt
+                ? "Saved — new bookings use these rates"
+                : `Last updated ${rate.updated_at ? new Date(rate.updated_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—"}`}
+          </p>
+          <Button variant="secondary" size="sm" disabled={!dirty || saving} onClick={() => setDraft(base)}>
+            <RotateCcw className="h-4 w-4" /> Undo
+          </Button>
+          <Button size="sm" loading={saving} disabled={!dirty} onClick={save}>
+            <Save className="h-4 w-4" /> Save rates
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

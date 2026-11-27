@@ -1,21 +1,67 @@
 "use client";
 
 import clsx from "clsx";
-import { Clock, MapPin, DoorOpen, CalendarClock, ChevronRight, Camera } from "lucide-react";
-import { Button, Card, Pill } from "@/components/ui";
-import { BOOKING_LABEL, TIER_LABEL, duration, money, windowLabel } from "@/lib/format";
+import { CalendarClock, Camera, ChevronRight, Clock, Home, MapPin, ShieldCheck, Sparkles, Zap } from "lucide-react";
+import { Button } from "@/components/ui";
+import { StageBadge } from "@/components/ui/Stage";
+import { CONDITION_LABEL, TIER_LABEL, money, windowLabel } from "@/lib/format";
 import type { Job, JobRoom } from "@/lib/types";
-import { areaOf, firstName, payoutOf } from "./crewData";
+import { areaOf, bedBath, firstName, hoursLabel, payoutOf, sqftLabel, travelShareOf } from "./crewData";
 
 export interface RadarJob extends Job {
   rooms: JobRoom[];
   customerName: string;
+  /** Miles from the crew's base (not the hub). */
   distance: number | null;
 }
 
 export const fmtMiles = (d: number | null) => (d == null ? "— mi" : `${d < 10 ? d.toFixed(1) : Math.round(d)} mi`);
 
-/** Open-job card in the radar feed: big payout, key stats and the customer's room photos (pre-accept transparency). */
+/** Small badges shared by the offer card and the details sheet. */
+export function OfferBadges({ job, className }: { job: Job; className?: string }) {
+  return (
+    <div className={clsx("flex flex-wrap items-center gap-1.5", className)}>
+      {job.rush && (
+        <span className="inline-flex items-center gap-1 rounded-md bg-orange-100 px-2 py-0.5 text-[11px] font-extrabold text-orange-800">
+          <Zap className="h-3 w-3" /> Rush +25%
+        </span>
+      )}
+      {job.booking_type === "baseline_deep" && (
+        <span className="inline-flex items-center gap-1 rounded-md bg-violet-100 px-2 py-0.5 text-[11px] font-extrabold text-violet-800">
+          <Sparkles className="h-3 w-3" /> New client · Baseline
+        </span>
+      )}
+      <span className="rounded-md bg-brand-soft px-2 py-0.5 text-[11px] font-bold text-brand-dark">{TIER_LABEL[job.service_tier]}</span>
+      {job.condition && (
+        <span
+          className={clsx(
+            "rounded-md px-2 py-0.5 text-[11px] font-bold",
+            job.condition === "heavy" ? "bg-red-50 text-red-700" : job.condition === "moderate" ? "bg-amber-50 text-amber-800" : "bg-surface-2 text-ink-2",
+          )}
+        >
+          {CONDITION_LABEL[job.condition]} condition
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** "Customer deposit secured" — the Dasher "Guaranteed pay" equivalent. */
+export function DepositBadge({ job, className }: { job: Pick<Job, "deposit_amount">; className?: string }) {
+  if (!(job.deposit_amount > 0)) return null;
+  return (
+    <span
+      className={clsx(
+        "inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-emerald-700",
+        className,
+      )}
+    >
+      <ShieldCheck className="h-3 w-3" /> Deposit secured
+    </span>
+  );
+}
+
+/** Open-job offer card in the radar's bottom-sheet stack: big payout, scope facts and the customer's room photos. */
 export function RadarJobCard({
   job,
   selected,
@@ -34,73 +80,90 @@ export function RadarJobCard({
   cardRef?: (el: HTMLDivElement | null) => void;
 }) {
   const photos = job.rooms.filter((r) => r.customer_photo_url);
+  const travel = travelShareOf(job);
+  const facts = [sqftLabel(job.sqft), bedBath(job)].filter(Boolean).join(" · ");
   return (
-    <div ref={cardRef} className="scroll-mt-28">
-      <Card
-        onClick={onSelect}
-        className={clsx(
-          "cursor-pointer overflow-hidden p-4 transition",
-          selected ? "ring-2 ring-brand border-transparent" : "hover:border-line",
-        )}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="text-[28px] font-black leading-none tracking-tight text-brand">{money(payoutOf(job))}</div>
-            <div className="mt-1 text-xs font-medium text-ink-3">Est. payout · job {money(job.estimated_price)}</div>
+    <div
+      ref={cardRef}
+      data-job-id={job.id}
+      onClick={onSelect}
+      className={clsx(
+        "w-[calc(100%-2.5rem)] shrink-0 snap-center cursor-pointer rounded-3xl border bg-white p-4 shadow-card transition",
+        selected ? "border-brand/60 ring-2 ring-brand/70" : "border-line/70",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[34px] font-black leading-none tracking-tight text-brand tabular-nums">{money(payoutOf(job))}</span>
+            <DepositBadge job={job} />
           </div>
-          <span className="flex items-center gap-1 rounded-full bg-ink px-2.5 py-1 text-xs font-bold text-white">
-            <MapPin className="h-3.5 w-3.5" /> {fmtMiles(job.distance)}
-          </span>
+          <div className="mt-1 text-xs font-semibold text-ink-3">
+            Your payout{travel > 0 ? <span className="text-ink-2"> · incl. {money(travel)} travel</span> : null}
+          </div>
         </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-semibold text-ink-2">
-          <span className="flex items-center gap-1">
-            <Clock className="h-4 w-4 text-ink-3" /> {duration(job.estimated_duration_mins)}
-          </span>
-          <span className="flex items-center gap-1">
-            <DoorOpen className="h-4 w-4 text-ink-3" /> {job.rooms.length} room{job.rooms.length === 1 ? "" : "s"}
-          </span>
-          <span className="flex items-center gap-1">
-            <CalendarClock className="h-4 w-4 text-ink-3" /> {windowLabel(job.scheduled_window, job.scheduled_end)}
-          </span>
+        <div className="shrink-0 text-right">
+          <div className="flex items-center justify-end gap-1 text-sm font-extrabold text-ink">
+            <MapPin className="h-3.5 w-3.5 text-brand" /> {fmtMiles(job.distance)}
+          </div>
+          {job.labor_hours != null && (
+            <div className="mt-0.5 flex items-center justify-end gap-1 text-[11px] font-semibold text-ink-3">
+              <Clock className="h-3 w-3" /> {hoursLabel(job.labor_hours)}
+            </div>
+          )}
         </div>
+      </div>
 
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          <Pill className="bg-brand-soft text-brand-dark">{TIER_LABEL[job.service_tier]}</Pill>
-          <Pill>{BOOKING_LABEL[job.booking_type]}</Pill>
+      <OfferBadges job={job} className="mt-2.5" />
+
+      <div className="mt-2.5 space-y-1 text-[13px] font-semibold text-ink-2">
+        {facts && (
+          <div className="flex items-center gap-1.5">
+            <Home className="h-3.5 w-3.5 shrink-0 text-ink-3" /> {facts} · {job.rooms.length} room{job.rooms.length === 1 ? "" : "s"}
+          </div>
+        )}
+        <div className="flex items-center gap-1.5">
+          <CalendarClock className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+          <span className="truncate">{windowLabel(job.scheduled_window, job.scheduled_end)}</span>
         </div>
-
-        <div className="mt-2 text-sm text-ink-3">
-          <span className="font-semibold text-ink">{firstName(job.customerName)}</span> · {areaOf(job.address)}
+        <div className="truncate text-xs font-medium text-ink-3">
+          <span className="font-bold text-ink">{firstName(job.customerName)}</span> · {areaOf(job.address)}
         </div>
+      </div>
 
+      <div className="mt-3">
+        <div className="mb-1.5 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-ink-3">
+          <span>Customer room photos</span>
+          {photos.length > 0 && <span className="text-emerald-600">Scope verified</span>}
+        </div>
         {photos.length > 0 ? (
-          <div className="-mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]" onClick={(e) => e.stopPropagation()}>
             {photos.map((r) => (
-              <div key={r.id} className="w-24 shrink-0">
+              <button key={r.id} type="button" onClick={onDetails} className="w-24 shrink-0 text-left">
                 <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-surface-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={r.customer_photo_url!} alt={r.room_name} loading="lazy" className="h-full w-full object-cover" />
+                  <StageBadge stage="customer" className="absolute bottom-1 left-1 px-1 py-0 text-[8px]" />
                 </div>
                 <div className="mt-1 truncate text-[11px] font-semibold text-ink-2">{r.room_name}</div>
-              </div>
+              </button>
             ))}
           </div>
         ) : (
-          <div className="mt-3 flex items-center gap-1.5 text-xs text-ink-3">
+          <div className="flex items-center gap-1.5 text-xs text-ink-3">
             <Camera className="h-3.5 w-3.5" /> No room photos uploaded
           </div>
         )}
+      </div>
 
-        <div className="mt-3 flex gap-2" onClick={(e) => e.stopPropagation()}>
-          <Button variant="secondary" className="flex-1" onClick={onDetails}>
-            View details <ChevronRight className="h-4 w-4" />
-          </Button>
-          <Button className="flex-1" loading={accepting} onClick={onAccept}>
-            Accept
-          </Button>
-        </div>
-      </Card>
+      <div className="mt-3 flex gap-2" onClick={(e) => e.stopPropagation()}>
+        <Button variant="secondary" className="px-4" onClick={onDetails}>
+          Details <ChevronRight className="h-4 w-4" />
+        </Button>
+        <Button className="flex-1 shadow-lg shadow-brand/25" loading={accepting} onClick={onAccept}>
+          Accept · {money(payoutOf(job))}
+        </Button>
+      </div>
     </div>
   );
 }

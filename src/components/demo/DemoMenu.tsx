@@ -2,16 +2,18 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Database, LogOut, MoreVertical, Palette, Smartphone, UserRound } from "lucide-react";
+import clsx from "clsx";
+import { Check, Database, Loader2, LogOut, MoreVertical, Palette, Smartphone, Users } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
-import { Button, ErrorNote, Pill } from "@/components/ui";
+import { Button, ErrorNote } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
-import { supabase } from "@/lib/supabase";
+import { ROLE_INFO, supabase } from "@/lib/supabase";
+import { ROLE_ICON, ROLES, useRoleSwitch } from "./useRoleSwitch";
 import { APP_VERSION } from "@/lib/version";
 import { errMsg } from "@/lib/format";
 import { useTheme } from "@/lib/themes";
 
-/** Header button that opens the demo/settings sheet: reset seed data, account, sign out, how-to. */
+/** Header button that opens the demo/settings sheet: switch demo account, theme, reset seed data, sign out, how-to. */
 export function DemoMenu() {
   const { profile, signOut } = useAuth();
   const { theme, setTheme, themes } = useTheme();
@@ -21,6 +23,7 @@ export function DemoMenu() {
   const [resetting, setResetting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { switching, switchTo } = useRoleSwitch();
 
   const close = () => {
     setOpen(false);
@@ -67,20 +70,47 @@ export function DemoMenu() {
 
       <Sheet open={open} onClose={close} title="Demo settings">
         <div className="space-y-4">
-          {profile && (
-            <div className="flex items-center gap-3 rounded-2xl bg-surface-2 p-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-white">
-                <UserRound className="h-5 w-5" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-bold">{profile.full_name}</p>
-                <p className="text-xs text-ink-3">Signed in as</p>
-              </div>
-              <Pill className={profile.role === "crew" ? "bg-ink! text-white!" : "bg-brand-soft! text-brand-dark!"}>
-                {profile.role === "crew" ? "Crew" : "Customer"}
-              </Pill>
-            </div>
-          )}
+          <div className="rounded-2xl border border-line p-2">
+            <p className="flex items-center gap-2 px-2 pb-1 pt-1.5 font-bold">
+              <Users className="h-5 w-5 text-brand" /> Demo accounts
+            </p>
+            {ROLES.map((r) => {
+              const Icon = ROLE_ICON[r];
+              const on = profile?.role === r;
+              return (
+                <button
+                  key={r}
+                  disabled={!!switching}
+                  aria-pressed={on}
+                  onClick={async () => {
+                    if (on) return;
+                    close();
+                    await switchTo(r);
+                  }}
+                  className={clsx(
+                    "flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-surface-2 disabled:opacity-60",
+                    on && "bg-brand-soft/60",
+                  )}
+                >
+                  <span
+                    className={clsx(
+                      "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+                      on ? "bg-brand text-white" : "bg-surface-2 text-ink-2",
+                    )}
+                  >
+                    {switching === r ? <Loader2 className="h-5 w-5 animate-spin" /> : <Icon className="h-5 w-5" />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-bold">{ROLE_INFO[r].label}</span>
+                    <span className="block truncate text-xs text-ink-3">
+                      {on && profile ? `Signed in · ${profile.full_name}` : ROLE_INFO[r].who}
+                    </span>
+                  </span>
+                  {on ? <Check className="h-5 w-5 text-brand" /> : <span className="text-xs font-semibold text-ink-3">Switch</span>}
+                </button>
+              );
+            })}
+          </div>
 
           <div className="rounded-2xl border border-line p-4">
             <div className="flex items-start gap-3">
@@ -88,9 +118,11 @@ export function DemoMenu() {
               <div className="flex-1">
                 <p className="font-bold">Reset / Load Demo Data</p>
                 <p className="mt-0.5 text-sm text-ink-3">
-                  Restores the sample customer (with a saved Deep Clean baseline), 2 open local jobs and 1 job in
-                  progress. Wipes all demo changes for both accounts.
+                  Restores Alex (Plus member with a saved baseline), the BrightClean Ypsilanti hub, 3 open
+                  new-client baselines and 1 maintenance clean in progress. Wipes job, chat and payment changes for
+                  every demo account.
                 </p>
+                <p className="mt-1 text-xs font-semibold text-ink-2">Owner rate-card edits are kept (not reset).</p>
               </div>
             </div>
             <div className="mt-3">
@@ -140,8 +172,8 @@ export function DemoMenu() {
             </div>
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-2">
               <li>Open ClearSweep as the Customer on one device (or browser window).</li>
-              <li>Open it as the Crew on a second device.</li>
-              <li>Book, accept, chat, request a scope change or upload photos — the other screen updates live.</li>
+              <li>Open it as the Crew on a second device — and the Owner on a third if you like.</li>
+              <li>Book, accept, chat, upload photos or sign off the walk-through — every screen updates live.</li>
             </ol>
           </div>
 

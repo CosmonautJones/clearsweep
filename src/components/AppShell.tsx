@@ -2,14 +2,18 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { Sparkles, Repeat2 } from "lucide-react";
+import { Check, ChevronDown, Loader2, Sparkles } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { APP_VERSION } from "@/lib/version";
+import { homeFor, ROLE_INFO } from "@/lib/supabase";
 import { PageLoader } from "@/components/ui";
 import { DemoMenu } from "@/components/demo/DemoMenu";
+import { ROLE_ICON, ROLE_SHORT as SHORT, ROLES, useRoleSwitch } from "@/components/demo/useRoleSwitch";
 import type { Role } from "@/lib/types";
+
+export { homeFor };
 
 export interface NavItem {
   href: string;
@@ -19,42 +23,118 @@ export interface NavItem {
   prefix?: boolean;
 }
 
+/** Compact header pill: tap → small menu listing Customer · Crew · Owner (current checked). */
+function RoleSwitcher({ role }: { role: Role }) {
+  const [open, setOpen] = useState(false);
+  const { switching, switchTo } = useRoleSwitch();
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const Icon = ROLE_ICON[role];
+  return (
+    <div ref={box} className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        disabled={!!switching}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="flex items-center gap-1 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-bold text-ink-2 hover:bg-line disabled:opacity-50"
+        title="Switch demo role"
+      >
+        {switching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
+        {SHORT[switching ?? role]}
+        <ChevronDown className={clsx("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-[600] mt-2 w-60 overflow-hidden rounded-2xl border border-line bg-white p-1.5 shadow-2xl animate-fade-in"
+        >
+          <p className="px-3 pb-1 pt-1.5 text-[11px] font-bold uppercase tracking-wider text-ink-3">View the demo as</p>
+          {ROLES.map((r) => {
+            const RI = ROLE_ICON[r];
+            const on = r === role;
+            return (
+              <button
+                key={r}
+                role="menuitemradio"
+                aria-checked={on}
+                onClick={() => {
+                  setOpen(false);
+                  if (!on) switchTo(r);
+                }}
+                className={clsx(
+                  "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-surface-2",
+                  on && "bg-brand-soft/60",
+                )}
+              >
+                <span
+                  className={clsx(
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                    on ? "bg-brand text-white" : "bg-surface-2 text-ink-2",
+                  )}
+                >
+                  <RI className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-bold">{ROLE_INFO[r].label}</span>
+                  <span className="block truncate text-xs text-ink-3">{ROLE_INFO[r].who}</span>
+                </span>
+                {on && <Check className="h-4 w-4 text-brand" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Role-guarded app frame: sticky header (brand, version, role switcher, demo menu),
- * scrollable content, thumb-friendly bottom nav.
+ * scrollable content, thumb-friendly bottom nav. `wide` lets dashboards (owner) grow on desktop.
  */
-export function AppShell({ role, nav, children }: { role: Role; nav: NavItem[]; children: React.ReactNode }) {
-  const { session, profile, loading, signInDemo } = useAuth();
+export function AppShell({
+  role,
+  nav,
+  children,
+  wide,
+}: {
+  role: Role;
+  nav: NavItem[];
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
+  const { session, profile, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
-  const [switching, setSwitching] = useState(false);
 
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/");
-    else if (profile && profile.role !== role) router.replace(profile.role === "crew" ? "/crew" : "/customer");
+    else if (profile && profile.role !== role) router.replace(homeFor(profile.role));
   }, [loading, session, profile, role, router]);
 
-  const other: Role = role === "crew" ? "customer" : "crew";
-  const switchRole = async () => {
-    setSwitching(true);
-    try {
-      await signInDemo(other);
-      router.replace(other === "crew" ? "/crew" : "/customer");
-    } catch (e) {
-      alert(`Couldn't switch to the ${other} account: ${e instanceof Error ? e.message : String(e)}`);
-      router.replace("/");
-    } finally {
-      setSwitching(false);
-    }
-  };
-
   const ready = !loading && session && profile && profile.role === role;
+  const width = wide ? "max-w-md md:max-w-3xl" : "max-w-md";
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-md flex-col bg-surface">
+    <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
       <header className="sticky top-0 z-[500] flex items-center justify-between border-b border-line/70 bg-white/95 px-4 py-2.5 backdrop-blur">
-        <Link href={role === "crew" ? "/crew" : "/customer"} className="flex items-center gap-1.5">
+        <Link href={homeFor(role)} className="flex items-center gap-1.5">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-white">
             <Sparkles className="h-4 w-4" />
           </span>
@@ -62,22 +142,19 @@ export function AppShell({ role, nav, children }: { role: Role; nav: NavItem[]; 
           <span className="ml-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-3">v{APP_VERSION}</span>
         </Link>
         <div className="flex items-center gap-1">
-          <button
-            onClick={switchRole}
-            disabled={switching}
-            className="flex items-center gap-1 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink-2 hover:bg-line disabled:opacity-50"
-            title={`Switch to ${other} view`}
-          >
-            <Repeat2 className="h-3.5 w-3.5" />
-            {role === "crew" ? "Crew" : "Customer"}
-          </button>
+          <RoleSwitcher role={role} />
           <DemoMenu />
         </div>
       </header>
 
       <main className="flex-1 px-4 pb-28 pt-3">{ready ? children : <PageLoader />}</main>
 
-      <nav className="fixed bottom-0 left-1/2 z-[500] w-full max-w-md -translate-x-1/2 border-t border-line bg-white pb-[env(safe-area-inset-bottom)]">
+      <nav
+        className={clsx(
+          "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-white pb-[env(safe-area-inset-bottom)]",
+          width,
+        )}
+      >
         <ul className="flex">
           {nav.map((n) => {
             const active = n.prefix === false ? pathname === n.href : pathname === n.href || pathname.startsWith(n.href + "/");

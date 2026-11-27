@@ -4,27 +4,41 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
-import { ChevronRight, Radar, Zap } from "lucide-react";
+import { AlertTriangle, ChevronRight, Moon, Navigation, Power, Radar, Zap } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
-import { EmptyState, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
-import { JobMap, type MapPin } from "@/components/map/JobMap";
+import { Button, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
+import { JobMap, type MapHub, type MapPin } from "@/components/map/JobMap";
 import { RadarJobCard, type RadarJob } from "@/components/crew/RadarJobCard";
 import { JobDetailsSheet } from "@/components/crew/JobDetailsSheet";
 import { Toast } from "@/components/crew/CrewUI";
-import { ACTIVE_STATUSES, areaOf, fetchNames, fetchRoomsByJob, firstName, normalizeJob, payoutOf } from "@/components/crew/crewData";
+import {
+  ACTIVE_STATUSES,
+  areaOf,
+  byAttention,
+  earnedAt,
+  fetchNames,
+  fetchRoomsByJob,
+  firstName,
+  isToday,
+  normalizeJob,
+  payoutOf,
+} from "@/components/crew/crewData";
+import { acceptJob, isTakenError, setOnline as rpcSetOnline } from "@/components/crew/crewActions";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { DEFAULT_CENTER, milesBetween } from "@/lib/geo";
-import { errMsg, money } from "@/lib/format";
-import type { Job } from "@/lib/types";
+import { STATUS_LABEL, errMsg, money } from "@/lib/format";
+import type { Hub, Job } from "@/lib/types";
 import { num } from "@/lib/types";
 
 const RADII = [10, 25, 50] as const;
 /** Fallback refresh: Realtime can't tell us when ANOTHER crew takes a job (the row leaves our RLS view). */
 const POLL_MS = 20_000;
 
+type ActiveJob = Job & { customerName: string };
+
 export default function CrewRadarPage() {
-  const { profile, session } = useAuth();
+  const { profile, session, refreshProfile } = useAuth();
   const uid = session?.user.id;
   const router = useRouter();
 
@@ -32,27 +46,45 @@ export default function CrewRadarPage() {
     () => (profile?.lat != null && profile?.lng != null ? [num(profile.lat), num(profile.lng)] : DEFAULT_CENTER),
     [profile?.lat, profile?.lng],
   );
-  const [radius, setRadius] = useState<number>(() => num(profile?.crew_radius_miles) || 25);
+  const [radius, setRadius] = useState<number>(() => {
+    const r = num(profile?.crew_radius_miles);
+    return RADII.includes(r as (typeof RADII)[number]) ? r : 25;
+  });
+
+  // Online (profiles.online via set_online). Optimistic; profile is the source of truth.
+  const profileOnline = profile?.online !== false;
+  const [online, setOnline] = useState(profileOnline);
+  const [togglingOnline, setTogglingOnline] = useState(false);
+  useEffect(() => setOnline(profileOnline), [profileOnline]);
 
   const [openJobs, setOpenJobs] = useState<RadarJob[] | null>(null);
-  const [active, setActive] = useState<(Job & { customerName: string })[]>([]);
+  const [active, setActive] = useState<ActiveJob[]>([]);
+  const [today, setToday] = useState(0);
+  const [hubs, setHubs] = useState<MapHub[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" | "success" } | null>(null);
-  const cardEls = useRef<Record<string, HTMLDivElement | null>>({});
-  const loadSeq = useRef(0);
   const clearToast = useCallback(() => setToast(null), []);
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
     if (!uid) return;
     const seq = ++loadSeq.current;
     try {
       const sb = supabase();
-      const [openRes, mineRes] = await Promise.all([
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+      const [openRes, mineRes, doneRes] = await Promise.all([
         sb.from("jobs").select("*").eq("status", "open").order("scheduled_window", { ascending: true }),
         sb.from("jobs").select("*").eq("crew_id", uid).in("status", ACTIVE_STATUSES).order("scheduled_window"),
+        sb
+          .from("jobs")
+          .select("id, crew_payout, approved_at, completed_at, submitted_at")
+          .eq("crew_id", uid)
+          .eq("status", "completed")
+          .gte("updated_at", startOfDay.toISOString()),
       ]);
       if (openRes.error) throw openRes.error;
       if (mineRes.error) throw mineRes.error;
@@ -71,16 +103,51 @@ export default function CrewRadarPage() {
           distance: j.lat != null && j.lng != null ? milesBetween(center[0], center[1], j.lat, j.lng) : null,
         })),
       );
-      setActive(mine.map((j) => ({ ...j, customerName: names[j.customer_id] ?? "Customer" })));
+      setActive(mine.map((j) => ({ ...j, customerName: names[j.customer_id] ?? "Customer" })).sort(byAttention));
+      // Today: completed today + everything awaiting the customer's walk-through.
+      const doneToday = ((doneRes.data ?? []) as Pick<Job, "crew_payout" | "approved_at" | "completed_at" | "submitted_at">[])
+        .filter((j) => isToday(earnedAt(j)))
+        .reduce((s, j) => s + payoutOf(j), 0);
+      const pending = mine.filter((j) => j.status === "pending_review").reduce((s, j) => s + payoutOf(j), 0);
+      setToday(Math.round((doneToday + pending) * 100) / 100);
       setLoadError(null);
     } catch (e) {
-      if (seq === loadSeq.current) setLoadError(errMsg(e));
+      // Keep showing the last good data; just surface the error.
+      if (seq === loadSeq.current) {
+        setLoadError(errMsg(e));
+        setOpenJobs((j) => j ?? []);
+      }
     }
   }, [uid, center]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // Hubs + free radius (static-ish; load once).
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const sb = supabase();
+      const [hubRes, rcRes] = await Promise.all([
+        sb.from("hubs").select("*").eq("active", true),
+        sb.from("rate_card").select("travel_free_miles").limit(1).maybeSingle(),
+      ]);
+      if (!alive || hubRes.error) return;
+      const fallback = rcRes.data ? num((rcRes.data as { travel_free_miles: unknown }).travel_free_miles) : null;
+      setHubs(
+        ((hubRes.data ?? []) as Hub[]).map((h) => ({
+          lat: num(h.lat),
+          lng: num(h.lng),
+          label: h.name,
+          freeRadiusMiles: h.free_radius_miles != null ? num(h.free_radius_miles) : fallback,
+        })),
+      );
+    })().catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Live: new jobs appear, taken jobs disappear. RLS scopes which rows we hear about.
   useRealtime([{ table: "jobs" }], () => load(), [load]);
@@ -103,23 +170,56 @@ export default function CrewRadarPage() {
     };
   }, [openJobs, radius]);
 
-  // Drop a selection that's no longer visible (taken / out of radius).
+  const offers = useMemo(() => (online ? inRadius : []), [online, inRadius]);
+
+  // Keep a valid selection: default to the closest offer; drop ones that vanished.
   useEffect(() => {
-    if (selectedId && !inRadius.some((j) => j.id === selectedId)) setSelectedId(null);
+    if (!offers.length) {
+      if (selectedId) setSelectedId(null);
+    } else if (!selectedId || !offers.some((j) => j.id === selectedId)) {
+      setSelectedId(offers[0].id);
+    }
     if (detailsId && !(openJobs ?? []).some((j) => j.id === detailsId)) setDetailsId(null);
-  }, [inRadius, openJobs, selectedId, detailsId]);
+  }, [offers, openJobs, selectedId, detailsId]);
 
   const pins: MapPin[] = useMemo(
     () => [
-      ...inRadius
+      ...offers
         .filter((j) => j.lat != null && j.lng != null)
         .map((j) => ({ id: j.id, lat: j.lat!, lng: j.lng!, label: `$${Math.round(payoutOf(j))}` })),
       ...active
         .filter((j) => j.lat != null && j.lng != null)
         .map((j) => ({ id: j.id, lat: j.lat!, lng: j.lng!, label: "Active", active: true })),
     ],
-    [inRadius, active],
+    [offers, active],
   );
+
+  // ---- Offer card stack (horizontal snap carousel) <-> map selection ----
+  const rail = useRef<HTMLDivElement>(null);
+  const programmatic = useRef(0);
+  const scrollToCard = useCallback((id: string) => {
+    const box = rail.current;
+    const el = box?.querySelector<HTMLElement>(`[data-job-id="${id}"]`);
+    if (!box || !el) return;
+    programmatic.current = Date.now();
+    box.scrollTo({ left: el.offsetLeft - (box.clientWidth - el.clientWidth) / 2, behavior: "smooth" });
+  }, []);
+  const onRailScroll = useCallback(() => {
+    if (Date.now() - programmatic.current < 700) return;
+    const box = rail.current;
+    if (!box) return;
+    const mid = box.scrollLeft + box.clientWidth / 2;
+    let best: string | null = null;
+    let bestD = Infinity;
+    for (const el of Array.from(box.querySelectorAll<HTMLElement>("[data-job-id]"))) {
+      const d = Math.abs(el.offsetLeft + el.clientWidth / 2 - mid);
+      if (d < bestD) {
+        bestD = d;
+        best = el.dataset.jobId ?? null;
+      }
+    }
+    if (best) setSelectedId(best);
+  }, []);
 
   const selectPin = useCallback(
     (id: string) => {
@@ -128,155 +228,262 @@ export default function CrewRadarPage() {
         return;
       }
       setSelectedId(id);
-      cardEls.current[id]?.scrollIntoView({ behavior: "smooth", block: "start" });
+      scrollToCard(id);
     },
-    [active, router],
+    [active, router, scrollToCard],
   );
 
   const accept = async (job: RadarJob) => {
     setAcceptingId(job.id);
-    const { error } = await supabase().rpc("accept_job", { p_job_id: job.id });
-    if (error) {
+    try {
+      await acceptJob(job.id);
+      router.push(`/crew/jobs/${job.id}`);
+    } catch (e) {
       setAcceptingId(null);
-      const taken = /already taken/i.test(error.message);
-      setToast({
-        msg: taken ? "Too slow — another crew grabbed that job." : errMsg(error),
-        tone: "error",
-      });
+      setToast({ msg: isTakenError(e) ? "Too slow — another crew grabbed that job." : errMsg(e), tone: "error" });
       setDetailsId(null);
       load();
-      return;
     }
-    router.push(`/crew/jobs/${job.id}`);
+  };
+
+  const toggleOnline = async () => {
+    const next = !online;
+    setOnline(next);
+    setTogglingOnline(true);
+    try {
+      await rpcSetOnline(next);
+      await refreshProfile();
+      setToast({ msg: next ? "You're online — offers are live." : "You're offline. Offers paused.", tone: next ? "success" : "info" });
+    } catch (e) {
+      setOnline(!next);
+      setToast({ msg: errMsg(e), tone: "error" });
+    } finally {
+      setTogglingOnline(false);
+    }
   };
 
   const details = (openJobs ?? []).find((j) => j.id === detailsId) ?? null;
-  const primaryActive = active.find((j) => j.status !== "accepted") ?? active[0];
+  const primaryActive = active[0];
+  const selectedIdx = offers.findIndex((j) => j.id === selectedId);
 
-  if (!openJobs && !loadError) return <PageLoader />;
+  if (!openJobs) return <PageLoader />;
 
   return (
-    <div className="-mt-3">
-      {primaryActive && (
-        <div className="sticky top-[57px] z-[400] -mx-4 bg-surface/95 px-4 pb-1 pt-3 backdrop-blur">
-          <Link
-            href={`/crew/jobs/${primaryActive.id}`}
-            className="flex items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-white shadow-card active:scale-[0.99]"
-          >
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-75" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-brand" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-white/60">
-                Active job{active.length > 1 ? ` · ${active.length} total` : ""}
-              </div>
-              <div className="truncate text-[15px] font-bold">
-                {firstName(primaryActive.customerName)} · {areaOf(primaryActive.address)} · {money(payoutOf(primaryActive))}
-              </div>
-            </div>
-            <StatusBadge status={primaryActive.status} className="shrink-0" />
-            <ChevronRight className="h-5 w-5 shrink-0 text-white/70" />
-          </Link>
-        </div>
-      )}
+    <div className="-mx-4 -mt-3">
+      {/* ===== Dark map radar ===== */}
+      <div className="relative h-[58vh] min-h-[340px] bg-[#16181d]">
+        <JobMap
+          dark
+          center={center}
+          radiusMiles={radius}
+          pins={pins}
+          hubs={hubs}
+          selectedId={selectedId}
+          onSelect={selectPin}
+          insetTop={primaryActive ? 150 : 96}
+          insetBottom={32}
+          className="absolute inset-0"
+        />
 
-      {/* Dasher-style status strip */}
-      <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl bg-white px-3 py-2.5 shadow-card">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="relative flex h-3 w-3 shrink-0">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
-            <span className="relative inline-flex h-3 w-3 rounded-full bg-brand" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-sm font-extrabold leading-tight">You&apos;re online</div>
-            <div className="truncate text-xs text-ink-3">
-              {radius} mi radius · {inRadius.length} job{inRadius.length === 1 ? "" : "s"} nearby
+        {!online && (
+          <div className="pointer-events-none absolute inset-0 z-[400] flex items-center justify-center bg-black/60 backdrop-grayscale">
+            <div className="flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm font-bold text-white/90">
+              <Moon className="h-4 w-4" /> You&apos;re offline
             </div>
           </div>
-        </div>
-        <div className="flex shrink-0 rounded-full bg-surface-2 p-0.5" role="radiogroup" aria-label="Search radius">
-          {RADII.map((r) => (
+        )}
+
+        {/* Floating top bar */}
+        <div className="absolute inset-x-3 top-3 z-[410] space-y-2">
+          <div className="flex items-center justify-between gap-2">
             <button
-              key={r}
-              role="radio"
-              aria-checked={radius === r}
-              onClick={() => setRadius(r)}
+              onClick={toggleOnline}
+              disabled={togglingOnline}
+              aria-pressed={online}
               className={clsx(
-                "rounded-full px-2.5 py-1 text-xs font-bold transition",
-                radius === r ? "bg-ink text-white shadow" : "text-ink-3",
+                "flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-extrabold shadow-lg transition active:scale-95 disabled:opacity-70",
+                online ? "bg-emerald-500 text-zinc-950" : "border border-zinc-700 bg-zinc-900 text-zinc-300",
               )}
             >
-              {r} mi
+              {online ? (
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-zinc-950 opacity-60" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-zinc-950" />
+                </span>
+              ) : (
+                <Power className="h-3.5 w-3.5" />
+              )}
+              {online ? `Online · ${radius} mi` : "Offline · Paused"}
             </button>
-          ))}
-        </div>
-      </div>
 
-      <JobMap
-        center={center}
-        radiusMiles={radius}
-        pins={pins}
-        selectedId={selectedId}
-        onSelect={selectPin}
-        className="mt-3 h-[42vh] min-h-[240px] rounded-2xl border border-line/60 shadow-card"
-      />
-
-      <ErrorNote>{loadError}</ErrorNote>
-
-      <div className="mb-2 mt-5 flex items-center justify-between px-1">
-        <h2 className="text-[13px] font-bold uppercase tracking-wider text-ink-3">Available jobs</h2>
-        <span className="flex items-center gap-1 text-xs font-semibold text-brand">
-          <Zap className="h-3.5 w-3.5" /> Live
-        </span>
-      </div>
-
-      {inRadius.length === 0 ? (
-        <EmptyState
-          icon={<Radar className="h-10 w-10" />}
-          title="No open jobs in your radius"
-          body={
-            beyond.length
-              ? `${beyond.length} job${beyond.length === 1 ? "" : "s"} just outside ${radius} mi.`
-              : "Stay online — new bookings pop up here the moment customers book."
-          }
-          action={
-            beyond.length > 0 && radius < 50 ? (
-              <button onClick={() => setRadius(50)} className="text-sm font-bold text-brand">
-                Expand to 50 mi
-              </button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <div className="space-y-3">
-          {inRadius.map((j) => (
-            <RadarJobCard
-              key={j.id}
-              job={j}
-              selected={j.id === selectedId}
-              accepting={acceptingId === j.id}
-              cardRef={(el) => {
-                cardEls.current[j.id] = el;
-              }}
-              onSelect={() => setSelectedId(j.id)}
-              onDetails={() => {
-                setSelectedId(j.id);
-                setDetailsId(j.id);
-              }}
-              onAccept={() => accept(j)}
-            />
-          ))}
-          {beyond.length > 0 && radius < 50 && (
-            <button
-              onClick={() => setRadius(50)}
-              className="w-full rounded-2xl border border-dashed border-line py-3 text-sm font-semibold text-ink-3"
+            <Link
+              href="/crew/earnings"
+              className="flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900/90 px-3.5 py-1.5 text-white shadow-lg backdrop-blur"
+              title="Completed today + awaiting walk-through"
             >
-              {beyond.length} more job{beyond.length === 1 ? "" : "s"} beyond {radius} mi · show
-            </button>
+              <span className="text-[11px] font-semibold text-zinc-400">Today</span>
+              <span className="text-sm font-black tabular-nums text-emerald-400">{money(today)}</span>
+            </Link>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex rounded-full border border-zinc-700 bg-zinc-900/90 p-0.5 shadow-lg backdrop-blur" role="radiogroup" aria-label="Search radius">
+              {RADII.map((r) => (
+                <button
+                  key={r}
+                  role="radio"
+                  aria-checked={radius === r}
+                  onClick={() => setRadius(r)}
+                  className={clsx(
+                    "rounded-full px-3 py-1 text-xs font-bold transition",
+                    radius === r ? "bg-white text-zinc-950" : "text-zinc-400",
+                  )}
+                >
+                  {r} mi
+                </button>
+              ))}
+            </div>
+            {hubs.length > 0 && (
+              <span className="rounded-full bg-zinc-900/80 px-2.5 py-1 text-[10px] font-bold text-emerald-300 backdrop-blur">
+                ◌ Free-travel zone
+              </span>
+            )}
+          </div>
+
+          {primaryActive && (
+            <Link
+              href={`/crew/jobs/${primaryActive.id}`}
+              className={clsx(
+                "flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-white shadow-xl active:scale-[0.99]",
+                primaryActive.status === "touch_up" ? "bg-orange-600" : "bg-zinc-900/95 ring-1 ring-white/10",
+              )}
+            >
+              {primaryActive.status === "touch_up" ? (
+                <AlertTriangle className="h-5 w-5 shrink-0" />
+              ) : (
+                <span className="relative flex h-2.5 w-2.5 shrink-0">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-brand" />
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/60">
+                  {primaryActive.status === "touch_up" ? "Touch-up requested" : "Active job"}
+                  {active.length > 1 ? ` · ${active.length} total` : ""}
+                </div>
+                <div className="truncate text-sm font-bold">
+                  {firstName(primaryActive.customerName)} · {areaOf(primaryActive.address)} · {money(payoutOf(primaryActive))}
+                </div>
+              </div>
+              {primaryActive.status !== "touch_up" && (
+                <StatusBadge status={primaryActive.status} label={STATUS_LABEL[primaryActive.status]} className="shrink-0 text-[10px]" />
+              )}
+              <ChevronRight className="h-5 w-5 shrink-0 text-white/70" />
+            </Link>
           )}
         </div>
-      )}
+      </div>
+
+      {/* ===== Bottom offer sheet ===== */}
+      <div className="relative z-[420] -mt-6 min-h-[34vh] rounded-t-[28px] bg-white pb-4 shadow-[0_-10px_30px_rgba(0,0,0,0.35)]">
+        <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-line" />
+
+        {!online ? (
+          <div className="flex flex-col items-center px-6 py-8 text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-surface-2 text-ink-3">
+              <Navigation className="h-6 w-6" />
+            </div>
+            <h3 className="text-base font-extrabold">You&apos;re offline</h3>
+            <p className="mt-1 max-w-xs text-sm text-ink-3">Go online to see pre-photographed cleaning requests inside your radius.</p>
+            <Button className="mt-4 px-8 shadow-lg shadow-brand/25" loading={togglingOnline} onClick={toggleOnline}>
+              Go online now
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-between px-5 pb-2 pt-3">
+              <div>
+                <h2 className="text-base font-extrabold">
+                  {offers.length ? `${offers.length} offer${offers.length === 1 ? "" : "s"} near you` : "No offers right now"}
+                </h2>
+                <p className="text-xs text-ink-3">Within {radius} mi · closest first</p>
+              </div>
+              <span className="flex items-center gap-1 text-xs font-bold text-brand">
+                <Zap className="h-3.5 w-3.5" /> Live
+              </span>
+            </div>
+
+            {loadError && (
+              <div className="px-5 pb-2">
+                <ErrorNote>{loadError}</ErrorNote>
+              </div>
+            )}
+
+            {offers.length === 0 ? (
+              <div className="flex flex-col items-center px-6 py-6 text-center">
+                <Radar className="mb-2 h-10 w-10 text-ink-3" />
+                <p className="font-semibold">All nearby jobs cleared</p>
+                <p className="mt-1 text-sm text-ink-3">
+                  {beyond.length
+                    ? `${beyond.length} job${beyond.length === 1 ? "" : "s"} just outside ${radius} mi.`
+                    : "Stay online — new bookings pop up here the moment customers book."}
+                </p>
+                {beyond.length > 0 && radius < 50 && (
+                  <button onClick={() => setRadius(50)} className="mt-3 text-sm font-bold text-brand">
+                    Expand to 50 mi
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div
+                  ref={rail}
+                  onScroll={onRailScroll}
+                  className="relative flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-5 pb-2 pt-1 [scrollbar-width:none]"
+                >
+                  {offers.map((j) => (
+                    <RadarJobCard
+                      key={j.id}
+                      job={j}
+                      selected={j.id === selectedId}
+                      accepting={acceptingId === j.id}
+                      onSelect={() => {
+                        setSelectedId(j.id);
+                        scrollToCard(j.id);
+                      }}
+                      onDetails={() => {
+                        setSelectedId(j.id);
+                        setDetailsId(j.id);
+                      }}
+                      onAccept={() => accept(j)}
+                    />
+                  ))}
+                </div>
+                {offers.length > 1 && (
+                  <div className="mt-1 flex items-center justify-center gap-1.5" aria-hidden>
+                    {offers.map((j, i) => (
+                      <span
+                        key={j.id}
+                        className={clsx("h-1.5 rounded-full transition-all", i === selectedIdx ? "w-5 bg-brand" : "w-1.5 bg-line")}
+                      />
+                    ))}
+                  </div>
+                )}
+                {beyond.length > 0 && radius < 50 && (
+                  <div className="px-5 pt-3">
+                    <button
+                      onClick={() => setRadius(50)}
+                      className="w-full rounded-2xl border border-dashed border-line py-2.5 text-sm font-semibold text-ink-3"
+                    >
+                      {beyond.length} more beyond {radius} mi · show
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
 
       <JobDetailsSheet
         job={details}

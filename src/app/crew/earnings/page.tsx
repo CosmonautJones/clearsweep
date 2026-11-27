@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Wallet, Zap } from "lucide-react";
+import clsx from "clsx";
+import { CheckCircle2, CreditCard, Hourglass, Wallet, Zap } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
-import { Button, Card, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
+import { Button, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { CrewJobCard } from "@/components/crew/CrewJobCard";
 import { Stat } from "@/components/crew/CrewUI";
-import { fetchNames, normalizeJob, payoutOf, type NameMap } from "@/components/crew/crewData";
+import { cleanShareOf, earnedAt, fetchNames, normalizeJob, payoutOf, travelShareOf, type NameMap } from "@/components/crew/crewData";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg, money } from "@/lib/format";
@@ -21,6 +22,8 @@ function startOfWeek(d = new Date()) {
   return s;
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 export default function CrewEarningsPage() {
   const { session } = useAuth();
   const uid = session?.user.id;
@@ -29,6 +32,7 @@ export default function CrewEarningsPage() {
   const [error, setError] = useState<string | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [payState, setPayState] = useState<"idle" | "sending" | "sent">("idle");
+  const [cashedOut, setCashedOut] = useState(0);
 
   const load = useCallback(async () => {
     if (!uid) return;
@@ -36,15 +40,16 @@ export default function CrewEarningsPage() {
       .from("jobs")
       .select("*")
       .eq("crew_id", uid)
-      .eq("status", "completed")
-      .order("completed_at", { ascending: false });
+      .in("status", ["completed", "pending_review"])
+      .order("updated_at", { ascending: false });
     if (e) {
       setError(errMsg(e));
       setJobs((j) => j ?? []);
       return;
     }
     const rows = ((data ?? []) as Job[]).map(normalizeJob);
-    setNames(await fetchNames(rows.map((j) => j.customer_id)));
+    const n = await fetchNames(rows.map((j) => j.customer_id)).catch(() => ({}) as NameMap);
+    setNames((prev) => ({ ...prev, ...n }));
     setJobs(rows);
     setError(null);
   }, [uid]);
@@ -54,17 +59,62 @@ export default function CrewEarningsPage() {
   }, [load]);
   useRealtime(uid ? [{ table: "jobs", filter: `crew_id=eq.${uid}` }] : [], () => load(), [uid, load]);
 
-  const stats = useMemo(() => {
+  const { completed, pendingJobs, stats, days } = useMemo(() => {
     const list = jobs ?? [];
-    const total = list.reduce((s, j) => s + payoutOf(j), 0);
+    const completed = list
+      .filter((j) => j.status === "completed")
+      .sort((a, b) => (earnedAt(b) ?? "").localeCompare(earnedAt(a) ?? ""));
+    const pendingJobs = list.filter((j) => j.status === "pending_review");
+    const total = completed.reduce((s, j) => s + payoutOf(j), 0);
+    const travel = completed.reduce((s, j) => s + travelShareOf(j), 0);
+    const clean = completed.reduce((s, j) => s + cleanShareOf(j), 0);
     const weekStart = startOfWeek().getTime();
-    const week = list
-      .filter((j) => j.completed_at && new Date(j.completed_at).getTime() >= weekStart)
+    const week = completed
+      .filter((j) => {
+        const t = earnedAt(j);
+        return t && new Date(t).getTime() >= weekStart;
+      })
       .reduce((s, j) => s + payoutOf(j), 0);
-    return { total, week, count: list.length, avg: list.length ? total / list.length : 0 };
+    const pending = pendingJobs.reduce((s, j) => s + payoutOf(j), 0);
+
+    // Last 7 days (oldest → today) for the mini bar chart.
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(today);
+      d.setDate(d.getDate() - (6 - i));
+      return { d, total: 0 };
+    });
+    for (const j of completed) {
+      const t = earnedAt(j);
+      if (!t) continue;
+      const day = new Date(t);
+      day.setHours(0, 0, 0, 0);
+      const slot = days.find((x) => x.d.getTime() === day.getTime());
+      if (slot) slot.total += payoutOf(j);
+    }
+
+    return {
+      completed,
+      pendingJobs,
+      days,
+      stats: {
+        total: round2(total),
+        clean: round2(clean),
+        travel: round2(travel),
+        week: round2(week),
+        pending: round2(pending),
+        count: completed.length,
+        avg: completed.length ? round2(total / completed.length) : 0,
+      },
+    };
   }, [jobs]);
 
   if (!jobs) return <PageLoader />;
+
+  const available = Math.max(0, round2(stats.total - cashedOut));
+  const maxDay = Math.max(1, ...days.map((d) => d.total));
+  const cleanPct = stats.total > 0 ? (stats.clean / stats.total) * 100 : 100;
 
   const closePay = () => {
     setPayOpen(false);
@@ -72,7 +122,10 @@ export default function CrewEarningsPage() {
   };
   const sendPay = () => {
     setPayState("sending");
-    setTimeout(() => setPayState("sent"), 900);
+    setTimeout(() => {
+      setPayState("sent");
+      setCashedOut((c) => round2(c + available));
+    }, 900);
   };
 
   return (
@@ -80,36 +133,95 @@ export default function CrewEarningsPage() {
       <h1 className="px-1 text-2xl font-extrabold tracking-tight">Earnings</h1>
       <ErrorNote>{error}</ErrorNote>
 
-      <Card className="mt-3 overflow-hidden p-0">
-        <div className="bg-ink px-5 py-5 text-white">
-          <div className="text-xs font-bold uppercase tracking-widest text-white/60">Total paid out</div>
-          <div className="mt-1 text-5xl font-black tracking-tight">{money(stats.total)}</div>
-          <div className="mt-1 text-sm text-white/70">
-            This week <span className="font-bold text-white">{money(stats.week)}</span>
+      {/* Dasher-style dark hero */}
+      <div className="mt-3 overflow-hidden rounded-3xl bg-ink text-white shadow-card">
+        <div className="px-5 pb-4 pt-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-widest text-white/50">Total earned</div>
+              <div className="mt-1 text-5xl font-black tracking-tight text-brand tabular-nums">{money(stats.total)}</div>
+            </div>
+            <div className="rounded-full bg-white/10 px-3 py-1.5 text-right">
+              <div className="text-[10px] font-semibold text-white/50">This week</div>
+              <div className="text-sm font-black tabular-nums text-emerald-400">{money(stats.week)}</div>
+            </div>
+          </div>
+
+          {/* Clean vs travel split */}
+          <div className="mt-4">
+            <div className="flex h-2 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full bg-brand" style={{ width: `${cleanPct}%` }} />
+              <div className="h-full bg-emerald-400" style={{ width: `${100 - cleanPct}%` }} />
+            </div>
+            <div className="mt-1.5 flex justify-between text-xs">
+              <span className="flex items-center gap-1.5 text-white/70">
+                <span className="h-2 w-2 rounded-full bg-brand" /> Cleaning <b className="text-white">{money(stats.clean)}</b>
+              </span>
+              <span className="flex items-center gap-1.5 text-white/70">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" /> Travel <b className="text-white">{money(stats.travel)}</b>
+              </span>
+            </div>
+          </div>
+
+          {/* Last 7 days */}
+          <div className="mt-4 flex h-20 items-end gap-1.5" aria-label="Earnings, last 7 days">
+            {days.map((d, i) => (
+              <div key={d.d.toISOString()} className="flex flex-1 flex-col items-center gap-1">
+                <div
+                  className={clsx("w-full rounded-t-md", d.total > 0 ? (i === 6 ? "bg-brand" : "bg-white/40") : "bg-white/10")}
+                  style={{ height: `${Math.max(6, (d.total / maxDay) * 56)}px` }}
+                  title={`${d.d.toLocaleDateString("en-US", { weekday: "short" })}: ${money(d.total)}`}
+                />
+                <span className={clsx("text-[10px] font-semibold", i === 6 ? "text-white" : "text-white/40")}>
+                  {d.d.toLocaleDateString("en-US", { weekday: "narrow" })}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
-        <div className="p-4">
-          <Button size="lg" full disabled={stats.total <= 0} onClick={() => setPayOpen(true)}>
-            <Zap className="h-5 w-5" /> Instant Pay (demo)
+        <div className="border-t border-white/10 bg-white/5 p-4">
+          <Button size="lg" full disabled={available <= 0} onClick={() => setPayOpen(true)} className="shadow-lg shadow-brand/25">
+            <Zap className="h-5 w-5" /> Instant Pay {available > 0 ? `· ${money(available)}` : ""}
           </Button>
+          <p className="mt-1.5 text-center text-[11px] text-white/40">Demo — no real money moves</p>
         </div>
-      </Card>
-
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <Stat className="bg-white shadow-card" label="Jobs completed" value={<span className="text-xl">{stats.count}</span>} />
-        <Stat className="bg-white shadow-card" label="Avg per job" value={<span className="text-xl">{money(Math.round(stats.avg * 100) / 100)}</span>} />
       </div>
 
-      <SectionTitle>Completed jobs</SectionTitle>
-      {jobs.length === 0 ? (
-        <EmptyState
-          icon={<Wallet className="h-10 w-10" />}
-          title="No payouts yet"
-          body="Complete your first job and your earnings land here."
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <Stat className="bg-white shadow-card" label="Jobs" value={<span className="text-lg">{stats.count}</span>} />
+        <Stat className="bg-white shadow-card" label="Avg / job" value={<span className="text-lg">{money(stats.avg)}</span>} />
+        <Stat
+          className="bg-white shadow-card"
+          label="Pending"
+          value={<span className="text-lg text-violet-700">{money(stats.pending)}</span>}
         />
+      </div>
+
+      {pendingJobs.length > 0 && (
+        <>
+          <SectionTitle
+            action={
+              <span className="flex items-center gap-1 text-xs font-semibold text-violet-700">
+                <Hourglass className="h-3.5 w-3.5" /> Released on approval
+              </span>
+            }
+          >
+            Pending payouts
+          </SectionTitle>
+          <div className="space-y-3">
+            {pendingJobs.map((j) => (
+              <CrewJobCard key={j.id} job={j} customerName={names[j.customer_id] ?? "Customer"} />
+            ))}
+          </div>
+        </>
+      )}
+
+      <SectionTitle>Completed jobs</SectionTitle>
+      {completed.length === 0 ? (
+        <EmptyState icon={<Wallet className="h-10 w-10" />} title="No payouts yet" body="Finish a job and get it approved — your earnings land here." />
       ) : (
         <div className="space-y-3">
-          {jobs.map((j) => (
+          {completed.map((j) => (
             <CrewJobCard key={j.id} job={j} customerName={names[j.customer_id] ?? "Customer"} />
           ))}
         </div>
@@ -126,36 +238,52 @@ export default function CrewEarningsPage() {
             </Button>
           ) : (
             <Button size="lg" full loading={payState === "sending"} onClick={sendPay}>
-              Cash out {money(stats.total)}
+              Cash out {money(available)}
             </Button>
           )
         }
       >
         {payState === "sent" ? (
           <div className="flex flex-col items-center py-6 text-center">
-            <CheckCircle2 className="h-14 w-14 text-brand" />
-            <p className="mt-3 text-xl font-extrabold">{money(stats.total)} on its way</p>
+            <CheckCircle2 className="h-14 w-14 text-emerald-600" />
+            <p className="mt-3 text-xl font-extrabold">On its way!</p>
             <p className="mt-1 text-sm text-ink-3">Sent to Test Debit •••• 4242. Demo mode — no real money moved.</p>
           </div>
         ) : (
           <div className="space-y-3 pb-2">
-            <p className="text-sm text-ink-2">
-              Transfer your balance to your debit card in minutes. In this demo nothing is actually sent.
-            </p>
-            <div className="rounded-2xl bg-surface p-4">
-              <div className="flex justify-between text-sm">
-                <span className="text-ink-3">Available balance</span>
-                <span className="font-bold">{money(stats.total)}</span>
+            <div className="rounded-2xl bg-ink px-4 py-5 text-center text-white">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-white/50">Available now</div>
+              <div className="mt-1 text-4xl font-black tracking-tight text-brand tabular-nums">{money(available)}</div>
+            </div>
+            <div className="space-y-1.5 rounded-2xl bg-surface p-4 text-sm">
+              <div className="flex justify-between">
+                <span className="text-ink-3">Cleaning</span>
+                <span className="font-bold">{money(stats.clean)}</span>
               </div>
-              <div className="mt-1 flex justify-between text-sm">
+              <div className="flex justify-between">
+                <span className="text-ink-3">Travel share</span>
+                <span className="font-bold">{money(stats.travel)}</span>
+              </div>
+              {cashedOut > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-ink-3">Already cashed out</span>
+                  <span className="font-bold">−{money(cashedOut)}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
                 <span className="text-ink-3">Instant Pay fee</span>
-                <span className="font-bold">{money(0)}</span>
+                <span className="font-bold text-emerald-700">Free</span>
               </div>
-              <div className="mt-1 flex justify-between text-sm">
+              <div className="flex items-center justify-between border-t border-line pt-1.5">
                 <span className="text-ink-3">Destination</span>
-                <span className="font-bold">Test Debit •••• 4242</span>
+                <span className="flex items-center gap-1 font-bold">
+                  <CreditCard className="h-4 w-4 text-ink-3" /> Test Debit •••• 4242
+                </span>
               </div>
             </div>
+            {stats.pending > 0 && (
+              <p className="text-center text-xs text-ink-3">{money(stats.pending)} more unlocks when customers approve their walk-throughs.</p>
+            )}
           </div>
         )}
       </Sheet>

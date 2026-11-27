@@ -3,7 +3,16 @@
 import { useEffect, useRef } from "react";
 import { supabase } from "./supabase";
 
-type Table = "jobs" | "job_rooms" | "scope_adjustments" | "messages" | "profiles" | "payments";
+export type Table =
+  | "jobs"
+  | "job_rooms"
+  | "job_photos"
+  | "scope_adjustments"
+  | "messages"
+  | "profiles"
+  | "payments"
+  | "rate_card"
+  | "hubs";
 
 /**
  * Subscribe to Postgres changes on one or more tables and call `onChange` for each event.

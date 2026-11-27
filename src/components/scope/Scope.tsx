@@ -8,7 +8,6 @@ import { Sheet } from "@/components/ui/Sheet";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { duration, errMsg, money, timeAgo } from "@/lib/format";
-import { CREW_PAYOUT_RATE } from "@/lib/pricing";
 import { num } from "@/lib/types";
 import type { Job, JobStatus, ScopeAdjustment } from "@/lib/types";
 
@@ -51,6 +50,29 @@ function useAdjustments(jobId: string) {
   );
 
   return { items, setItems, loaded, reload: load };
+}
+
+/** Owner-set cleaner pay % from the rate card (live). Falls back to 75% until loaded. */
+function useCleanerPayPct() {
+  const [pctv, setPct] = useState(0.75);
+  const load = useCallback(async () => {
+    const { data } = await supabase().from("rate_card").select("cleaner_pay_pct").limit(1).maybeSingle();
+    if (data) setPct(num((data as { cleaner_pay_pct: unknown }).cleaner_pay_pct) || 0.75);
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  useRealtime([{ table: "rate_card" }], () => load(), [load]);
+  return pctv;
+}
+
+/**
+ * Crew payout if the customer approves a new TOTAL — mirrors respond_scope_adjustment:
+ * clean subtotal shifts by the price delta, payout = (subtotal + rush) × pay% + cleaner travel share.
+ */
+function payoutFor(job: Job, newTotal: number, payPct: number) {
+  const sub = Math.max(0, num(job.clean_subtotal) + (newTotal - num(job.estimated_price)));
+  return Math.round((sub + num(job.rush_fee)) * payPct * 100) / 100 + num(job.travel_fee_cleaner);
 }
 
 const signed = (n: number, fmt: (v: number) => string) => (n === 0 ? "no change" : `${n > 0 ? "+" : "−"}${fmt(Math.abs(n))}`);
@@ -137,7 +159,8 @@ export function ScopeAdjustmentPrompt({ job }: { job: Job }) {
               />
             </div>
             <p className="text-xs text-ink-3">
-              Approving updates your test-mode authorization. You&apos;re only charged when the job is complete.
+              Approving changes your total. Your deposit stays as is — the difference is included in the balance charged
+              after you approve the walk-through.
             </p>
             <ErrorNote>{error}</ErrorNote>
             <div className="flex gap-2">
@@ -184,9 +207,13 @@ const QUICK_REASONS = [
   "Clutter needs clearing before cleaning",
 ];
 
-/** CREW: "Request Scope Adjustment" button + form sheet (revised price, time, reason). Disabled unless job is accepted / in_progress. Shows pending state live. */
+/**
+ * CREW: "Request Scope Adjustment" button + form sheet (revised TOTAL price, time, reason). Enabled only while the
+ * job is accepted / in_progress and not paid with a deep-clean credit. Shows pending state live.
+ */
 export function ScopeAdjustmentButton({ job, className }: { job: Job; className?: string }) {
   const { items, setItems } = useAdjustments(job.id);
+  const payPct = useCleanerPayPct();
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState("");
   const [mins, setMins] = useState("");
@@ -218,7 +245,19 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
     );
   }
 
-  const enabled = status === "accepted" || status === "in_progress";
+  const creditJob = num(job.credits_redeemed) > 0;
+  const enabled = !creditJob && (status === "accepted" || status === "in_progress");
+  const disabledReason = creditJob
+    ? "Scope changes aren't available on deep-clean credit jobs"
+    : enabled
+      ? null
+      : status === "pending_review"
+        ? "Submitted for walk-through — scope is locked"
+        : status === "touch_up"
+          ? "Touch-ups are part of the original scope"
+          : status === "completed" || status === "cancelled"
+            ? "This job is closed"
+            : "Available once you've accepted the job";
   const lastOutcome = latest && latest.status !== "pending" && Date.now() - new Date(latest.responded_at ?? 0).getTime() < 3600_000 ? latest : null;
 
   const openForm = () => {
@@ -287,7 +326,8 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
           <Scale className="h-4 w-4" />
           Request Scope Adjustment
         </Button>
-        {lastOutcome && (
+        {disabledReason && <p className="mt-1.5 text-center text-xs text-ink-3">{disabledReason}</p>}
+        {!disabledReason && lastOutcome && (
           <p className={clsx("mt-1.5 text-center text-xs font-semibold", lastOutcome.status === "approved" ? "text-brand-dark" : "text-ink-3")}>
             Customer {lastOutcome.status === "approved" ? "approved" : "declined"} {money(lastOutcome.proposed_price)} ·{" "}
             {duration(lastOutcome.proposed_duration_mins)}
@@ -307,13 +347,13 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
       >
         <div className="space-y-4">
           <p className="text-sm text-ink-3">
-            On-site conditions don&apos;t match the booking? Propose a new price and time — the customer gets a live prompt to
-            approve.
+            On-site conditions don&apos;t match the booking? Propose a new <b>total</b> price and time — the customer gets a
+            live prompt to approve.
           </p>
 
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-xs font-bold uppercase tracking-wider text-ink-3">Revised price</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-ink-3">New total price</span>
               <div className="mt-1 flex h-12 items-center rounded-xl border border-line bg-white px-3 focus-within:border-brand">
                 <span className="text-ink-3">$</span>
                 <input
@@ -353,10 +393,13 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
             </span>
             {Number.isFinite(p) && p > 0 && (
               <span className="text-ink-2">
-                Your payout <span className="font-bold">{money(Math.round(p * CREW_PAYOUT_RATE * 100) / 100)}</span>
+                Your payout ≈ <span className="font-bold">{money(payoutFor(job, p, payPct))}</span>
               </span>
             )}
           </div>
+          <p className="-mt-2 text-xs text-ink-3">
+            ≈ {Math.round(payPct * 100)}% of the added amount goes to you (now {money(num(job.crew_payout))}).
+          </p>
 
           <label className="block">
             <span className="text-xs font-bold uppercase tracking-wider text-ink-3">Reason</span>
