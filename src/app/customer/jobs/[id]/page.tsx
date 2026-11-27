@@ -283,7 +283,13 @@ export default function JobTrackerPage() {
 
       {!cancelled &&
         (job.crew_id ? (
-          <CrewCard name={crewName} status={job.status} />
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <CrewCard name={crewName} status={job.status} />
+            </div>
+            {/* Inline (not floating) so it never covers prices or the walk-through on small phones. */}
+            {!cancelled && <ChatButton inline jobId={job.id} otherPartyName={crewName ?? "Your crew"} />}
+          </div>
         ) : (
           <Card className="flex items-center gap-3 p-4">
             <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
@@ -299,18 +305,18 @@ export default function JobTrackerPage() {
 
       {/* Summary */}
       <Card className="divide-y divide-line">
-        <div className="grid grid-cols-3 gap-2 p-4">
+        <div className="grid grid-cols-3 gap-3 p-4 max-[379px]:gap-2 max-[379px]:px-3.5">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">Total</p>
-            <p className="text-xl font-extrabold tabular-nums">{money(job.estimated_price)}</p>
+            <p className="whitespace-nowrap text-xl font-extrabold tabular-nums max-[379px]:text-[17px]">{money(job.estimated_price)}</p>
           </div>
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">Deposit</p>
-            <p className="text-xl font-extrabold tabular-nums">{money(job.deposit_amount)}</p>
+            <p className="whitespace-nowrap text-xl font-extrabold tabular-nums max-[379px]:text-[17px]">{money(job.deposit_amount)}</p>
           </div>
           <div className="text-right">
             <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">{completed ? "Balance paid" : "Balance"}</p>
-            <p className="text-xl font-extrabold tabular-nums">{cancelled ? "—" : money(balance)}</p>
+            <p className="whitespace-nowrap text-xl font-extrabold tabular-nums max-[379px]:text-[17px]">{cancelled ? "—" : money(balance)}</p>
           </div>
         </div>
         <div className="space-y-2 p-4 text-sm">
@@ -353,13 +359,18 @@ export default function JobTrackerPage() {
                   disabled={!canCompare}
                   onClick={() => setCompare((c) => !c)}
                   aria-pressed={compare}
+                  aria-label={compare ? "Showing baseline" : "Compare to baseline"}
                   className={clsx(
-                    "flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-extrabold transition disabled:opacity-40",
+                    "flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-extrabold transition disabled:opacity-40",
                     compare ? "bg-violet-600 text-white" : "bg-white text-violet-700 shadow-card",
                   )}
                 >
                   <Columns2 className="h-3.5 w-3.5" />
-                  {compare ? "Showing baseline" : "Compare to baseline"}
+                  {compare ? "Showing baseline" : (
+                    <>
+                      Compare<span className="max-[379px]:hidden"> to baseline</span>
+                    </>
+                  )}
                 </button>
               ) : undefined
             }
@@ -398,12 +409,6 @@ export default function JobTrackerPage() {
       <PaymentHistory jobId={job.id} />
 
       {review && <ActionBarSpacer />}
-      {job.crew_id && !cancelled && (
-        <>
-          <div className="h-20" aria-hidden />
-          <ChatButton jobId={job.id} otherPartyName={crewName ?? "Your crew"} className={review ? "bottom-[calc(12rem+env(safe-area-inset-bottom))]!" : undefined} />
-        </>
-      )}
     </div>
   );
 }

@@ -28,7 +28,7 @@ import { supabase } from "@/lib/supabase";
 import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
 import { DEFAULT_CENTER, milesBetween } from "@/lib/geo";
 import { STATUS_LABEL, errMsg, money } from "@/lib/format";
-import type { Hub, Job } from "@/lib/types";
+import type { Hub, Job, JobStatus } from "@/lib/types";
 import { num } from "@/lib/types";
 
 const RADII = [10, 25, 50] as const;
@@ -37,6 +37,14 @@ const POLL_MS = 20_000;
 
 type ActiveJob = Job & { customerName: string };
 
+
+/** Compact status words for the active-job banner so the customer/area line keeps its room at 320px. */
+const BANNER_LABEL: Partial<Record<JobStatus, string>> = {
+  accepted: "Assigned",
+  in_progress: "Cleaning",
+  scope_adjustment_pending: "Scope pending",
+  pending_review: "In review",
+};
 export default function CrewRadarPage() {
   const { profile, session, refreshProfile } = useAuth();
   const uid = session?.user.id;
@@ -272,7 +280,7 @@ export default function CrewRadarPage() {
   return (
     <div className="-mx-4 -mt-3">
       {/* ===== Dark map radar ===== */}
-      <div className="relative h-[58vh] min-h-[340px] bg-[#16181d]">
+      <div className="relative h-[58vh] min-h-[380px] bg-[#16181d]">
         <JobMap
           dark
           center={center}
@@ -281,7 +289,7 @@ export default function CrewRadarPage() {
           hubs={hubs}
           selectedId={selectedId}
           onSelect={selectPin}
-          insetTop={primaryActive ? 150 : 96}
+          insetTop={primaryActive ? 196 : 100}
           insetBottom={32}
           className="absolute! inset-0"
         />
@@ -302,7 +310,7 @@ export default function CrewRadarPage() {
               disabled={togglingOnline}
               aria-pressed={online}
               className={clsx(
-                "flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-extrabold shadow-lg transition active:scale-95 disabled:opacity-70",
+                "flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-extrabold shadow-lg transition active:scale-95 disabled:opacity-70",
                 online ? "bg-emerald-500 text-zinc-950" : "border border-zinc-700 bg-zinc-900 text-zinc-300",
               )}
             >
@@ -319,7 +327,7 @@ export default function CrewRadarPage() {
 
             <Link
               href="/crew/earnings"
-              className="flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900/90 px-3.5 py-1.5 text-white shadow-lg backdrop-blur"
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-700 bg-zinc-900/90 px-3.5 py-1.5 text-white shadow-lg backdrop-blur"
               title="Completed today + awaiting walk-through"
             >
               <span className="text-[11px] font-semibold text-zinc-400">Today</span>
@@ -336,7 +344,7 @@ export default function CrewRadarPage() {
                   aria-checked={radius === r}
                   onClick={() => setRadius(r)}
                   className={clsx(
-                    "rounded-full px-3 py-1 text-xs font-bold transition",
+                    "h-8 rounded-full px-3 text-xs font-bold transition",
                     radius === r ? "bg-white text-zinc-950" : "text-zinc-400",
                   )}
                 >
@@ -373,11 +381,16 @@ export default function CrewRadarPage() {
                   {active.length > 1 ? ` · ${active.length} total` : ""}
                 </div>
                 <div className="truncate text-sm font-bold">
-                  {firstName(primaryActive.customerName)} · {areaOf(primaryActive.address)} · {money(payoutOf(primaryActive))}
+                  {/* Payout first so truncation only ever eats the area name. */}
+                  {money(payoutOf(primaryActive))} · {firstName(primaryActive.customerName)} · {areaOf(primaryActive.address)}
                 </div>
               </div>
               {primaryActive.status !== "touch_up" && (
-                <StatusBadge status={primaryActive.status} label={STATUS_LABEL[primaryActive.status]} className="shrink-0 text-[10px]" />
+                <StatusBadge
+                  status={primaryActive.status}
+                  label={BANNER_LABEL[primaryActive.status] ?? STATUS_LABEL[primaryActive.status]}
+                  className="shrink-0 px-2 py-0.5 text-[10px]"
+                />
               )}
               <ChevronRight className="h-5 w-5 shrink-0 text-white/70" />
             </Link>

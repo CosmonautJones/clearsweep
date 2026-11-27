@@ -149,9 +149,11 @@ export default function OwnerOverview() {
                 </p>
                 <Link
                   href={`/owner/hubs?new=1&name=${encodeURIComponent(insight.place)}&lat=${insight.center[0].toFixed(5)}&lng=${insight.center[1].toFixed(5)}`}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-bold text-white hover:bg-brand-dark"
+                  className="mt-3 inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full bg-brand px-4 py-2 text-sm font-bold text-white hover:bg-brand-dark"
                 >
-                  <Building2 className="h-4 w-4" /> Plan a {insight.place} hub <ArrowRight className="h-4 w-4" />
+                  <Building2 className="h-4 w-4 shrink-0 max-[379px]:hidden" />
+                  <span className="truncate">Plan a {insight.place} hub</span>
+                  <ArrowRight className="h-4 w-4 shrink-0" />
                 </Link>
               </>
             ) : (

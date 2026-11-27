@@ -121,7 +121,7 @@ export function NumField({
           invalid ? "border-danger" : "border-line",
         )}
       >
-        {prefix && <span className="pr-1 text-ink-3">{prefix}</span>}
+        {prefix && <span className="shrink-0 pr-1 text-ink-3">{prefix}</span>}
         <input
           type="number"
           inputMode="decimal"
@@ -131,7 +131,7 @@ export function NumField({
           onChange={(e) => onChange(e.target.value)}
           className="w-full min-w-0 bg-transparent text-[15px] font-bold tabular-nums outline-none"
         />
-        {suffix && <span className="pl-1 text-sm text-ink-3">{suffix}</span>}
+        {suffix && <span className="shrink-0 whitespace-nowrap pl-1 text-sm text-ink-3">{suffix}</span>}
       </div>
       {hint && <span className="mt-0.5 block text-[11px] text-ink-3">{hint}</span>}
     </label>

@@ -42,8 +42,8 @@ export function Toast({
 /** Sticky action bar pinned just above the bottom nav (thumb zone). Pair with <BottomBarSpacer/>. */
 export function BottomBar({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[450] flex justify-center">
-      <div className={clsx("w-full max-w-md border-t border-line bg-white/95 px-4 py-3 backdrop-blur", className)}>
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[450] flex justify-center">
+      <div className={clsx("pointer-events-auto w-full max-w-md border-t border-line bg-white/95 px-4 py-3 backdrop-blur", className)}>
         {children}
       </div>
     </div>

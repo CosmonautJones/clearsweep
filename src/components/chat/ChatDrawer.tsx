@@ -39,7 +39,18 @@ const dayLabel = (iso: string) => {
 };
 
 /** Floating chat button (with unread dot) that opens the real-time chat sheet for a job. */
-export function ChatButton({ jobId, otherPartyName, className }: { jobId: string; otherPartyName: string; className?: string }) {
+export function ChatButton({
+  jobId,
+  otherPartyName,
+  className,
+  inline,
+}: {
+  jobId: string;
+  otherPartyName: string;
+  className?: string;
+  /** Render in-flow (e.g. inside a sticky action bar) instead of as a floating button over the content. */
+  inline?: boolean;
+}) {
   const { session } = useAuth();
   const me = session?.user.id;
   const [open, setOpen] = useState(false);
@@ -93,11 +104,14 @@ export function ChatButton({ jobId, otherPartyName, className }: { jobId: string
         onClick={show}
         aria-label={`Chat with ${otherPartyName}${unread ? " (new message)" : ""}`}
         className={clsx(
-          "fixed bottom-24 right-[max(1rem,calc(50vw-13rem))] z-[600] flex h-14 w-14 items-center justify-center rounded-full bg-brand text-white shadow-lg shadow-brand/30 transition hover:bg-brand-dark active:scale-95",
+          inline
+            ? "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-brand/30 bg-white text-brand transition hover:bg-brand-soft active:scale-95"
+            : "fixed bottom-[calc(4rem+var(--cs-bar-h,1.25rem)+0.75rem+env(safe-area-inset-bottom))] right-[max(1rem,calc(50vw-13rem))] z-[600] flex h-14 w-14 items-center justify-center rounded-full bg-brand text-white shadow-lg shadow-brand/30 transition hover:bg-brand-dark active:scale-95 max-[379px]:h-12 max-[379px]:w-12",
           className,
         )}
       >
-        <MessageCircle className="h-6 w-6" />
+        {/* Floating: sits 0.75rem above the bottom nav, or above an ActionBar via --cs-bar-h when one is shown. */}
+        <MessageCircle className={inline ? "h-5 w-5" : "h-6 w-6"} />
         {unread && (
           <span className="absolute right-0.5 top-0.5 flex h-4 w-4">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-danger opacity-60" />

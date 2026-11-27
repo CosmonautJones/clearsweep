@@ -1,2 +1,2 @@
 // Bump on every release so testers can tell which build is live.
-export const APP_VERSION = "0.2.1";
+export const APP_VERSION = "0.2.2";

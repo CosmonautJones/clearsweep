@@ -237,7 +237,7 @@ function BaselineHero() {
         </ul>
         <Link
           href="/customer/book?type=baseline_deep"
-          className="mt-5 flex h-13 items-center justify-center gap-2 rounded-full bg-brand font-extrabold text-white hover:bg-brand-dark"
+          className="mt-5 flex h-13 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-brand px-4 font-extrabold text-white hover:bg-brand-dark max-[359px]:text-[15px]"
         >
           Book my Baseline Deep Clean <ArrowRight className="h-4 w-4" />
         </Link>

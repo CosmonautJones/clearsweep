@@ -1,5 +1,6 @@
 "use client";
 
+import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { RotateCcw, Save } from "lucide-react";
 import { Button, ErrorNote } from "@/components/ui";
@@ -198,24 +199,43 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
         </Panel>
       ))}
 
-      <div className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[400] rounded-2xl border border-line bg-white/95 p-3 shadow-2xl backdrop-blur">
-        <ErrorNote>{error}</ErrorNote>
-        <div className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 text-xs text-ink-3">
-            {dirty
-              ? `${dirtyKeys.length} unsaved change${dirtyKeys.length === 1 ? "" : "s"}`
-              : savedAt
-                ? "Saved — new bookings use these rates"
-                : `Last updated ${rate.updated_at ? new Date(rate.updated_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—"}`}
-          </p>
-          <Button variant="secondary" size="sm" disabled={!dirty || saving} onClick={() => setDraft(base)}>
-            <RotateCcw className="h-4 w-4" /> Undo
-          </Button>
-          <Button size="sm" loading={saving} disabled={!dirty} onClick={save}>
-            <Save className="h-4 w-4" /> Save rates
-          </Button>
+      {dirty || saving || error ? (
+        // Only pinned while there is something to save, so it never sits over the fields otherwise.
+        <div className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[400] rounded-2xl border border-line bg-white/95 p-2.5 shadow-2xl backdrop-blur">
+          <ErrorNote>{error}</ErrorNote>
+          <div className={clsx("flex items-center gap-2", error && "mt-2")}>
+            <p className="min-w-0 flex-1 truncate text-xs font-semibold text-ink-2">
+              {dirty ? (
+                <>
+                  {dirtyKeys.length} unsaved<span className="max-[379px]:hidden"> change{dirtyKeys.length === 1 ? "" : "s"}</span>
+                </>
+              ) : (
+                "Not saved"
+              )}
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0 max-[379px]:px-3"
+              disabled={!dirty || saving}
+              onClick={() => setDraft(base)}
+              aria-label="Undo changes"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span className="max-[379px]:hidden">Undo</span>
+            </Button>
+            <Button size="sm" className="shrink-0 whitespace-nowrap" loading={saving} disabled={!dirty} onClick={save}>
+              <Save className="h-4 w-4" /> Save rates
+            </Button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <p className="truncate px-1 text-xs text-ink-3">
+          {savedAt
+            ? "Saved — new bookings use these rates"
+            : `Last updated ${rate.updated_at ? new Date(rate.updated_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—"}`}
+        </p>
+      )}
     </div>
   );
 }

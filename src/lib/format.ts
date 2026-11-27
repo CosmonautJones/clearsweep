@@ -26,12 +26,13 @@ export function timeAgo(iso: string) {
 }
 
 /** Customer-facing status steps. touch_up maps to in_progress; scope_adjustment_pending to the step it came from. */
-export const CUSTOMER_STEPS: { key: string; label: string }[] = [
-  { key: "open", label: "Looking for Crew" },
-  { key: "accepted", label: "Crew Assigned" },
-  { key: "in_progress", label: "Cleaning" },
-  { key: "pending_review", label: "Walk-through" },
-  { key: "completed", label: "Done" },
+/** `short` labels fit the 5-column progress bar even at 320px (full label stays in the status pill). */
+export const CUSTOMER_STEPS: { key: string; label: string; short: string }[] = [
+  { key: "open", label: "Looking for Crew", short: "Booked" },
+  { key: "accepted", label: "Crew Assigned", short: "Crew" },
+  { key: "in_progress", label: "Cleaning", short: "Cleaning" },
+  { key: "pending_review", label: "Walk-through", short: "Review" },
+  { key: "completed", label: "Done", short: "Done" },
 ];
 
 export const STATUS_LABEL: Record<JobStatus, string> = {

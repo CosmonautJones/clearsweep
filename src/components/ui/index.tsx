@@ -66,7 +66,7 @@ export function StatusBadge({ status, label, className }: { status: JobStatus; l
   return (
     <span
       className={clsx(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold",
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold",
         STATUS_STYLE[status],
         className,
       )}
@@ -142,7 +142,7 @@ export function Photo({
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt={alt} className="h-full w-full object-cover" loading="lazy" />
       ) : (
-        <div className="flex h-full w-full items-center justify-center text-xs text-ink-3">No photo yet</div>
+        <div className="flex h-full w-full items-center justify-center pt-5 text-xs text-ink-3">No photo yet</div>
       )}
       {label && (
         <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white">

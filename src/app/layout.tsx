@@ -25,10 +25,11 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
-      </head>
       <body>
+        {/* Theme boot runs during parse (no flash of the default color). It lives at the top of <body>, not in
+            <head>: a React-rendered inline <script> in <head> raced webpack's chunk <script> inserts/removals during
+            head hydration and intermittently threw hydration error #418. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         <AuthProvider>{children}</AuthProvider>
         <RegisterSW />
       </body>

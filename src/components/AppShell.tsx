@@ -51,11 +51,13 @@ function RoleSwitcher({ role }: { role: Role }) {
         disabled={!!switching}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="flex items-center gap-1 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-bold text-ink-2 hover:bg-line disabled:opacity-50"
+        className="flex h-9 items-center gap-1 rounded-full bg-surface-2 px-3 text-xs font-bold text-ink-2 hover:bg-line disabled:opacity-50 max-[379px]:px-2.5"
         title="Switch demo role"
+        aria-label={`Switch demo role (now ${SHORT[switching ?? role]})`}
       >
         {switching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
-        {SHORT[switching ?? role]}
+        {/* Icon-only under 380px so the header (logo, version, role, menu) always fits. */}
+        <span className="max-[379px]:sr-only">{SHORT[switching ?? role]}</span>
         <ChevronDown className={clsx("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
       </button>
       {open && (
@@ -133,15 +135,17 @@ export function AppShell({
 
   return (
     <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
-      <header className="sticky top-0 z-[500] flex items-center justify-between border-b border-line/70 bg-white/95 px-4 py-2.5 backdrop-blur">
-        <Link href={homeFor(role)} className="flex items-center gap-1.5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-white">
+      <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-white/95 px-4 py-2.5 backdrop-blur max-[359px]:px-3">
+        <Link href={homeFor(role)} className="flex min-w-0 items-center gap-1.5" aria-label={`ClearSweep home, version ${APP_VERSION}`}>
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
             <Sparkles className="h-4 w-4" />
           </span>
-          <span className="text-[17px] font-extrabold tracking-tight">ClearSweep</span>
-          <span className="ml-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-3">v{APP_VERSION}</span>
+          <span className="truncate text-[17px] font-extrabold tracking-tight max-[359px]:text-[15px]">ClearSweep</span>
+          <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-3 min-[360px]:ml-1">
+            v{APP_VERSION}
+          </span>
         </Link>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <RoleSwitcher role={role} />
           <DemoMenu />
         </div>
@@ -165,13 +169,14 @@ export function AppShell({
               <li key={n.href} className="flex-1">
                 <Link
                   href={n.href}
+                  aria-current={on ? "page" : undefined}
                   className={clsx(
                     "flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold",
                     on ? "text-brand" : "text-ink-3",
                   )}
                 >
                   <Icon className="h-6 w-6" />
-                  {n.label}
+                  <span className="max-w-full truncate px-0.5">{n.label}</span>
                 </Link>
               </li>
             );

@@ -92,9 +92,10 @@ export function WalkThrough({
           <p className="mt-0.5 text-sm text-white/85">
             Your crew finished. Slide each room from Before to After, then approve or ask for a touch-up.
           </p>
+          {/* rounded-xl (not a full pill) so it still looks right when it wraps on narrow phones */}
           {countdown && (
-            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
-              <Timer className="h-3.5 w-3.5" /> {countdown}
+            <p className="mt-2 inline-flex items-start gap-1.5 rounded-xl bg-white/15 px-2.5 py-1 text-xs font-bold">
+              <Timer className="mt-px h-3.5 w-3.5 shrink-0" /> {countdown}
             </p>
           )}
         </div>
@@ -124,22 +125,24 @@ export function WalkThrough({
                     aria-pressed={!d?.flag}
                     onClick={() => set(room.id, { flag: false })}
                     className={clsx(
-                      "flex h-11 items-center justify-center gap-1.5 rounded-full border-2 text-sm font-extrabold transition active:scale-[0.98]",
+                      "flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border-2 px-2 text-sm font-extrabold transition active:scale-[0.98] max-[379px]:text-[13px]",
                       !d?.flag ? "border-emerald-600 bg-emerald-50 text-emerald-800" : "border-line bg-white text-ink-2",
                     )}
                   >
-                    <ThumbsUp className="h-4 w-4" /> Looks great
+                    <ThumbsUp className="h-4 w-4 shrink-0" /> Looks great
                   </button>
                   <button
                     type="button"
                     aria-pressed={!!d?.flag}
                     onClick={() => set(room.id, { flag: true })}
                     className={clsx(
-                      "flex h-11 items-center justify-center gap-1.5 rounded-full border-2 text-sm font-extrabold transition active:scale-[0.98]",
+                      "flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border-2 px-2 text-sm font-extrabold transition active:scale-[0.98] max-[379px]:text-[13px]",
                       d?.flag ? "border-orange-500 bg-orange-50 text-orange-800" : "border-line bg-white text-ink-2",
                     )}
                   >
-                    <Wrench className="h-4 w-4" /> Needs touch-up
+                    <Wrench className="h-4 w-4 shrink-0" />
+                    <span className="max-[359px]:hidden">Needs touch-up</span>
+                    <span className="min-[360px]:hidden">Touch-up</span>
                   </button>
                 </div>
                 {d?.flag && (
@@ -179,8 +182,22 @@ export function WalkThrough({
             <Button variant="secondary" size="lg" className="shrink-0 px-4" disabled={!!busy} onClick={() => setDecisions({})}>
               Clear
             </Button>
-            <Button variant="dark" size="lg" className="flex-1" loading={busy === "flag"} onClick={requestTouchUp}>
-              Request touch-up ({flagged.length} room{flagged.length === 1 ? "" : "s"})
+            <Button
+              variant="dark"
+              size="lg"
+              className="min-w-0 flex-1 whitespace-nowrap px-4"
+              loading={busy === "flag"}
+              onClick={requestTouchUp}
+              aria-label={`Request touch-up (${flagged.length} room${flagged.length === 1 ? "" : "s"})`}
+            >
+              Request touch-up
+              <span className="max-[399px]:hidden">
+                {" "}
+                ({flagged.length} room{flagged.length === 1 ? "" : "s"})
+              </span>
+              <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-white/20 px-1.5 text-sm min-[400px]:hidden">
+                {flagged.length}
+              </span>
             </Button>
           </>
         ) : (

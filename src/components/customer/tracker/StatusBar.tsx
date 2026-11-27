@@ -50,7 +50,7 @@ export function StatusBar({ job }: { job: Job }) {
           const current = i === idx && !done;
           const orange = current && (scope || touchUp);
           return (
-            <li key={s.key} className="min-w-0">
+            <li key={s.key} className="min-w-0" title={s.label}>
               <span
                 className={clsx(
                   "block h-1.5 rounded-full transition-colors duration-500",
@@ -63,8 +63,9 @@ export function StatusBar({ job }: { job: Job }) {
                   reached || current ? "text-ink" : "text-ink-3",
                 )}
               >
-                {reached && <Check className="h-3 w-3 shrink-0 text-brand" />}
-                <span className="truncate">{s.label}</span>
+                {reached && <Check className="h-3 w-3 shrink-0 text-brand max-[379px]:hidden" />}
+                <span className="truncate">{s.short}</span>
+                <span className="sr-only"> ({s.label})</span>
               </span>
               {stamps[i] && (reached || current) && (
                 <span className="block truncate text-[10px] text-ink-3">{timeAgo(stamps[i]!)}</span>

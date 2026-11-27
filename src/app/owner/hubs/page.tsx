@@ -141,12 +141,13 @@ export default function OwnerHubs() {
   return (
     <div className="space-y-4">
       <div className="flex items-end justify-between gap-3 pt-1">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-wider text-brand">BrightClean · Owner</p>
           <h1 className="text-[26px] font-black leading-tight tracking-tight">Hubs</h1>
           <p className="text-sm text-ink-3">Jobs price travel from the nearest active hub.</p>
         </div>
         <Button
+          className="shrink-0 whitespace-nowrap"
           size="sm"
           onClick={() => {
             setFormErr(null);
@@ -210,7 +211,7 @@ export default function OwnerHubs() {
                   <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-ink-3">
                     <MapPin className="h-3 w-3 shrink-0" /> {h.address || `${h.lat.toFixed(4)}, ${h.lng.toFixed(4)}`}
                   </p>
-                  <p className="mt-1.5 inline-block rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-bold text-ink-2">
+                  <p className="mt-1.5 inline-block rounded-lg bg-surface-2 px-2 py-0.5 text-[11px] font-bold text-ink-2">
                     {h.free_radius_miles != null
                       ? `${h.free_radius_miles} mi free radius`
                       : `Uses rate card default (${defaultRadius} mi)`}

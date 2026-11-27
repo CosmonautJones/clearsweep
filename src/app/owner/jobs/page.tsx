@@ -110,11 +110,11 @@ export default function OwnerJobs() {
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-extrabold">{people[j.customer_id]?.full_name ?? "Customer"}</p>
-                      <p className="truncate text-xs text-ink-3">
-                        {BOOKING_LABEL[j.booking_type] ?? j.booking_type} · {windowLabel(j.scheduled_window)}
-                      </p>
+                      <p className="truncate text-xs text-ink-3">{BOOKING_LABEL[j.booking_type] ?? j.booking_type}</p>
+                      {/* Own line so the schedule never gets truncated away behind the booking label. */}
+                      <p className="text-xs font-semibold text-ink-2">{windowLabel(j.scheduled_window)}</p>
                     </div>
-                    <div className="text-right">
+                    <div className="shrink-0 text-right">
                       <p className="text-lg font-black tabular-nums leading-none">{money(j.estimated_price)}</p>
                       <p className="mt-1 text-[11px] text-ink-3">deposit {money(j.deposit_amount)}</p>
                     </div>

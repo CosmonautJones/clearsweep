@@ -17,12 +17,12 @@ export function JobCard({ job }: { job: JobWithRooms }) {
     <Link href={`/customer/jobs/${job.id}`} className="block">
       <Card
         className={clsx(
-          "flex gap-3 p-3 transition active:scale-[0.99]",
+          "flex gap-3 p-3 transition active:scale-[0.99] max-[379px]:gap-2.5",
           review && "ring-2 ring-violet-400",
           job.status === "cancelled" && "opacity-70",
         )}
       >
-        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-surface-2">
+        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-surface-2 max-[379px]:h-16 max-[379px]:w-16">
           {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
@@ -38,25 +38,26 @@ export function JobCard({ job }: { job: JobWithRooms }) {
             <p className="shrink-0 font-extrabold tabular-nums">{money(job.estimated_price)}</p>
           </div>
           <p className="truncate text-xs font-semibold text-ink-3">{BOOKING_LABEL[job.booking_type]}</p>
-          <p className="mt-1 flex items-center gap-1 truncate text-xs text-ink-2">
-            <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+          <p className="mt-1 flex items-start gap-1 text-xs text-ink-2">
+            <CalendarDays className="mt-px h-3.5 w-3.5 shrink-0" />
             {windowLabel(job.scheduled_window, job.scheduled_end)}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <StatusBadge status={job.status} />
-            <Pill>
+            <Pill className="whitespace-nowrap">
               <LayoutGrid className="h-3 w-3" />
               {live && total ? `${done}/${total} rooms` : `${total} room${total === 1 ? "" : "s"}`}
             </Pill>
             {job.deposit_amount > 0 && job.status !== "completed" && job.status !== "cancelled" && (
-              <Pill>
+              <Pill className="whitespace-nowrap">
                 <Wallet className="h-3 w-3" /> {money(job.deposit_amount)} deposit paid
               </Pill>
             )}
           </div>
           {review && <p className="mt-2 text-xs font-extrabold text-violet-700">Walk-through ready: review & approve</p>}
         </div>
-        <ChevronRight className="h-5 w-5 shrink-0 self-center text-ink-3" />
+        {/* The whole card is the link; drop the chevron on narrow phones to give the text room. */}
+        <ChevronRight className="h-5 w-5 shrink-0 self-center text-ink-3 max-[379px]:hidden" />
       </Card>
     </Link>
   );

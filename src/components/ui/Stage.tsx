@@ -25,12 +25,29 @@ export function StageBadge({ stage, className, children }: { stage: PhotoStage; 
 /** A photo with a stage badge pinned top-left. */
 export function StagedPhoto({ src, stage, alt, className, onClick }: { src: string | null | undefined; stage: PhotoStage; alt: string; className?: string; onClick?: () => void }) {
   return (
-    <div onClick={onClick} className={clsx("relative aspect-[4/3] overflow-hidden rounded-xl bg-surface-2", onClick && "cursor-pointer", className)}>
+    <div
+      onClick={onClick}
+      {...(onClick
+        ? {
+            role: "button",
+            tabIndex: 0,
+            "aria-label": `View ${alt}`,
+            onKeyDown: (e: React.KeyboardEvent) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            },
+          }
+        : {})}
+      className={clsx("relative aspect-[4/3] overflow-hidden rounded-xl bg-surface-2", onClick && "cursor-pointer", className)}
+    >
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt={alt} className="h-full w-full object-cover" loading="lazy" />
       ) : (
-        <div className="flex h-full items-center justify-center text-xs text-ink-3">Waiting…</div>
+        // pt-6 keeps the placeholder clear of the stage badge pinned top-left, even on small 3-up tiles.
+        <div className="flex h-full items-center justify-center px-1 pt-6 text-[11px] leading-tight text-ink-3">Waiting…</div>
       )}
       <StageBadge stage={stage} className="absolute left-2 top-2" />
     </div>

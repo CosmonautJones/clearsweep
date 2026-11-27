@@ -1,5 +1,6 @@
 "use client";
 
+import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { BadgeCheck, CircleAlert } from "lucide-react";
 import { Button, ErrorNote } from "@/components/ui";
@@ -66,10 +67,16 @@ export function CancelSheet({ job, open, onClose }: { job: Job; open: boolean; o
           </Button>
         ) : (
           <div className="flex gap-2">
-            <Button variant="secondary" size="lg" className="flex-1" disabled={busy} onClick={onClose}>
+            <Button variant="secondary" size="lg" className="shrink-0 px-5 max-[379px]:px-4" disabled={busy} onClick={onClose}>
               Keep it
             </Button>
-            <Button variant="danger" size="lg" className="flex-1" loading={busy} onClick={confirm}>
+            <Button
+              variant="danger"
+              size="lg"
+              className={clsx("min-w-0 flex-1 px-4 leading-tight", (o.refund || o.deposit <= 0) && "whitespace-nowrap")}
+              loading={busy}
+              onClick={confirm}
+            >
               {o.refund || o.deposit <= 0 ? "Cancel clean" : `Cancel & forfeit ${money(o.deposit)}`}
             </Button>
           </div>

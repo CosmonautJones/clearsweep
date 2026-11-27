@@ -238,7 +238,8 @@ export function RoomScopeStep({
                       {shots}/{cps.length}
                     </span>
                   </p>
-                  <div className="-mx-3.5 flex gap-2 overflow-x-auto px-3.5 pb-1 [scrollbar-width:none]">
+                  {/* pt-2/-mt-1: headroom so the corner × badges (-top-1.5) aren't clipped by the scroll strip */}
+                  <div className="-mx-3.5 -mt-1 flex gap-2 overflow-x-auto px-3.5 pb-1 pt-2 [scrollbar-width:none]">
                     {cps.map((cp) => (
                       <DetailShotTile
                         key={cp}
@@ -339,7 +340,7 @@ function DetailShotTile({
             type="button"
             onClick={() => onChange(null)}
             aria-label={`Remove ${label} shot`}
-            className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink text-white shadow"
+            className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink text-white shadow before:absolute before:-inset-2 before:content-['']"
           >
             <X className="h-3.5 w-3.5" />
           </button>

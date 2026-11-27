@@ -40,7 +40,7 @@ export default function OwnerPricing() {
         </span>
       </p>
 
-      <div className="grid gap-4 md:grid-cols-[1fr_minmax(0,22rem)] md:items-start">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_minmax(0,22rem)] md:items-start">
         <div className="space-y-4 md:order-1">
           <RateCardForm rate={rate} onSaved={reload} onDirty={setDirty} />
         </div>

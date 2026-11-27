@@ -176,7 +176,7 @@ export function QuoteCard({
           {quote.lines.map((l, i) => (
             <li key={`${l.label}-${i}`} className={clsx("flex justify-between gap-3", l.muted ? "text-ink-3" : "text-ink-2")}>
               <span>{l.label}</span>
-              <span className={clsx("shrink-0 tabular-nums", !l.muted && "font-semibold", l.amount < 0 && "text-emerald-700")}>
+              <span className={clsx("shrink-0 whitespace-nowrap tabular-nums", !l.muted && "font-semibold", l.amount < 0 && "text-emerald-700")}>
                 {l.amount < 0 ? `−${money(-l.amount)}` : money(l.amount)}
               </span>
             </li>

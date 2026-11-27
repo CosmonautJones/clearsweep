@@ -107,9 +107,9 @@ export function JobDetailSheet({
           {job.quote?.lines?.length ? (
             <ul className="divide-y divide-line">
               {job.quote.lines.map((l, i) => (
-                <li key={i} className={clsx("flex justify-between px-3 py-2 text-sm", l.muted && "text-ink-3")}>
-                  <span>{l.label}</span>
-                  <span className="tabular-nums">{Number(l.amount) < 0 ? `−${money(-Number(l.amount))}` : money(Number(l.amount))}</span>
+                <li key={i} className={clsx("flex justify-between gap-3 px-3 py-2 text-sm", l.muted && "text-ink-3")}>
+                  <span className="min-w-0">{l.label}</span>
+                  <span className="shrink-0 whitespace-nowrap tabular-nums">{Number(l.amount) < 0 ? `−${money(-Number(l.amount))}` : money(Number(l.amount))}</span>
                 </li>
               ))}
             </ul>

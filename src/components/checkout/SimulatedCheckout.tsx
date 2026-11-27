@@ -145,9 +145,9 @@ export function SimulatedCheckout({
           <div className="rounded-2xl border border-line">
             <div className="divide-y divide-line">
               {lines.map((l, i) => (
-                <div key={i} className={clsx("flex items-center justify-between px-4 py-2.5 text-[15px]", l.muted && "text-ink-3")}>
-                  <span>{l.label}</span>
-                  <span className={clsx("tabular-nums", !l.muted && "font-semibold")}>
+                <div key={i} className={clsx("flex items-center justify-between gap-3 px-4 py-2.5 text-[15px]", l.muted && "text-ink-3")}>
+                  <span className="min-w-0">{l.label}</span>
+                  <span className={clsx("shrink-0 whitespace-nowrap tabular-nums", !l.muted && "font-semibold")}>
                     {l.amount < 0 ? `−${money(-l.amount)}` : money(l.amount)}
                   </span>
                 </div>

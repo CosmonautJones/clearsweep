@@ -321,10 +321,11 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
           size="md"
           disabled={!enabled}
           onClick={openForm}
-          className="h-12 border-2 border-orange-400 text-orange-800 hover:bg-orange-50"
+          className="h-12 whitespace-nowrap border-2 border-orange-400 text-orange-800 hover:bg-orange-50"
         >
-          <Scale className="h-4 w-4" />
-          Request Scope Adjustment
+          <Scale className="h-4 w-4 shrink-0" />
+          <span className="max-[379px]:hidden">Request Scope Adjustment</span>
+          <span className="min-[380px]:hidden">Request scope change</span>
         </Button>
         {disabledReason && <p className="mt-1.5 text-center text-xs text-ink-3">{disabledReason}</p>}
         {!disabledReason && lastOutcome && (
@@ -386,13 +387,15 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
             </label>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl bg-orange-50 px-3 py-2.5 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-orange-50 px-3 py-2.5 text-sm">
             <span className="flex items-center gap-1.5 font-semibold text-orange-800">
-              <Clock className="h-4 w-4" />
-              {signed(dPrice, money)} · {signed(dMins, duration)}
+              <Clock className="h-4 w-4 shrink-0" />
+              <span className="whitespace-nowrap">
+                {dPrice === 0 && dMins === 0 ? "No change yet" : `${signed(dPrice, money)} · ${signed(dMins, duration)}`}
+              </span>
             </span>
             {Number.isFinite(p) && p > 0 && (
-              <span className="text-ink-2">
+              <span className="shrink-0 text-right text-ink-2">
                 Your payout ≈ <span className="font-bold">{money(payoutFor(job, p, payPct))}</span>
               </span>
             )}

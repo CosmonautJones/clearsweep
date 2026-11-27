@@ -449,66 +449,71 @@ export default function CrewJobPage() {
         </Card>
       )}
 
-      {showChat && (
-        <ChatButton
-          jobId={job.id}
-          otherPartyName={customerName}
-          // Float above the sticky action bar instead of covering it.
-          className={
-            working
-              ? "bottom-[calc(13.5rem+env(safe-area-inset-bottom))]!"
-              : stage === "accepted"
-                ? "bottom-[calc(10.5rem+env(safe-area-inset-bottom))]!"
-                : undefined
-          }
-        />
-      )}
+      {/* Floating chat only when there's no sticky action bar; with a bar, chat sits inside it (never over content). */}
+      {showChat && !hasBar && <ChatButton jobId={job.id} otherPartyName={customerName} />}
+      {showChat && !hasBar && <div aria-hidden className="h-16" />}
 
       {/* Sticky primary action */}
       {hasBar && <BottomBarSpacer />}
-      {working && <div aria-hidden className="h-14" />}
+      {working && <div aria-hidden className="h-8" />}
 
       {stage === "accepted" && (
-        <BottomBar>
+        <BottomBar className="py-2.5">
           <ErrorNote>{actionError}</ErrorNote>
-          <Button size="lg" full loading={acting} disabled={pending} onClick={startJob} className={clsx(actionError && "mt-2")}>
-            <PlayCircle className="h-5 w-5" /> Start cleaning
-          </Button>
+          <div className={clsx("flex items-center gap-2", actionError && "mt-2")}>
+            <Button size="lg" full loading={acting} disabled={pending} onClick={startJob} className="min-w-0 flex-1">
+              <PlayCircle className="h-5 w-5" /> Start cleaning
+            </Button>
+            {showChat && <ChatButton inline jobId={job.id} otherPartyName={customerName} />}
+          </div>
           {pending && <p className="mt-1.5 text-center text-xs text-ink-3">Waiting for the customer to answer your scope change.</p>}
         </BottomBar>
       )}
 
       {working && (
-        <BottomBar>
+        <BottomBar className="py-2.5">
           <ErrorNote>{actionError}</ErrorNote>
           <div className={clsx("mb-2 flex items-center justify-between gap-2 text-xs font-bold", actionError && "mt-2")}>
-            <span className="flex items-center gap-1 text-ink-2">
-              <ClipboardCheck className="h-4 w-4 text-ink-3" />
-              {doneRooms} of {rooms.length} rooms{cpTotal > 0 ? ` · ${cpDone}/${cpTotal} checkpoints` : ""}
+            <span className="flex min-w-0 items-center gap-1 text-ink-2">
+              <ClipboardCheck className="h-4 w-4 shrink-0 text-ink-3" />
+              <span className="truncate">
+                {doneRooms}/{rooms.length} rooms{cpTotal > 0 ? ` · ${cpDone}/${cpTotal} checks` : ""}
+              </span>
             </span>
             {canUpload && (
               <button
                 type="button"
                 onClick={fastVerify}
                 disabled={!!verifying || acting}
-                className="flex shrink-0 items-center gap-1 rounded-full border border-dashed border-brand/60 px-2.5 py-1 font-extrabold text-brand disabled:opacity-60"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-brand/60 px-2.5 py-1 font-extrabold text-brand disabled:opacity-60"
                 title="Demo shortcut: fills demo photos, ticks every checkpoint and completes each room"
               >
                 <Wand2 className="h-3.5 w-3.5" />
-                {verifying ? `Verifying ${verifying.done}/${verifying.total}…` : "Fast-Verify (demo)"}
+                {verifying ? (
+                  `Verifying ${verifying.done}/${verifying.total}…`
+                ) : (
+                  <>
+                    Fast-Verify<span className="max-[379px]:hidden"> (demo)</span>
+                  </>
+                )}
               </button>
             )}
           </div>
-          <Button
-            size="lg"
-            full
-            loading={acting}
-            disabled={!canSubmit || !!verifying}
-            onClick={submit}
-            className={clsx(canSubmit && "shadow-lg shadow-brand/25")}
-          >
-            <Send className="h-5 w-5" /> {touchUp ? "Resubmit for walk-through" : "Submit for walk-through"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              loading={acting}
+              disabled={!canSubmit || !!verifying}
+              onClick={submit}
+              className={clsx("min-w-0 flex-1 whitespace-nowrap text-base", canSubmit && "shadow-lg shadow-brand/25")}
+            >
+              <Send className="h-5 w-5 shrink-0" />
+              <span>
+                {touchUp ? "Resubmit" : "Submit"}
+                <span className="max-[359px]:hidden"> for walk-through</span>
+              </span>
+            </Button>
+            {showChat && <ChatButton inline jobId={job.id} otherPartyName={customerName} />}
+          </div>
           {submitHint && <p className="mt-1.5 truncate text-center text-xs text-ink-3">{submitHint}</p>}
         </BottomBar>
       )}

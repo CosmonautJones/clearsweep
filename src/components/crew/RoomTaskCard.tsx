@@ -125,8 +125,9 @@ export function RoomTaskCard({
           </span>
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className={clsx("truncate font-extrabold", room.is_completed && "text-ink-2")}>{room.room_name}</span>
+          {/* flex-wrap: the status chip drops under a long room name instead of truncating it on narrow phones */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className={clsx("min-w-0 truncate font-extrabold", room.is_completed && "text-ink-2")}>{room.room_name}</span>
             {needsFix && (
               <span className="shrink-0 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-extrabold text-orange-800">Touch-up</span>
             )}

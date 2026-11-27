@@ -93,25 +93,25 @@ export function RadarJobCard({
       )}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[34px] font-black leading-none tracking-tight text-brand tabular-nums">{money(payoutOf(job))}</span>
-            <DepositBadge job={job} />
-          </div>
-          <div className="mt-1 text-xs font-semibold text-ink-3">
-            Your payout{travel > 0 ? <span className="text-ink-2"> · incl. {money(travel)} travel</span> : null}
-          </div>
-        </div>
+        <span className="min-w-0 text-[34px] font-black leading-none tracking-tight text-brand tabular-nums max-[379px]:text-[28px]">
+          {money(payoutOf(job))}
+        </span>
         <div className="shrink-0 text-right">
-          <div className="flex items-center justify-end gap-1 text-sm font-extrabold text-ink">
+          <div className="flex items-center justify-end gap-1 whitespace-nowrap text-sm font-extrabold text-ink">
             <MapPin className="h-3.5 w-3.5 text-brand" /> {fmtMiles(job.distance)}
           </div>
           {job.labor_hours != null && (
-            <div className="mt-0.5 flex items-center justify-end gap-1 text-[11px] font-semibold text-ink-3">
+            <div className="mt-0.5 flex items-center justify-end gap-1 whitespace-nowrap text-[11px] font-semibold text-ink-3">
               <Clock className="h-3 w-3" /> {hoursLabel(job.labor_hours)}
             </div>
           )}
         </div>
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-xs font-semibold text-ink-3">
+          Your payout{travel > 0 ? <span className="text-ink-2"> · incl. {money(travel)} travel</span> : null}
+        </span>
+        <DepositBadge job={job} />
       </div>
 
       <OfferBadges job={job} className="mt-2.5" />
@@ -157,11 +157,17 @@ export function RadarJobCard({
       </div>
 
       <div className="mt-3 flex gap-2" onClick={(e) => e.stopPropagation()}>
-        <Button variant="secondary" className="px-4" onClick={onDetails}>
+        <Button variant="secondary" className="shrink-0 px-4 max-[389px]:px-3.5" onClick={onDetails}>
           Details <ChevronRight className="h-4 w-4" />
         </Button>
-        <Button className="flex-1 shadow-lg shadow-brand/25" loading={accepting} onClick={onAccept}>
-          Accept · {money(payoutOf(job))}
+        <Button
+          className="min-w-0 flex-1 whitespace-nowrap shadow-lg shadow-brand/25"
+          loading={accepting}
+          onClick={onAccept}
+          aria-label={`Accept · ${money(payoutOf(job))}`}
+        >
+          {/* The payout is already the card's headline; drop it from the button when space is tight. */}
+          Accept<span className="max-[389px]:hidden"> · {money(payoutOf(job))}</span>
         </Button>
       </div>
     </div>

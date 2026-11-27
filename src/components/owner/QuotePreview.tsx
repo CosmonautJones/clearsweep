@@ -173,9 +173,9 @@ export function QuotePreview({ dirty, version }: { dirty: boolean; version: stri
           <div className={clsx("overflow-hidden rounded-2xl border border-line transition", loading && "opacity-60")}>
             <ul className="divide-y divide-line">
               {quote.lines.map((l, i) => (
-                <li key={i} className={clsx("flex items-center justify-between px-3 py-2 text-sm", l.muted && "text-ink-3")}>
-                  <span>{l.label}</span>
-                  <span className={clsx("tabular-nums", !l.muted && "font-semibold")}>
+                <li key={i} className={clsx("flex items-center justify-between gap-3 px-3 py-2 text-sm", l.muted && "text-ink-3")}>
+                  <span className="min-w-0">{l.label}</span>
+                  <span className={clsx("shrink-0 whitespace-nowrap tabular-nums", !l.muted && "font-semibold")}>
                     {l.amount < 0 ? `−${money(-l.amount)}` : money(l.amount)}
                   </span>
                 </li>
