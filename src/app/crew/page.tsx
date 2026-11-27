@@ -282,7 +282,7 @@ export default function CrewRadarPage() {
           onSelect={selectPin}
           insetTop={primaryActive ? 150 : 96}
           insetBottom={32}
-          className="absolute inset-0"
+          className="absolute! inset-0"
         />
 
         {!online && (
