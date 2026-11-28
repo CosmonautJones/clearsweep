@@ -13,6 +13,8 @@ import { clearDemoDrafts } from "@/components/customer/booking/draft";
 import { APP_VERSION } from "@/lib/version";
 import { errMsg } from "@/lib/format";
 import { ThemePicker } from "@/components/ThemePicker";
+import { NotificationSettings } from "@/components/notifications/NotificationSettings";
+import { disablePushQuietly } from "@/components/notifications/pushClient";
 
 /** Header button that opens the demo/settings sheet: switch demo account, theme, reset seed data, sign out, how-to. */
 export function DemoMenu() {
@@ -48,6 +50,7 @@ export function DemoMenu() {
   const doSignOut = async () => {
     setSigningOut(true);
     try {
+      await disablePushQuietly();
       await signOut();
       close();
       router.replace("/");
@@ -143,6 +146,8 @@ export function DemoMenu() {
               )}
             </div>
           </div>
+
+          <NotificationSettings />
 
           <ThemePicker hint="Saved on this device. Share a link with ?theme=ocean to preset it." />
 

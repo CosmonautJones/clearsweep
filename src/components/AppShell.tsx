@@ -11,6 +11,7 @@ import { homeFor, ROLE_INFO } from "@/lib/supabase";
 import { PageLoader } from "@/components/ui";
 import { DemoMenu } from "@/components/demo/DemoMenu";
 import { AccountMenu } from "@/components/AccountMenu";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { IS_LIVE } from "@/lib/mode";
 import { guardDecision } from "@/lib/authLogic";
 import { ROLE_ICON, ROLE_SHORT as SHORT, ROLES, useRoleSwitch } from "@/components/demo/useRoleSwitch";
@@ -54,13 +55,13 @@ function RoleSwitcher({ role }: { role: Role }) {
         disabled={!!switching}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="flex h-9 items-center gap-1 rounded-full bg-surface-2 px-3 text-xs font-bold text-ink-2 hover:bg-line disabled:opacity-50 max-[379px]:px-2.5"
+        className="flex h-9 items-center gap-1 rounded-full bg-surface-2 px-3 text-xs font-bold text-ink-2 hover:bg-line disabled:opacity-50 max-[439px]:px-2.5 max-[359px]:px-2"
         title="Switch demo role"
         aria-label={`Switch demo role (now ${SHORT[switching ?? role]})`}
       >
         {switching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
-        {/* Icon-only under 380px so the header (logo, version, role, menu) always fits. */}
-        <span className="max-[379px]:sr-only">{SHORT[switching ?? role]}</span>
+        {/* Icon-only under 440px so the header (logo, version, bell, role, menu) always fits on a phone. */}
+        <span className="max-[439px]:sr-only">{SHORT[switching ?? role]}</span>
         <ChevronDown className={clsx("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
       </button>
       {open && (
@@ -147,7 +148,7 @@ export function AppShell({
 
   return (
     <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
-      <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-white/95 px-4 py-2.5 backdrop-blur max-[359px]:px-3">
+      <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-white/95 px-4 py-2.5 backdrop-blur max-[359px]:gap-1.5 max-[359px]:px-2.5">
         <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ClearSweep home, version ${APP_VERSION}`}>
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
             <Sparkles className="h-4 w-4" />
@@ -157,7 +158,8 @@ export function AppShell({
             v{APP_VERSION}
           </span>
         </Link>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1 max-[359px]:gap-0">
+          <NotificationBell />
           {IS_LIVE ? (
             <AccountMenu />
           ) : (

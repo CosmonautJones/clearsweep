@@ -43,6 +43,21 @@ export interface Profile {
   phone?: string | null;
   /** Crew only: false once the owner pauses their access. Absent before the pilot migration. */
   crew_active?: boolean;
+  /** Email updates for bookings. Absent before the phase 2 migration (treated as on). */
+  notify_email?: boolean;
+  /** Push alerts on subscribed devices. Absent before the phase 2 migration (treated as on). */
+  notify_push?: boolean;
+}
+
+/** A row of `notifications` as the signed-in user reads it (the bell). */
+export interface AppNotification {
+  id: string;
+  job_id: string | null;
+  kind: string;
+  title: string;
+  body: string;
+  created_at: string;
+  read_at: string | null;
 }
 
 export interface Job {
