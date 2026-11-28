@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import { ChevronRight, ClipboardList, Route } from "lucide-react";
 import { Button, EmptyState, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
@@ -14,10 +15,30 @@ import { IS_LIVE } from "@/lib/mode";
 type Filter = "all" | "active" | JobStatus;
 const ACTIVE: JobStatus[] = ["accepted", "in_progress", "scope_adjustment_pending", "pending_review", "touch_up"];
 
-export default function OwnerJobs() {
+export default function OwnerJobsPage() {
+  // useSearchParams needs a Suspense boundary in a statically rendered page.
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <OwnerJobs />
+    </Suspense>
+  );
+}
+
+function OwnerJobs() {
   const { jobs, people, error, loading, reload } = useAllJobs();
   const [filter, setFilter] = useState<Filter>("all");
   const [openId, setOpenId] = useState<string | null>(null);
+  const router = useRouter();
+  // Notifications deep-link to /owner/jobs?job=<id>: open that job's sheet.
+  const linked = useSearchParams().get("job");
+  useEffect(() => {
+    if (linked) setOpenId(linked);
+  }, [linked]);
+  const close = () => {
+    setOpenId(null);
+    // Drop the parameter so a refresh doesn't reopen it and the same link works again later.
+    if (linked) router.replace("/owner/jobs", { scroll: false });
+  };
 
   const counts = useMemo(() => {
     const c: Partial<Record<Filter, number>> = { all: jobs?.length ?? 0, active: 0 };
@@ -70,6 +91,11 @@ export default function OwnerJobs() {
         <h1 className="text-[26px] font-black leading-tight tracking-tight">All jobs</h1>
       </div>
       <ErrorNote>{error}</ErrorNote>
+      {linked && openId === linked && !open && (
+        <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          That clean isn&apos;t in your list any more. It may have been removed.
+        </p>
+      )}
 
       <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
         {filters.map((f) => (
@@ -147,7 +173,8 @@ export default function OwnerJobs() {
         job={open}
         customer={open ? people[open.customer_id]?.full_name : undefined}
         crew={open?.crew_id ? people[open.crew_id]?.full_name : undefined}
-        onClose={() => setOpenId(null)}
+        onClose={close}
+        onChanged={reload}
       />
     </div>
   );

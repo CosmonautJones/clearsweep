@@ -6,6 +6,8 @@ import {
   ArrowRight,
   BadgeDollarSign,
   Building2,
+  CalendarSync,
+  CheckCircle2,
   CircleDollarSign,
   Gauge,
   HandCoins,
@@ -21,7 +23,9 @@ import { JobMap } from "@/components/map/JobMap";
 import { Button, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
 import { KpiTile, Panel, StatusStack } from "@/components/owner/OwnerUI";
 import { hubRadius, nextHubInsight, useHubs, useOverview, useRateCard } from "@/components/owner/data";
+import { opsRpc } from "@/components/ops/rpc";
 import { money } from "@/lib/format";
+import { opsErrorMessage, recurringResult } from "@/lib/ops";
 import { DEFAULT_CENTER } from "@/lib/geo";
 import type { JobStatus } from "@/lib/types";
 
@@ -99,6 +103,8 @@ export default function OwnerOverview() {
         <StatusStack counts={data.by_status} />
       </Panel>
 
+      <RecurringNow />
+
       {/* Demand map */}
       <Panel className="overflow-hidden p-0!">
         <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-4">
@@ -165,5 +171,39 @@ export default function OwnerOverview() {
         </div>
       </section>
     </div>
+  );
+}
+
+/** Runs the recurring-visit scheduler on demand (it also runs by itself every morning). */
+function RecurringNow() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setResult(null);
+    const { data, error } = await opsRpc<number>("generate_recurring_now");
+    setBusy(false);
+    setResult(error ? { ok: false, text: opsErrorMessage(error) } : { ok: true, text: recurringResult(data) });
+  };
+  return (
+    <Panel title="Recurring visits">
+      <p className="text-sm text-ink-2">
+        Plan members&apos; next visits are booked automatically every morning. Run it now after a member picks their day or
+        you add capacity.
+      </p>
+      <Button variant="dark" full className="mt-3 whitespace-nowrap px-3" loading={busy} onClick={run}>
+        {!busy && <CalendarSync className="h-4 w-4 shrink-0" />} Schedule recurring visits now
+      </Button>
+      {result &&
+        (result.ok ? (
+          <p role="status" className="mt-3 flex items-start gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> {result.text}
+          </p>
+        ) : (
+          <div className="mt-3">
+            <ErrorNote>{result.text}</ErrorNote>
+          </div>
+        ))}
+    </Panel>
   );
 }
