@@ -30,27 +30,36 @@ function hoursText(h: number) {
 }
 
 /** Confirm sheet for cancel_job; states the exact refund / forfeit outcome before the customer commits. */
-export function CancelSheet({ job, open, onClose }: { job: Job; open: boolean; onClose: () => void }) {
+export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; open: boolean; onClose: () => void; onCancelled: () => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CancelResult | null>(null);
+  const [serverRefund, setServerRefund] = useState<boolean | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     if (!open) return;
     setNow(Date.now());
+    setServerRefund(null);
     setError(null);
   }, [open]);
 
   const o = cancelOutcome(job, now);
 
+  const refund = serverRefund ?? o.refund;
+
   const confirm = async () => {
     setBusy(true);
     setError(null);
-    const { data, error: e } = await supabase().rpc("cancel_job", { p_job_id: job.id, p_reason: reason.trim() || null });
+    const { data, error: e } = await supabase().rpc("confirm_cancellation", { p_job_id: job.id, p_reason: reason.trim() || null, p_expect_refund: refund });
     setBusy(false);
+    if (e?.code === "CS002") {
+      setNow(Date.now());
+      setServerRefund(e.details === "true");
+    }
     if (e || !data) return setError(errMsg(e ?? "Couldn't cancel"));
+    onCancelled();
     const r = data as CancelResult;
     setResult({ ...r, deposit: num(r.deposit), hours_before: num(r.hours_before), cancel_free_hours: num(r.cancel_free_hours) });
   };
@@ -73,11 +82,11 @@ export function CancelSheet({ job, open, onClose }: { job: Job; open: boolean; o
             <Button
               variant="danger"
               size="lg"
-              className={clsx("min-w-0 flex-1 px-4 leading-tight", (o.refund || o.deposit <= 0) && "whitespace-nowrap")}
+              className={clsx("min-w-0 flex-1 px-4 leading-tight", (refund || o.deposit <= 0) && "whitespace-nowrap")}
               loading={busy}
               onClick={confirm}
             >
-              {o.refund || o.deposit <= 0 ? "Cancel clean" : `Cancel & forfeit ${money(o.deposit)}`}
+              {refund || o.deposit <= 0 ? "Cancel clean" : `Cancel & forfeit ${money(o.deposit)}`}
             </Button>
           </div>
         )
@@ -104,7 +113,7 @@ export function CancelSheet({ job, open, onClose }: { job: Job; open: boolean; o
         <div className="space-y-4">
           {o.deposit <= 0 ? (
             <Outcome good title="Nothing to refund">No deposit was paid for this clean.</Outcome>
-          ) : o.refund ? (
+          ) : refund ? (
             <Outcome good title={`Your ${money(o.deposit)} deposit is refunded`}>
               Your clean starts in {hoursText(o.hoursBefore)}, which is outside the {o.freeHours} h window, so you get the
               full deposit back.

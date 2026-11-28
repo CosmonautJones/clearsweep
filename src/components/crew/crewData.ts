@@ -1,7 +1,7 @@
 "use client";
 
 import { supabase } from "@/lib/supabase";
-import type { Checkpoint, Job, JobPhoto, JobRoom, JobStatus, Profile, RoomType } from "@/lib/types";
+import type { Checkpoint, Job, JobPhoto, JobRoom, JobStatus, Profile } from "@/lib/types";
 import { num } from "@/lib/types";
 
 /** Statuses where the crew is on the hook for a job (shown in the radar's active banner). */
@@ -147,17 +147,6 @@ export function timeLeft(iso: string | null | undefined, now = Date.now()) {
   const m = mins % 60;
   return h ? `${h}h ${m}m` : `${m}m`;
 }
-
-/** Fast-Verify demo images (public/demo/rooms). */
-const DEMO_TYPE: Record<RoomType, string> = {
-  kitchen: "kitchen",
-  bathroom: "bathroom",
-  bedroom: "bedroom",
-  living: "living",
-  other: "living",
-};
-export const demoRoomImage = (type: RoomType | null | undefined, stage: "dirty" | "clean") =>
-  `/demo/rooms/${DEMO_TYPE[type ?? "other"] ?? "living"}-${stage}.svg`;
 
 export const checkpointsDone = (cps: Checkpoint[]) => cps.filter((c) => c.done).length;
 

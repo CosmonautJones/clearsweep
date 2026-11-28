@@ -161,12 +161,12 @@ function FitRadius({
     const opts = { paddingTopLeft: [48, 36 + insetTop] as L.PointTuple, paddingBottomRight: [48, 16 + insetBottom] as L.PointTuple };
     if (pts.length) {
       const b = L.latLngBounds([[lat, lng], ...pts]);
-      map.fitBounds(b.pad(0.12), { ...opts, maxZoom: 13, animate: true });
+      map.fitBounds(b.pad(0.12), { ...opts, maxZoom: 13, animate: false });
     } else {
       map.fitBounds(L.latLng(lat, lng).toBounds(radiusMiles * METERS_PER_MILE * 2), {
         paddingTopLeft: [12, 12 + insetTop],
         paddingBottomRight: [12, 12 + insetBottom],
-        animate: true,
+        animate: false,
       });
     }
   }, [map, lat, lng, radiusMiles, key, insetTop, insetBottom]);
@@ -233,6 +233,7 @@ export default function LeafletMap({ center, radiusMiles, pins, selectedId, onSe
       center={center}
       zoom={11}
       zoomControl={false}
+      zoomAnimation={false}
       scrollWheelZoom={false}
       attributionControl
       className="h-full w-full"

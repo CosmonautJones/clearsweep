@@ -9,6 +9,7 @@ import { Button, ErrorNote } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { ROLE_INFO, supabase } from "@/lib/supabase";
 import { ROLE_ICON, ROLES, useRoleSwitch } from "./useRoleSwitch";
+import { clearDemoDrafts } from "@/components/customer/booking/draft";
 import { APP_VERSION } from "@/lib/version";
 import { errMsg } from "@/lib/format";
 import { useTheme } from "@/lib/themes";
@@ -23,7 +24,7 @@ export function DemoMenu() {
   const [resetting, setResetting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { switching, switchTo } = useRoleSwitch();
+  const { switching, switchTo, current } = useRoleSwitch();
 
   const close = () => {
     setOpen(false);
@@ -37,6 +38,7 @@ export function DemoMenu() {
     try {
       const { error: e } = await supabase().rpc("reset_demo");
       if (e) throw e;
+      clearDemoDrafts();
       window.location.reload();
     } catch (e) {
       setError(errMsg(e));
@@ -76,7 +78,7 @@ export function DemoMenu() {
             </p>
             {ROLES.map((r) => {
               const Icon = ROLE_ICON[r];
-              const on = profile?.role === r;
+              const on = current === r;
               return (
                 <button
                   key={r}
@@ -118,7 +120,7 @@ export function DemoMenu() {
               <div className="flex-1">
                 <p className="font-bold">Reset / Load Demo Data</p>
                 <p className="mt-0.5 text-sm text-ink-3">
-                  Restores Alex (Plus member with a saved baseline), the BrightClean Ypsilanti hub, 3 open
+                  Restores Sam (first clean), Alex (Plus member with a saved baseline), the BrightClean Ypsilanti hub, 3 open
                   new-client baselines and 1 maintenance clean in progress. Wipes job, chat and payment changes for
                   every demo account.
                 </p>

@@ -3,7 +3,7 @@
 import { supabase } from "@/lib/supabase";
 import type { Checkpoint, JobRoom, SubmitSummary } from "@/lib/types";
 import { num } from "@/lib/types";
-import { demoRoomImage } from "./crewData";
+import { demoRoomImage } from "@/lib/demoPhotos";
 
 async function rpc<T = unknown>(name: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase().rpc(name, args);

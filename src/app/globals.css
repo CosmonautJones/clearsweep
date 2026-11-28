@@ -68,3 +68,7 @@ body {
   stroke: var(--brand);
   fill: var(--brand);
 }
+
+body:has(dialog.cs-sheet[open]) {
+  overflow: hidden;
+}

@@ -19,14 +19,16 @@ import { PlanStep } from "./PlanStep";
 import { MAX_ROOMS, RoomScopeStep, newRoom, toRoomDrafts, type RoomForm } from "./RoomScopeStep";
 import { StepIndicator } from "./StepIndicator";
 import {
+  dayKey,
   TIME_WINDOWS,
-  TimeEstimateStep,
   firstOpenWindow,
   nextDays,
   windowAvailable,
   windowISO,
   type WindowKey,
-} from "./TimeEstimateStep";
+} from "@/lib/schedule";
+import { TimeEstimateStep } from "./TimeEstimateStep";
+import { draftPrefix, readDraft, saveDraft, type BookingDraft } from "./draft";
 import { useQuote, type QuoteInput } from "./useQuote";
 
 type StepId = "home" | "plan" | "rooms" | "time";
@@ -54,8 +56,16 @@ export function BookWizard() {
   }, [hasBaseline, planActive, credits]);
 
   const requested = params.get("type") as BookingType | null;
+  // AppShell mounts the wizard after the authenticated customer and profile are available.
+  const draftKey = `${draftPrefix}${session?.user.id}:${params.toString()}`;
+  const [stored] = useState(() => readDraft(draftKey));
+  const [saved] = useState(() => stored && available.includes(stored.type) ? stored : null);
+  const [recovering, setRecovering] = useState(!!stored?.request);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  const [earlierBooking, setEarlierBooking] = useState<string | null>(null);
   const [bookingType, setBookingType] = useState<BookingType>(() =>
-    requested && available.includes(requested) ? requested : available[0],
+    saved?.type ?? (requested && available.includes(requested) ? requested : available[0]),
   );
   const notice = useMemo(() => {
     if (!requested || !BOOKING_TYPES.includes(requested) || available.includes(requested)) return null;
@@ -69,14 +79,14 @@ export function BookWizard() {
   const [tier, setTier] = useState<ServiceTier>(() => {
     const t = params.get("tier") as ServiceTier | null;
     const allowed = tiersFor(bookingType);
-    return t && allowed.includes(t) ? t : allowed[0];
+    return saved && allowed.includes(saved.tier) ? saved.tier : t && allowed.includes(t) ? t : allowed[0];
   });
   const [plan, setPlan] = useState<PlanId | null>(() => {
     const p = params.get("plan") as PlanId | null;
-    return p && PLAN_IDS.includes(p) ? p : null;
+    return saved ? saved.plan : p && PLAN_IDS.includes(p) ? p : null;
   });
 
-  const [home, setHome] = useState<HomeForm>(() => ({
+  const [home, setHome] = useState<HomeForm>(() => saved?.home ?? ({
     address: profile?.address ?? "",
     sqft: profile?.home_sqft ? num(profile.home_sqft) : 1200,
     bedrooms: profile?.home_bedrooms != null ? num(profile.home_bedrooms) : 2,
@@ -84,12 +94,19 @@ export function BookWizard() {
     flooring: (profile?.home_flooring ?? []) as Flooring[],
     condition: "moderate" as Condition,
   }));
-  const [rooms, setRooms] = useState<RoomForm[]>([]);
-  const [layoutNotes, setLayoutNotes] = useState("");
+  const [rooms, setRooms] = useState<RoomForm[]>(saved?.rooms ?? []);
+  const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? "");
   const [prefilled, setPrefilled] = useState(false);
   const days = useMemo(() => nextDays(14), []);
   // Default to the first window a full day out, so the first estimate isn't a rush price.
   const [initial] = useState(() => {
+    if (saved) {
+      const restored = days.find(d => dayKey(d) === saved.day);
+      const slot = TIME_WINDOWS.find(w => w.key === saved.win);
+      if (restored && slot && windowAvailable(restored, slot)) return { day: restored, win: slot.key };
+      // An expired date must be chosen again before checkout.
+      return { day: null, win: null };
+    }
     const later = new Date(Date.now() + 24 * 3_600_000);
     for (const d of days) {
       const w = TIME_WINDOWS.find((x) => windowAvailable(d, x, later));
@@ -100,10 +117,45 @@ export function BookWizard() {
   });
   const [day, setDay] = useState<Date | null>(initial.day);
   const [win, setWin] = useState<WindowKey | null>(initial.win);
-  const [stepIdx, setStepIdx] = useState(0);
+  const [stepIdx, setStepIdx] = useState(saved?.step ?? 0);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const checkoutKey = useRef<string | null>(saved?.request ?? null);
   const bookedId = useRef<string | null>(null);
+
+  const leaving = useRef(false);
+  const draft: BookingDraft = useMemo(() => ({
+    type: bookingType, tier, plan, home, rooms, notes: layoutNotes, day: day ? dayKey(day) : null, win, step: stepIdx,
+    request: checkoutKey.current,
+  }), [bookingType, tier, plan, home, rooms, layoutNotes, day, win, stepIdx]);
+  useEffect(() => {
+    if (!leaving.current && !recovering) saveDraft(draftKey, draft);
+  }, [draftKey, draft, recovering]);
+
+  // A checkout may have committed just before a reload or a lost response.
+  useEffect(() => {
+    if (!stored?.request || !session?.user.id) return;
+    let alive = true;
+    const recover = async () => {
+      try {
+        const { data, error } = await supabase().from("jobs").select("id")
+          .eq("customer_id", session.user.id).eq("booking_request_id", stored.request).maybeSingle();
+        if (!alive) return;
+        if (error) throw error;
+        if (data) {
+          leaving.current = true;
+          saveDraft(draftKey, null);
+          router.replace(`/customer/jobs/${data.id}`);
+        } else {
+          setRecovering(false);
+        }
+      } catch (error) {
+        if (alive) setRecoveryError(errMsg(error));
+      }
+    };
+    void recover();
+    return () => { alive = false; };
+  }, [draftKey, router, stored, session?.user.id, recoveryAttempt]);
 
   const steps: StepId[] = bookingType === "baseline_deep" ? ["home", "plan", "rooms", "time"] : ["home", "rooms", "time"];
   const step = steps[Math.min(stepIdx, steps.length - 1)];
@@ -132,7 +184,7 @@ export function BookWizard() {
 
   // ---- returning clients: prefill rooms (names + types) from the baseline job ----
   const baselineId = profile?.baseline_job_id ?? null;
-  const prefillTried = useRef(false);
+  const prefillTried = useRef(!!saved);
   useEffect(() => {
     if (!baselineId || prefillTried.current) return;
     prefillTried.current = true;
@@ -181,7 +233,7 @@ export function BookWizard() {
         p_plan: bookingType === "baseline_deep" ? plan : null,
       }
     : null;
-  const { quote, loading: quoteLoading, error: quoteError } = useQuote(quoteInput);
+  const { quote, loading: quoteLoading, error: quoteError, retry: refreshQuote } = useQuote(quoteInput);
 
   // ---- validation ----
   const missingPhotos = rooms.filter((r) => !r.customer_photo_url).length;
@@ -236,9 +288,15 @@ export function BookWizard() {
   };
 
   const confirmBooking = async (cardLast4: string) => {
-    if (!coords || !iso) throw new Error("Pick a time first");
+    if (!coords || !iso || !quote) throw new Error("Pick a time first");
     setError(null);
-    const { data, error: rpcError } = await supabase().rpc("book_clean", {
+    checkoutKey.current ??= crypto.randomUUID();
+    saveDraft(draftKey, { ...draft, request: checkoutKey.current });
+    const { data, error: rpcError } = await supabase().rpc("confirm_clean", {
+      p_request_id: checkoutKey.current,
+      p_expected_total: quote.total,
+      p_expected_deposit: quote.deposit,
+      p_expected_cancel_hours: quote.cancel_free_hours,
       p_booking_type: bookingType,
       p_tier: tier,
       p_address: addr,
@@ -257,12 +315,24 @@ export function BookWizard() {
       p_card_last4: cardLast4,
     });
     if (rpcError || !data) {
+      if (rpcError?.code === "CS004" && rpcError.details) {
+        leaving.current = true;
+        saveDraft(draftKey, null);
+        setCheckoutOpen(false);
+        setEarlierBooking(rpcError.details);
+      }
+      if (rpcError?.code === "CS001") {
+        setCheckoutOpen(false);
+        refreshQuote();
+      }
       const msg = errMsg(rpcError ?? "Booking failed");
       setError(msg);
       throw new Error(msg);
     }
+    leaving.current = true;
+    saveDraft(draftKey, null);
     bookedId.current = String(data);
-    await refreshProfile();
+    void refreshProfile();
     // Let the success animation play, then jump to the live tracker.
     setTimeout(() => {
       if (bookedId.current) router.replace(`/customer/jobs/${bookedId.current}`);
@@ -274,7 +344,26 @@ export function BookWizard() {
     else setCheckoutOpen(false);
   };
 
-  if (!profile || openBaseline === undefined) return <PageLoader />;
+  if (recovering && recoveryError) {
+    return (
+      <Card className="space-y-3 p-5">
+        <h1 className="text-xl font-bold">Check your last booking</h1>
+        <p>We couldn’t verify whether checkout finished.</p>
+        <ErrorNote>{recoveryError}</ErrorNote>
+        <Button onClick={() => { setRecoveryError(null); setRecoveryAttempt(n => n + 1); }}>Check again</Button>
+      </Card>
+    );
+  }
+  if (recovering || !profile || openBaseline === undefined) return <PageLoader />;
+  if (earlierBooking) {
+    return (
+      <Card className="space-y-3 p-5">
+        <h1 className="text-xl font-bold">Your earlier booking is confirmed</h1>
+        <p>The changes you just made weren’t charged. Open your booking to see its address, time and receipt.</p>
+        <Link href={`/customer/jobs/${earlierBooking}`} className="font-bold text-brand underline">View booking</Link>
+      </Card>
+    );
+  }
 
   if (openBaseline) {
     return (
@@ -284,7 +373,7 @@ export function BookWizard() {
         </span>
         <p className="text-xl font-extrabold">Your Baseline Deep Clean is booked</p>
         <p className="text-sm text-ink-2">
-          Once you approve its walk-through, your baseline is locked and you can book maintenance and one-time cleans.
+          After walk-through approval, your baseline is locked and you can book maintenance and one-time cleans.
         </p>
         <Link
           href={`/customer/jobs/${openBaseline}`}
@@ -301,7 +390,7 @@ export function BookWizard() {
         ...quote.lines,
         { label: "Clean total", amount: quote.total, muted: true },
         { label: `Due today (${pct(quote.deposit_pct)} deposit)`, amount: quote.deposit },
-        { label: "Balance after you approve the walk-through", amount: quote.balance, muted: true },
+        { label: "Balance on approval or when the review window expires", amount: quote.balance, muted: true },
       ]
     : [];
 
@@ -311,7 +400,12 @@ export function BookWizard() {
         steps={steps.map((s) => STEP_LABEL[s])}
         current={Math.min(stepIdx, steps.length - 1)}
         backLabel={stepIdx === 0 ? "Cancel" : "Back"}
-        onBack={() => (stepIdx === 0 ? router.push("/customer") : go(stepIdx - 1))}
+        onBack={() => {
+          if (stepIdx > 0) return go(stepIdx - 1);
+          leaving.current = true;
+          saveDraft(draftKey, null);
+          router.push("/customer");
+        }}
       />
 
       {notice && stepIdx === 0 && (
@@ -362,6 +456,7 @@ export function BookWizard() {
           />
           <div className="mt-3">
             <ErrorNote>{error}</ErrorNote>
+            {quoteError && <Button variant="secondary" onClick={refreshQuote}>Retry estimate</Button>}
           </div>
         </>
       )}
@@ -373,7 +468,7 @@ export function BookWizard() {
             Continue <ArrowRight className="h-4 w-4" />
           </Button>
         ) : (
-          <Button size="lg" full disabled={!ok.time} onClick={() => setCheckoutOpen(true)}>
+          <Button size="lg" full disabled={!ok.home || !ok.rooms || !ok.time} onClick={() => setCheckoutOpen(true)}>
             {quote && quote.deposit > 0 ? `Continue · ${money(quote.deposit)} due today` : "Continue to confirm"}
           </Button>
         )}

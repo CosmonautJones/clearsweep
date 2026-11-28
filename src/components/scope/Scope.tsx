@@ -160,7 +160,7 @@ export function ScopeAdjustmentPrompt({ job }: { job: Job }) {
             </div>
             <p className="text-xs text-ink-3">
               Approving changes your total. Your deposit stays as is — the difference is included in the balance charged
-              after you approve the walk-through.
+              on approval or when the review window expires.
             </p>
             <ErrorNote>{error}</ErrorNote>
             <div className="flex gap-2">

@@ -7,18 +7,18 @@ import clsx from "clsx";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { ErrorNote, PageLoader } from "@/components/ui";
 import { APP_VERSION } from "@/lib/version";
-import { homeFor } from "@/lib/supabase";
+import { homeFor, type DemoAccount } from "@/lib/supabase";
 import { errMsg } from "@/lib/format";
-import type { Role } from "@/lib/types";
 
 const ENTRIES: {
-  role: Role;
+  role: DemoAccount;
   title: string;
   who: string;
   icon: React.ComponentType<{ className?: string }>;
   tone: string;
 }[] = [
   { role: "customer", title: "Continue as Customer", who: "Alex · Plus member", icon: Home, tone: "bg-brand text-white hover:bg-brand-dark" },
+  { role: "newcomer", title: "Try a first clean", who: "Sam · new customer", icon: Sparkles, tone: "bg-brand-soft text-brand-dark hover:bg-surface-2" },
   { role: "crew", title: "Continue as Cleaning Crew", who: "Jordan · Sparkle Squad", icon: Truck, tone: "bg-ink text-white hover:opacity-90" },
   {
     role: "owner",
@@ -32,26 +32,26 @@ const ENTRIES: {
 const PROPS: { icon: React.ComponentType<{ className?: string }>; title: string; body: string }[] = [
   { icon: Camera, title: "Photo-verified cleans", body: "Before & after shots for every room, live as the crew works." },
   { icon: ClipboardCheck, title: "Digital walk-through", body: "Approve room by room, or flag a touch-up before you pay the balance." },
-  { icon: Receipt, title: "Transparent pricing", body: "Itemized quote, 50% deposit to book, clear 48-hour cancellation policy." },
+  { icon: Receipt, title: "Transparent pricing", body: "See your deposit, remaining balance and cancellation terms before booking." },
   { icon: MapPin, title: "Local hubs", body: "Free within each hub's radius; a small per-mile travel fee beyond it." },
 ];
 
 export default function Landing() {
   const { session, profile, loading, signInDemo } = useAuth();
   const router = useRouter();
-  const [busy, setBusy] = useState<Role | null>(null);
+  const [busy, setBusy] = useState<DemoAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loading && session && profile && !busy) router.replace(homeFor(profile.role));
   }, [loading, session, profile, router, busy]);
 
-  const go = async (role: Role) => {
+  const go = async (role: DemoAccount) => {
     setBusy(role);
     setError(null);
     try {
       await signInDemo(role);
-      router.replace(homeFor(role));
+      router.replace(homeFor(role === "newcomer" ? "customer" : role));
     } catch (e) {
       setError(errMsg(e));
       setBusy(null);
@@ -83,8 +83,7 @@ export default function Landing() {
           get clean.
         </h1>
         <p className="relative mt-3 max-w-xs text-[15px] text-white/90">
-          Ten years of BrightClean know-how, now on your phone: photo-verified cleans you sign off before you pay the
-          balance.
+          Ten years of BrightClean know-how, now on your phone: review room-by-room photos and request touch-ups before the review window ends.
         </p>
       </section>
 
@@ -134,7 +133,7 @@ export default function Landing() {
         })}
         <ErrorNote>{error}</ErrorNote>
         <p className="pt-1 text-center text-xs text-ink-3">
-          Tip: open the Customer view on your phone and the Crew (or Owner) view on another device to watch updates sync
+          Tip: open the customer view on your phone and the crew view on another device to watch updates sync
           live.
         </p>
       </section>

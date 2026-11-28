@@ -29,6 +29,7 @@ import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
 import { BOOKING_LABEL, TIER_LABEL, duration, errMsg, money, windowLabel } from "@/lib/format";
 import { type FinalizeSummary, type Job, type JobPhoto, type JobRoom } from "@/lib/types";
 import { balanceOf, groupPhotos, normalizeJob, roomKey, roomProgress, sortRooms } from "@/components/customer/data";
+import { appointmentCalendar } from "@/lib/calendar";
 import { StatusBar } from "@/components/customer/tracker/StatusBar";
 import { RoomFeed } from "@/components/customer/tracker/RoomFeed";
 import { WalkThrough } from "@/components/customer/tracker/WalkThrough";
@@ -275,7 +276,7 @@ export default function JobTrackerPage() {
             <p className="text-sm text-ink-2">
               {touchUpSent != null ? "Sent! " : ""}Your crew is re-doing {flaggedRooms || touchUpSent || "the flagged"} room
               {(flaggedRooms || touchUpSent) === 1 ? "" : "s"} and will post fresh After photos. You&apos;ll get a new
-              walk-through when they&apos;re done. The balance isn&apos;t charged until you approve.
+              walk-through when they&apos;re done. Approve or request a touch-up before the review deadline. The clean is approved automatically if the window expires.
             </p>
           </div>
         </Card>
@@ -334,7 +335,16 @@ export default function JobTrackerPage() {
           </p>
           <p className="flex items-start gap-2">
             <CalendarDays className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
-            {windowLabel(job.scheduled_window, job.scheduled_end)}
+            <span>
+              {windowLabel(job.scheduled_window, job.scheduled_end)}
+              {canCancel && (
+                <a download={`clearsweep-${job.id}.ics`}
+                  href={`data:text/calendar;charset=utf-8,${encodeURIComponent(appointmentCalendar(job))}`}
+                  className="block w-fit py-1 text-sm font-semibold text-brand underline underline-offset-2">
+                  Add to calendar
+                </a>
+              )}
+            </span>
           </p>
           <p className="flex items-start gap-2">
             <Clock className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
@@ -403,10 +413,10 @@ export default function JobTrackerPage() {
         </>
       )}
       {/* Outside the canCancel guard so the refund/kept result stays visible after status flips to cancelled. */}
-      <CancelSheet job={job} open={cancelOpen} onClose={() => setCancelOpen(false)} />
+      <CancelSheet onCancelled={() => { void loadJob(); void refreshProfile(); }} job={job} open={cancelOpen} onClose={() => setCancelOpen(false)} />
 
       <SectionTitle>Payments</SectionTitle>
-      <PaymentHistory jobId={job.id} />
+      <PaymentHistory key={job.id + job.status} jobId={job.id} />
 
       {review && <ActionBarSpacer />}
     </div>

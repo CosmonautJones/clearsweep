@@ -262,7 +262,7 @@ function BaselineBookedCard({ job, planLabel }: { job: JobWithRooms; planLabel?:
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-3">Baseline booked</p>
           <p className="font-extrabold">{TIER_LABEL[job.service_tier]} · {windowLabel(job.scheduled_window, job.scheduled_end)}</p>
           <p className="mt-1 text-sm text-ink-2">
-            Once you approve the walk-through, your baseline is locked
+            After walk-through approval, your baseline is locked
             {planLabel ? ` and your ${planLabel} plan starts` : ""}. Then maintenance and one-time cleans unlock.
           </p>
         </div>

@@ -93,7 +93,8 @@ export function Spinner({ className }: { className?: string }) {
 
 export function PageLoader() {
   return (
-    <div className="flex min-h-[50vh] items-center justify-center">
+    <div role="status" className="flex min-h-[50vh] items-center justify-center">
+      <span className="sr-only">Loading ClearSweep</span>
       <Spinner />
     </div>
   );
@@ -112,7 +113,7 @@ export function EmptyState({ icon, title, body, action }: { icon?: React.ReactNo
 
 export function ErrorNote({ children }: { children: React.ReactNode }) {
   if (!children) return null;
-  return <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-danger">{children}</p>;
+  return <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-danger">{children}</p>;
 }
 
 // ---------- Photo ----------
