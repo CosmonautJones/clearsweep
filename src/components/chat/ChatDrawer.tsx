@@ -150,6 +150,7 @@ function ChatSheet({ jobId, otherPartyName, onClose, asOwner }: { jobId: string;
   const me = session?.user.id;
   const [messages, setMessages] = useState<Message[]>([]);
   const [people, setPeople] = useState<JobPerson[]>([]);
+  const [peopleReady, setPeopleReady] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -179,13 +180,26 @@ function ChatSheet({ jobId, otherPartyName, onClose, asOwner }: { jobId: string;
   const senders = [...new Set(messages.map((m) => m.sender_id))].sort().join(",");
   useEffect(() => {
     let alive = true;
-    supabase()
-      .rpc("job_people", { p_job_id: jobId })
-      .then(({ data }) => {
-        if (alive && Array.isArray(data)) setPeople(data as JobPerson[]);
-      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Until the names are known nobody is labelled: a failed lookup must never make the cleaner's
+    // messages read as the business's. A failed lookup is retried a few times.
+    const fetchPeople = (attempt: number) => {
+      supabase()
+        .rpc("job_people", { p_job_id: jobId })
+        .then(({ data, error: e }) => {
+          if (!alive) return;
+          if (!e && Array.isArray(data)) {
+            setPeople(data as JobPerson[]);
+            setPeopleReady(true);
+          } else if (attempt < 3) {
+            timer = setTimeout(() => fetchPeople(attempt + 1), 1500 * (attempt + 1));
+          }
+        });
+    };
+    fetchPeople(0);
     return () => {
       alive = false;
+      if (timer) clearTimeout(timer);
     };
   }, [jobId, senders]);
 
@@ -326,7 +340,7 @@ function ChatSheet({ jobId, otherPartyName, onClose, asOwner }: { jobId: string;
             const grouped = prev && !newDay && prev.from === r.from;
             // Name the sender whenever it could be unclear: the owner's view, more than one other
             // person in the thread, or a message from the business.
-            const label = !r.mine && !grouped && (asOwner || labelled || !people.some((p) => p.id === r.from)) ? senderLabel(r.from, people, asOwner) : null;
+            const label = peopleReady && !r.mine && !grouped && (asOwner || labelled || !people.some((p) => p.id === r.from)) ? senderLabel(r.from, people, asOwner) : null;
             return (
               <div key={r.key}>
                 {newDay && (
