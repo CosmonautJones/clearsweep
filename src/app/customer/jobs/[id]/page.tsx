@@ -35,6 +35,7 @@ import { RoomFeed } from "@/components/customer/tracker/RoomFeed";
 import { WalkThrough } from "@/components/customer/tracker/WalkThrough";
 import { ActionBarSpacer } from "@/components/customer/booking/ActionBar";
 import { CancelSheet, cancelOutcome } from "@/components/customer/tracker/CancelSheet";
+import { EntryNotesCard } from "@/components/customer/tracker/EntryNotesCard";
 
 const FLASH_MS = 3500;
 
@@ -152,24 +153,24 @@ export default function JobTrackerPage() {
     [id, loadJobSoon, loadRoomsSoon, loadPhotosSoon, flashRooms],
   );
 
-  // Crew name (profiles are readable by any signed-in user).
+  // Crew name via job_people (other users' profile rows aren't readable). Falls back to "Your crew".
   const crewId = job?.crew_id ?? null;
   useEffect(() => {
-    if (!crewId) {
+    if (!crewId || !id) {
       setCrewName(null);
       return;
     }
     let alive = true;
     supabase()
-      .from("profiles")
-      .select("full_name")
-      .eq("id", crewId)
-      .maybeSingle()
-      .then(({ data }) => alive && setCrewName((data as { full_name: string } | null)?.full_name || "Your crew"));
+      .rpc("job_people", { p_job_id: id })
+      .then(({ data }) => {
+        const people = Array.isArray(data) ? (data as { id: string; full_name: string | null }[]) : [];
+        if (alive) setCrewName(people.find((p) => p.id === crewId)?.full_name || "Your crew");
+      });
     return () => {
       alive = false;
     };
-  }, [crewId]);
+  }, [crewId, id]);
 
   // Baseline rooms for "Compare to baseline" (any later clean of a home with a locked baseline).
   const baselineId = profile?.baseline_job_id ?? null;
@@ -357,6 +358,8 @@ export default function JobTrackerPage() {
           )}
         </div>
       </Card>
+
+      {!cancelled && <EntryNotesCard jobId={job.id} status={job.status} />}
 
       {/* Room feed (the walk-through panel covers it while reviewing) */}
       {!review && (

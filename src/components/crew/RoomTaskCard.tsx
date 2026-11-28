@@ -10,6 +10,7 @@ import { errMsg } from "@/lib/format";
 import type { Checkpoint, JobPhoto, JobRoom } from "@/lib/types";
 import { addJobPhoto, updateCheckpoints, updateRoom } from "./crewActions";
 import { checkpointsDone } from "./crewData";
+import { PhotoImg } from "@/components/ui/PhotoImg";
 
 export type RoomPatch = Partial<Pick<JobRoom, "crew_before_photo_url" | "crew_after_photo_url" | "is_completed" | "checkpoints">>;
 
@@ -108,8 +109,7 @@ export function RoomTaskCard({
       <button onClick={onToggle} className="flex w-full items-center gap-3 px-3.5 py-3 text-left" aria-expanded={open}>
         <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-surface-2">
           {(room.crew_after_photo_url || room.crew_before_photo_url || room.customer_photo_url) && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <PhotoImg
               src={(room.crew_after_photo_url || room.crew_before_photo_url || room.customer_photo_url)!}
               alt=""
               className="h-full w-full object-cover"

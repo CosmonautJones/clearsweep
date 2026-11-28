@@ -7,6 +7,7 @@ import { StageBadge } from "@/components/ui/Stage";
 import { CONDITION_LABEL, TIER_LABEL, money, windowLabel } from "@/lib/format";
 import type { Job, JobRoom } from "@/lib/types";
 import { areaOf, bedBath, firstName, hoursLabel, payoutOf, sqftLabel, travelShareOf } from "./crewData";
+import { PhotoImg } from "@/components/ui/PhotoImg";
 
 export interface RadarJob extends Job {
   rooms: JobRoom[];
@@ -141,8 +142,7 @@ export function RadarJobCard({
             {photos.map((r) => (
               <button key={r.id} type="button" onClick={onDetails} className="w-24 shrink-0 text-left">
                 <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-surface-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={r.customer_photo_url!} alt={r.room_name} loading="lazy" className="h-full w-full object-cover" />
+                  <PhotoImg src={r.customer_photo_url!} alt={r.room_name} loading="lazy" className="h-full w-full object-cover" />
                   <StageBadge stage="customer" className="absolute bottom-1 left-1 px-1 py-0 text-[8px]" />
                 </div>
                 <div className="mt-1 truncate text-[11px] font-semibold text-ink-2">{r.room_name}</div>

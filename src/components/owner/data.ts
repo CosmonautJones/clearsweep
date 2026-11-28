@@ -37,6 +37,8 @@ export function normalizeRateCard(r: Record<string, unknown>): RateCard {
     cleaner_pay_pct: num(r.cleaner_pay_pct),
     auto_approve_hours: num(r.auto_approve_hours),
     updated_at: String(r.updated_at ?? ""),
+    // Only on databases with the service-area rule; the form hides the field without it.
+    ...(r.max_service_miles == null ? {} : { max_service_miles: num(r.max_service_miles) }),
   };
 }
 

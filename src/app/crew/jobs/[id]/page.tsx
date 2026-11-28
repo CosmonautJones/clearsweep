@@ -11,6 +11,7 @@ import { StagedPhoto } from "@/components/ui/Stage";
 import { ChatButton } from "@/components/chat/ChatDrawer";
 import { ScopeAdjustmentButton } from "@/components/scope/Scope";
 import { ActiveJobHeader } from "@/components/crew/ActiveJobHeader";
+import { EntryNotes } from "@/components/crew/EntryNotes";
 import { RoomTaskCard, type RoomPatch } from "@/components/crew/RoomTaskCard";
 import { CompletedPayout, PendingReviewCard, SubmitSheet, type PayoutData } from "@/components/crew/PayoutSummary";
 import { BottomBar, BottomBarSpacer, Toast } from "@/components/crew/CrewUI";
@@ -32,6 +33,7 @@ import { useRealtime } from "@/lib/realtime";
 import { duration, errMsg, money } from "@/lib/format";
 import type { Job, JobPhoto, JobRoom, JobStatus, ScopeAdjustment } from "@/lib/types";
 import { num } from "@/lib/types";
+import { IS_DEMO } from "@/lib/mode";
 
 type RtTable = Parameters<typeof useRealtime>[0][number]["table"];
 // job_photos is in the realtime publication; cast in case the shared Table union hasn't caught up.
@@ -286,6 +288,7 @@ export default function CrewJobPage() {
       </Link>
 
       <ActiveJobHeader job={job} customerName={customerName} roomCount={rooms.length} />
+      <EntryNotes jobId={job.id} status={job.status} />
 
       {pending && (
         <div className="mt-3 flex gap-3 rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 text-orange-900">
@@ -480,7 +483,7 @@ export default function CrewJobPage() {
                 {doneRooms}/{rooms.length} rooms{cpTotal > 0 ? ` · ${cpDone}/${cpTotal} checks` : ""}
               </span>
             </span>
-            {canUpload && (
+            {canUpload && IS_DEMO && (
               <button
                 type="button"
                 onClick={fastVerify}

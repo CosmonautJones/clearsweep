@@ -8,6 +8,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { CompareSlider, StageBadge, StagedPhoto, type PhotoStage } from "@/components/ui/Stage";
 import type { JobPhoto, JobRoom } from "@/lib/types";
 import { checkpointProgress, roomKey } from "../data";
+import { PhotoImg } from "@/components/ui/PhotoImg";
 
 export type Viewer = { src: string; title: string } | null;
 
@@ -18,8 +19,7 @@ export function PhotoViewer({ viewer, onClose }: { viewer: Viewer; onClose: () =
   return (
     <Sheet open={!!viewer} onClose={onClose} title={viewer?.title}>
       {viewer && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={viewer.src} alt={viewer.title} className="max-h-[75dvh] w-full rounded-2xl bg-surface-2 object-contain" />
+        <PhotoImg src={viewer.src} alt={viewer.title} className="max-h-[75dvh] min-h-40 w-full rounded-2xl bg-surface-2 object-contain" />
       )}
     </Sheet>
   );
@@ -51,8 +51,7 @@ export function DetailStrip({
           className="w-[76px] shrink-0 text-left"
         >
           <span className="relative block h-14 w-full overflow-hidden rounded-lg bg-surface-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={p.url} alt={p.checkpoint ?? "Detail"} className="h-full w-full object-cover" loading="lazy" />
+            <PhotoImg src={p.url} alt={p.checkpoint ?? "Detail"} className="h-full w-full object-cover" loading="lazy" />
             <StageBadge stage={p.stage as PhotoStage} className="absolute bottom-1 left-1 px-1 py-0 text-[8px]" />
           </span>
           <span className="mt-0.5 line-clamp-1 block text-[10px] font-semibold text-ink-3">{p.checkpoint ?? "Detail"}</span>

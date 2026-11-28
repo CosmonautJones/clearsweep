@@ -21,6 +21,8 @@ interface FieldDef {
 const FLOORS = Object.keys(FLOORING_LABEL) as (keyof typeof FLOORING_LABEL)[];
 const CONDS = Object.keys(CONDITION_LABEL) as (keyof typeof CONDITION_LABEL)[];
 
+const SERVICE_LIMIT = "max_service_miles";
+
 export const RATE_GROUPS: { title: string; blurb?: string; fields: FieldDef[] }[] = [
   {
     title: "Base deep clean",
@@ -68,6 +70,7 @@ export const RATE_GROUPS: { title: string; blurb?: string; fields: FieldDef[] }[
       { key: "travel_free_miles", label: "Free radius (default)", kind: "miles" },
       { key: "travel_per_mile", label: "Fee per mile beyond", kind: "money" },
       { key: "travel_cleaner_share", label: "Cleaner's share of travel", kind: "pct" },
+      { key: SERVICE_LIMIT, label: "Service area limit (miles)", kind: "miles", hint: "Farthest home you'll take, from the nearest hub" },
     ],
   },
   {
@@ -86,7 +89,6 @@ export const RATE_GROUPS: { title: string; blurb?: string; fields: FieldDef[] }[
   },
 ];
 
-const ALL_FIELDS = RATE_GROUPS.flatMap((g) => g.fields);
 const INT_KEYS = new Set(["base_sqft", "base_bedrooms", "base_bathrooms", "sqft_per_labor_hour", "cancel_free_hours", "rush_hours", "auto_approve_hours"]);
 
 function getVal(rate: RateCard, key: string): number {
@@ -113,13 +115,17 @@ const AFFIX: Record<Kind, { prefix?: string; suffix?: string; step: number }> = 
   sqft: { suffix: "sq ft", step: 50 },
 };
 
-function draftFrom(rate: RateCard) {
-  return Object.fromEntries(ALL_FIELDS.map((f) => [f.key, toInput(getVal(rate, f.key), f.kind)]));
+function draftFrom(rate: RateCard, fields: FieldDef[]) {
+  return Object.fromEntries(fields.map((f) => [f.key, toInput(getVal(rate, f.key), f.kind)]));
 }
 
 /** Keep an edit tied to the version the owner started with. */
 export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSaved: () => Promise<void>; onDirty: (d: boolean) => void }) {
-  const base = useMemo(() => draftFrom(rate), [rate]);
+  // The service-area limit only exists once the database has the column: hidden (and not sent) before that.
+  const hasLimit = rate.max_service_miles != null;
+  const groups = useMemo(() => RATE_GROUPS.map((g) => ({ ...g, fields: g.fields.filter((f) => f.key !== SERVICE_LIMIT || hasLimit) })), [hasLimit]);
+  const ALL_FIELDS = useMemo(() => groups.flatMap((g) => g.fields), [groups]);
+  const base = useMemo(() => draftFrom(rate, ALL_FIELDS), [rate, ALL_FIELDS]);
   const [edit, setEdit] = useState<{ original: typeof base; values: typeof base; version: string } | null>(null);
   const draft = edit?.values ?? base;
   const original = edit?.original ?? base;
@@ -143,6 +149,7 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
       if (!Number.isFinite(v) || v < 0) return true;
       if (f.kind === "mult" && v <= 0) return true;
       if (f.key === "sqft_per_labor_hour" && v <= 0) return true;
+      if (f.key === SERVICE_LIMIT && (v < 1 || v > 500)) return true;
       if (f.kind === "pct" && (f.key === "deposit_pct" || f.key === "cleaner_pay_pct" || f.key === "travel_cleaner_share") && v > 1) return true;
       return false;
     }).map((f) => f.key),
@@ -181,7 +188,7 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
 
   return (
     <div className="space-y-3">
-      {RATE_GROUPS.map((g) => (
+      {groups.map((g) => (
         <Panel key={g.title} title={g.title}>
           {g.blurb && <p className="-mt-2 mb-3 text-xs text-ink-3">{g.blurb}</p>}
           <div className="grid grid-cols-2 gap-3">

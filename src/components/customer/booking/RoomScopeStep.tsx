@@ -8,11 +8,13 @@ import { StageBadge } from "@/components/ui/Stage";
 import { PhotoCapture } from "@/components/PhotoCapture";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { demoRoomImage } from "@/lib/demoPhotos";
+import { IS_DEMO } from "@/lib/mode";
 import { uploadPhoto } from "@/lib/photos";
 import { errMsg } from "@/lib/format";
 import type { RoomDraft, RoomType } from "@/lib/types";
 import { QUICK_ROOMS, ROOM_CHECKPOINTS, ROOM_TYPE_LABEL, guessRoomType, uniqueRoomName } from "../rooms";
 import { FieldLabel, Notice } from "./Controls";
+import { PhotoImg } from "@/components/ui/PhotoImg";
 
 export const MAX_ROOMS = 20;
 
@@ -95,7 +97,7 @@ export function RoomScopeStep({
     <div className="space-y-5">
       <div>
         <h2 className="text-xl font-extrabold">Show us each room</h2>
-        <p className="text-sm text-ink-2">Use a sample photo or upload an overview for each room. Demo uploads have public links.</p>
+        <p className="text-sm text-ink-2">{IS_DEMO ? "Use a sample photo or upload an overview for each room." : "Upload an overview photo of each room."} Your photos are private: only you and the BrightClean team can see them.</p>
       </div>
 
       <Notice tone="sky">
@@ -103,7 +105,7 @@ export function RoomScopeStep({
         accept, so the price is accurate and nobody gets surprised on arrival.
       </Notice>
 
-      {rooms.some(room => !room.customer_photo_url) && (
+      {IS_DEMO && rooms.some(room => !room.customer_photo_url) && (
         <button type="button" className="min-h-11 rounded-full bg-brand-soft px-4 text-sm font-bold text-brand-dark"
           onClick={() => onRooms(current => current.map(room => room.customer_photo_url ? room : {
             ...room, customer_photo_url: demoRoomImage(room.room_type, "dirty"),
@@ -280,12 +282,15 @@ export function RoomScopeStep({
         <textarea
           value={layoutNotes}
           onChange={(e) => onLayoutNotes(e.target.value)}
-          placeholder="Entry instructions, pets, parking, lockbox code…"
+          placeholder="Parking, stairs, rooms to skip, where supplies are kept…"
           aria-label="Home layout notes"
           rows={3}
           maxLength={500}
           className="w-full resize-none rounded-2xl border border-line bg-white px-3 py-2.5 text-sm outline-none focus:border-brand"
         />
+        <p className="mt-1 text-xs text-ink-3">
+          Crews see these before they accept. Keep door and lockbox codes in Entry instructions on the first step.
+        </p>
       </div>
     </div>
   );
@@ -335,8 +340,7 @@ function DetailShotTile({
           )}
         >
           {value ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={value} alt={label} className="h-full w-full object-cover" />
+            <PhotoImg src={value} alt={label} className="h-full w-full object-cover" />
           ) : busy ? (
             <Loader2 className="h-5 w-5 animate-spin text-brand" />
           ) : (

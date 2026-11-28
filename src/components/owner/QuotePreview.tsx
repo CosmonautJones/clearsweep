@@ -7,15 +7,15 @@ import { ErrorNote, Spinner } from "@/components/ui";
 import { Chips, NumField, Panel, Toggle } from "./OwnerUI";
 import { supabase } from "@/lib/supabase";
 import { CONDITION_LABEL, duration, errMsg, FLOORING_LABEL, money, TIER_LABEL } from "@/lib/format";
-import { demoGeocode } from "@/lib/geo";
 import { num } from "@/lib/types";
 import type { BookingType, Condition, Flooring, PlanId, Quote, ServiceTier } from "@/lib/types";
 
 const PRESETS = [
-  { id: "hub", label: "At the hub · Ypsilanti", address: "410 E Cross St, Ypsilanti, MI" },
-  { id: "ypsi", label: "Downtown Ypsi", address: "215 N Huron St, Ypsilanti, MI" },
-  { id: "a2", label: "Ann Arbor", address: "1020 Packard St, Ann Arbor, MI" },
-  { id: "brighton", label: "Brighton", address: "118 W Main St, Brighton, MI" },
+  // Fixed sample homes (410 E Cross St, 215 N Huron St, 1020 Packard St, 118 W Main St).
+  { id: "hub", label: "At the hub · Ypsilanti", lat: 42.2459, lng: -83.6087 },
+  { id: "ypsi", label: "Downtown Ypsi", lat: 42.2437, lng: -83.6143 },
+  { id: "a2", label: "Ann Arbor", lat: 42.2689, lng: -83.7362 },
+  { id: "brighton", label: "Brighton", lat: 42.5295, lng: -83.7802 },
 ] as const;
 type PresetId = (typeof PRESETS)[number]["id"];
 
@@ -75,7 +75,7 @@ export function QuotePreview({ dirty, version }: { dirty: boolean; version: stri
     const id = ++seq.current;
     const t = setTimeout(async () => {
       setLoading(true);
-      const [lat, lng] = demoGeocode(PRESETS.find((p) => p.id === where)!.address);
+      const { lat, lng } = PRESETS.find((p) => p.id === where)!;
       const when = new Date(Date.now() + (rush ? 6 : 72) * 3600_000).toISOString();
       const { data, error: e } = await supabase().rpc("quote_job", {
         p_booking_type: kind,
@@ -169,6 +169,12 @@ export function QuotePreview({ dirty, version }: { dirty: boolean; version: stri
 
       <div className="mt-4">
         <ErrorNote>{error}</ErrorNote>
+        {quote?.serviceable === false && (
+          <p className="mb-2 flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+            <AlertTriangle className="h-4 w-4 shrink-0" /> Outside the service area
+            {quote.max_service_miles != null ? ` (limit ${num(quote.max_service_miles)} mi)` : ""}: customers here can&apos;t book.
+          </p>
+        )}
         {quote && (
           <div className={clsx("overflow-hidden rounded-2xl border border-line transition", loading && "opacity-60")}>
             <ul className="divide-y divide-line">
