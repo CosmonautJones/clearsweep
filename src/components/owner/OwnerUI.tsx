@@ -129,6 +129,7 @@ export function NumField({
           min={0}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          aria-invalid={invalid || undefined}
           className="w-full min-w-0 bg-transparent text-[15px] font-bold tabular-nums outline-none"
         />
         {suffix && <span className="shrink-0 whitespace-nowrap pl-1 text-sm text-ink-3">{suffix}</span>}

@@ -87,6 +87,8 @@ export function RadarJobCard({
     <div
       ref={cardRef}
       data-job-id={job.id}
+      role="group"
+      aria-label={`Offer: ${firstName(job.customerName) || "Customer"} · ${areaOf(job.address)} · ${money(payoutOf(job))}`}
       onClick={onSelect}
       className={clsx(
         "w-[calc(100%-2.5rem)] shrink-0 snap-center cursor-pointer rounded-3xl border bg-white p-4 shadow-card transition",

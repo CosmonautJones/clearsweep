@@ -36,6 +36,11 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
     setNotice(null);
   }, [job.id]);
 
+  // A status line describes the last action only: opening the next action clears it.
+  useEffect(() => {
+    if (open) setNotice(null);
+  }, [open]);
+
   const done = (message: string) => {
     setOpen(null);
     setNotice(message);
