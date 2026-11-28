@@ -1,5 +1,7 @@
 import type { BookingType, JobStatus, ServiceTier } from "./types";
 
+import { SERVICE_ZONE } from "./schedule";
+
 export const money = (n: number) =>
   n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: n % 1 ? 2 : 0 });
 
@@ -12,9 +14,9 @@ export const duration = (mins: number) => {
 
 export function windowLabel(start: string, end?: string | null) {
   const s = new Date(start);
-  const day = s.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-  const t = (d: Date) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return end ? `${day} · ${t(s)}–${t(new Date(end))}` : `${day} · ${t(s)}`;
+  const day = s.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: SERVICE_ZONE });
+  const t = (d: Date) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: SERVICE_ZONE });
+  return end ? `${day} · ${t(s)}–${t(new Date(end))} ET` : `${day} · ${t(s)} ET`;
 }
 
 export function timeAgo(iso: string) {

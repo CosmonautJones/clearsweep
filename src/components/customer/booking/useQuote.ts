@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { errMsg } from "@/lib/format";
 import { num, type BookingType, type Condition, type Flooring, type PlanId, type Quote, type ServiceTier } from "@/lib/types";
@@ -50,37 +50,29 @@ export function normalizeQuote(q: Quote): Quote {
 
 /**
  * Live server quote (rpc quote_job), debounced. Pass null to skip.
- * Keeps the last good quote on screen while a new one loads; stale responses are dropped.
+ * Only exposes a quote for the current inputs.
  */
 export function useQuote(input: QuoteInput | null, delay = 300) {
-  const [quote, setQuote] = useState<Quote | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const seq = useRef(0);
+  const [result, setResult] = useState<{ key: string; revision: number; quote?: Quote; error?: string } | null>(null);
+  const [revision, setRevision] = useState(0);
   const key = input ? JSON.stringify(input) : null;
-
   useEffect(() => {
-    if (!key) {
-      seq.current++; // drop any in-flight response
-      setQuote(null);
-      setLoading(false);
-      return;
-    }
-    const id = ++seq.current;
-    setLoading(true);
-    const t = setTimeout(async () => {
-      const { data, error: e } = await supabase().rpc("quote_job", JSON.parse(key));
-      if (id !== seq.current) return;
-      setLoading(false);
-      if (e || !data) {
-        setError(errMsg(e ?? "Couldn't price this clean"));
-        return;
+    if (!key) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const { data, error } = await supabase().rpc("quote_job", JSON.parse(key));
+        if (error || !data) throw error ?? new Error("Couldn’t price this clean");
+        if (active) setResult({ key, revision, quote: normalizeQuote(data as Quote) });
+      } catch (error) {
+        if (active) setResult({ key, revision, error: errMsg(error) });
       }
-      setError(null);
-      setQuote(normalizeQuote(data as Quote));
     }, delay);
-    return () => clearTimeout(t);
-  }, [key, delay]);
-
-  return { quote, loading, error };
+    return () => { active = false; clearTimeout(timer); };
+  }, [key, revision, delay]);
+  const current = result?.key === key && result.revision === revision ? result : null;
+  return {
+    quote: current?.quote ?? null, loading: !!key && !current, error: current?.error ?? null,
+    retry: () => setRevision(n => n + 1),
+  };
 }

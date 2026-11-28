@@ -1,36 +1,36 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ClearSweep
 
-## Getting Started
+ClearSweep is BrightClean’s mobile-first home-cleaning demo. Customers book against an itemized quote and approve before-and-after photos. Crews accept nearby work and document each room. Owners manage dispatch hubs, pricing, and jobs.
 
-First, run the development server:
+## Run locally
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Use Node 22 or newer and a dedicated Supabase demo project.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+1. Install dependencies with `npm ci`.
+2. Apply the migrations in `supabase/migrations` in order. They include shared demo accounts and seeded jobs. See [database setup](supabase/README.md).
+3. Create `.env.local` at the project root with your project’s public browser credentials.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+   ```dotenv
+   NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY
+   ```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+4. Run `npm run dev` and open [localhost:3000](http://localhost:3000).
 
-## Learn More
+## Try a complete clean
 
-To learn more about Next.js, take a look at the following resources:
+Choose **Try a first clean** to enter as Sam. Book a baseline, choose an optional plan, add a room and use a sample photo. Drafts survive a reload in the same tab. After confirming the simulated deposit, the tracker includes an arrival-window calendar download.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Enter as **Cleaning Crew** in another browser profile or device. Accept Sam’s job, start it, capture room evidence or use **Fast-Verify**, and submit the walk-through. Back as Sam, approve the photos or request a touch-up. Approval records the balance and activates the selected plan. The **Business Owner** view shows the job and its pricing.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+All accounts and test payments are shared demo data. Sample photos are included for every room type. Uploaded photos have public links. Arrival windows use Michigan local time.
 
-## Deploy on Vercel
+## Verify
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- `npm test` runs the unit tests.
+- `npm run test:browser` exercises draft recovery, a lost checkout response and calendar export. Start the app on port 3000 with a local, migrated Supabase demo instance first. Install Chromium once with `npx playwright install chromium`. The test resets the local demo accounts.
+- `npm run lint` checks the codebase.
+- `npm run build` type-checks and builds the production app.
+- `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/booking-workflow.sql` tests checkout retries, quote changes, walkthroughs, plan activation, refunds and reset isolation on a migrated disposable database. The test rolls back its changes.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Apply the two November 28 migrations before deploying the v0.3 frontend. They add the confirmed-booking and cancellation RPCs and the first-time customer account.

@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
-import { CheckCircle2, CreditCard, Lock, Receipt, ShieldCheck } from "lucide-react";
-import { useAuth } from "@/components/providers/AuthProvider";
+import { CheckCircle2, CreditCard, Lock, Receipt } from "lucide-react";
 import { Button, ErrorNote, Spinner } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { supabase } from "@/lib/supabase";
@@ -13,14 +12,6 @@ import { num } from "@/lib/types";
 import type { Payment } from "@/lib/types";
 
 export interface CheckoutLine { label: string; amount: number; muted?: boolean }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const digits = (s: string) => s.replace(/\D/g, "");
-const fmtCard = (s: string) => digits(s).slice(0, 19).replace(/(\d{4})(?=\d)/g, "$1 ");
-const fmtExp = (s: string) => {
-  const d = digits(s).slice(0, 4);
-  return d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d;
-};
 
 function TestBadge() {
   return (
@@ -49,12 +40,7 @@ export function SimulatedCheckout({
   confirmLabel?: string;
   onConfirm: (cardLast4: string) => Promise<void>;
 }) {
-  const { profile } = useAuth();
   const [stage, setStage] = useState<"form" | "processing" | "success">("form");
-  const [card, setCard] = useState("4242 4242 4242 4242");
-  const [exp, setExp] = useState("12/29");
-  const [cvc, setCvc] = useState("123");
-  const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   // Fresh form each time the sheet opens.
@@ -62,27 +48,14 @@ export function SimulatedCheckout({
     if (!open) return;
     setStage("form");
     setError(null);
-    setName((n) => n || profile?.full_name || "");
-  }, [open, profile?.full_name]);
+  }, [open]);
 
   const free = total <= 0;
-  const cardDigits = digits(card);
-  const valid =
-    cardDigits.length >= 13 &&
-    /^(0[1-9]|1[0-2])\/\d{2}$/.test(exp) &&
-    /^\d{3,4}$/.test(cvc) &&
-    name.trim().length > 0;
-
   const pay = async () => {
-    if (!valid) {
-      setError("Check the card details");
-      return;
-    }
     setError(null);
     setStage("processing");
     try {
-      await sleep(1200);
-      await onConfirm(cardDigits.slice(-4));
+      await onConfirm("4242");
       setStage("success");
     } catch (e) {
       setError(errMsg(e));
@@ -112,7 +85,7 @@ export function SimulatedCheckout({
           </Button>
         ) : (
           <div className="space-y-2">
-            <Button size="lg" full loading={stage === "processing"} disabled={!valid} onClick={pay}>
+            <Button size="lg" full loading={stage === "processing"} onClick={pay}>
               {stage === "processing" ? "Processing…" : label}
             </Button>
             <p className="flex items-center justify-center gap-1 text-[11px] text-ink-3">
@@ -135,7 +108,7 @@ export function SimulatedCheckout({
           </p>
           {!free && (
             <p className="rounded-full bg-surface-2 px-3 py-1 text-xs font-semibold text-ink-2">
-              {money(total)} paid · Test Visa •••• {cardDigits.slice(-4)}
+              {money(total)} paid · Test Visa •••• 4242
             </p>
           )}
         </div>
@@ -159,65 +132,17 @@ export function SimulatedCheckout({
             </div>
           </div>
 
-          {/* Card */}
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <p className="text-xs font-bold uppercase tracking-wider text-ink-3">
-                {free ? "Card on file (not charged)" : "Pay with card"}
-              </p>
-              <span className="flex items-center gap-1 text-[11px] font-semibold text-brand-dark">
-                <ShieldCheck className="h-3.5 w-3.5" /> Secure
-              </span>
-            </div>
-            <div className="overflow-hidden rounded-2xl border border-line bg-white focus-within:border-brand">
-              <div className="flex items-center gap-2 border-b border-line px-3">
-                <CreditCard className="h-5 w-5 shrink-0 text-ink-3" />
-                <input
-                  aria-label="Card number"
-                  inputMode="numeric"
-                  autoComplete="cc-number"
-                  value={card}
-                  onChange={(e) => setCard(fmtCard(e.target.value))}
-                  className="h-12 min-w-0 flex-1 bg-transparent text-[16px] font-semibold tracking-wide outline-none"
-                />
-                <span className="rounded bg-[#1a1f71] px-1.5 py-0.5 text-[10px] font-extrabold italic text-white">VISA</span>
+          {free ? (
+            <p className="text-sm text-ink-2">Nothing is due today.</p>
+          ) : (
+            <div className="flex items-center gap-3 rounded-xl bg-surface-2 px-4 py-3">
+              <CreditCard className="h-5 w-5 text-ink-3" />
+              <div>
+                <p className="text-sm font-bold">Demo Visa ···· 4242</p>
+                <p className="text-xs text-ink-3">This booking uses a simulated payment.</p>
               </div>
-              <div className="flex divide-x divide-line border-b border-line">
-                <input
-                  aria-label="Expiry (MM/YY)"
-                  inputMode="numeric"
-                  autoComplete="cc-exp"
-                  placeholder="MM/YY"
-                  value={exp}
-                  onChange={(e) => setExp(fmtExp(e.target.value))}
-                  className="h-12 w-1/2 bg-transparent px-3 text-[16px] outline-none"
-                />
-                <input
-                  aria-label="CVC"
-                  inputMode="numeric"
-                  autoComplete="cc-csc"
-                  placeholder="CVC"
-                  value={cvc}
-                  onChange={(e) => setCvc(digits(e.target.value).slice(0, 4))}
-                  className="h-12 w-1/2 bg-transparent px-3 text-[16px] outline-none"
-                />
-              </div>
-              <input
-                aria-label="Name on card"
-                autoComplete="cc-name"
-                placeholder="Name on card"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="h-12 w-full bg-transparent px-3 text-[16px] outline-none"
-              />
             </div>
-            <p className="mt-1.5 text-[11px] text-ink-3">
-              Test card prefilled.{" "}
-              {free
-                ? "Saved for any balance after the walk-through."
-                : "Only the deposit is charged now. Cancel 48 h+ ahead for a full deposit refund."}
-            </p>
-          </div>
+          )}
 
           <ErrorNote>{error}</ErrorNote>
         </div>
@@ -227,7 +152,7 @@ export function SimulatedCheckout({
 }
 
 const KIND_LABEL: Record<Payment["kind"], string> = {
-  deposit: "Deposit (50%)",
+  deposit: "Booking deposit",
   balance: "Balance after walk-through",
   refund: "Deposit refunded",
   forfeit: "Deposit kept (late cancellation)",
@@ -313,10 +238,13 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
         </p>
         <TestBadge />
       </div>
+      <ErrorNote>{error}</ErrorNote>
       {loading ? (
         <div className="flex justify-center py-4">
           <Spinner className="h-5 w-5" />
         </div>
+      ) : error && !items.length ? (
+        <Button variant="secondary" onClick={load}>Retry receipt</Button>
       ) : items.length === 0 ? (
         <p className="px-4 pb-4 text-sm text-ink-3">{error ?? "No payments yet."}</p>
       ) : (
@@ -347,7 +275,6 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
             <span className="text-sm font-bold">{footLabel}</span>
             <span className="text-lg font-extrabold tabular-nums">{money(totalPaid)}</span>
           </div>
-          <ErrorNote>{error}</ErrorNote>
         </>
       )}
     </div>

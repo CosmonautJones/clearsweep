@@ -117,10 +117,13 @@ function draftFrom(rate: RateCard) {
   return Object.fromEntries(ALL_FIELDS.map((f) => [f.key, toInput(getVal(rate, f.key), f.kind)]));
 }
 
-/** Owner-editable rate card. Saves via rpc('update_rate_card', {p}); reports dirty state up for the preview. */
-export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSaved: () => void; onDirty: (d: boolean) => void }) {
+/** Keep an edit tied to the version the owner started with. */
+export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSaved: () => Promise<void>; onDirty: (d: boolean) => void }) {
   const base = useMemo(() => draftFrom(rate), [rate]);
-  const [draft, setDraft] = useState<Record<string, string>>(base);
+  const [edit, setEdit] = useState<{ original: typeof base; values: typeof base; version: string } | null>(null);
+  const draft = edit?.values ?? base;
+  const original = edit?.original ?? base;
+  const stale = !!edit && edit.version !== rate.updated_at;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -129,13 +132,9 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
   // Compare parsed numbers so "450" vs "450.0" isn't a change.
   const dirtyKeys = ALL_FIELDS.filter((f) => {
     const d = fromInput(draft[f.key] ?? "", f.kind, f.key);
-    return !(d === fromInput(base[f.key], f.kind, f.key));
+    return !(d === fromInput(original[f.key], f.kind, f.key));
   }).map((f) => f.key);
   const dirty = dirtyKeys.length > 0;
-  useEffect(() => {
-    if (!dirty) setDraft(base);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base]);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
   const invalid = new Set(
@@ -150,6 +149,7 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
   );
 
   const save = async () => {
+    if (!edit || stale) return;
     if (invalid.size) {
       setError("Fix the highlighted fields first");
       return;
@@ -164,10 +164,14 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
       else p[a] = v;
     }
     try {
-      const { error: e } = await supabase().rpc("update_rate_card", { p });
-      if (e) throw e;
+      const { error: e } = await supabase().rpc("save_rate_card", { p, p_expected_updated_at: edit.version });
+      if (e) {
+        if (e.code === "CS003") await onSaved();
+        throw e;
+      }
+      await onSaved();
+      setEdit(null);
       setSavedAt(Date.now());
-      onSaved();
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -187,7 +191,14 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
                 label={f.label}
                 hint={f.hint}
                 value={draft[f.key] ?? ""}
-                onChange={(v) => setDraft((d) => ({ ...d, [f.key]: v }))}
+                onChange={(v) => {
+                  if (saving) return;
+                  setEdit(current => ({
+                    original: current?.original ?? base,
+                    version: current?.version ?? rate.updated_at,
+                    values: { ...(current?.values ?? base), [f.key]: v },
+                  }));
+                }}
                 prefix={AFFIX[f.kind].prefix}
                 suffix={AFFIX[f.kind].suffix}
                 step={AFFIX[f.kind].step}
@@ -199,10 +210,10 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
         </Panel>
       ))}
 
-      {dirty || saving || error ? (
+      {dirty || stale || saving || error ? (
         // Only pinned while there is something to save, so it never sits over the fields otherwise.
         <div className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[400] rounded-2xl border border-line bg-white/95 p-2.5 shadow-2xl backdrop-blur">
-          <ErrorNote>{error}</ErrorNote>
+          <ErrorNote>{stale ? "Another session updated the rates. Use the latest rates to review and reapply your edits." : error}</ErrorNote>
           <div className={clsx("flex items-center gap-2", error && "mt-2")}>
             <p className="min-w-0 flex-1 truncate text-xs font-semibold text-ink-2">
               {dirty ? (
@@ -217,14 +228,14 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
               variant="secondary"
               size="sm"
               className="shrink-0 max-[379px]:px-3"
-              disabled={!dirty || saving}
-              onClick={() => setDraft(base)}
-              aria-label="Undo changes"
+              disabled={(!dirty && !stale) || saving}
+              onClick={() => { setEdit(null); setError(null); }}
+              aria-label={stale ? "Use latest rates" : "Undo changes"}
             >
               <RotateCcw className="h-4 w-4" />
-              <span className="max-[379px]:hidden">Undo</span>
+              <span className={stale ? "" : "max-[379px]:hidden"}>{stale ? "Use latest" : "Undo"}</span>
             </Button>
-            <Button size="sm" className="shrink-0 whitespace-nowrap" loading={saving} disabled={!dirty} onClick={save}>
+            <Button size="sm" className="shrink-0 whitespace-nowrap" loading={saving} disabled={!dirty || stale || !!invalid.size} onClick={save}>
               <Save className="h-4 w-4" /> Save rates
             </Button>
           </div>

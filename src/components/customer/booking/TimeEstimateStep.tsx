@@ -7,37 +7,7 @@ import { BOOKING_LABEL, TIER_LABEL, money, pct } from "@/lib/format";
 import type { BookingType, Quote } from "@/lib/types";
 import { FieldLabel } from "./Controls";
 
-export const TIME_WINDOWS = [
-  { key: "morning", label: "Morning", range: "8–11 AM", start: 8, end: 11 },
-  { key: "midday", label: "Midday", range: "11 AM–2 PM", start: 11, end: 14 },
-  { key: "afternoon", label: "Afternoon", range: "2–5 PM", start: 14, end: 17 },
-  { key: "evening", label: "Evening", range: "5–8 PM", start: 17, end: 20 },
-] as const;
-export type WindowKey = (typeof TIME_WINDOWS)[number]["key"];
-type Win = (typeof TIME_WINDOWS)[number];
-
-/** Local-midnight Date for each of the next `n` days (today first). */
-export function nextDays(n = 14, now = new Date()): Date[] {
-  return Array.from({ length: n }, (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + i));
-}
-
-export const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-
-/** A window is bookable if it hasn't started yet. */
-export function windowAvailable(day: Date, w: Win, now = new Date()) {
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), w.start).getTime() > now.getTime();
-}
-
-export function firstOpenWindow(day: Date): WindowKey | null {
-  return TIME_WINDOWS.find((w) => windowAvailable(day, w))?.key ?? null;
-}
-
-export function windowISO(day: Date, key: WindowKey) {
-  const w = TIME_WINDOWS.find((t) => t.key === key)!;
-  const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), w.start);
-  const end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), w.end);
-  return { start: start.toISOString(), end: end.toISOString() };
-}
+import { dayKey, TIME_WINDOWS, windowAvailable, type WindowKey } from "@/lib/schedule";
 
 export function TimeEstimateStep({
   days,
@@ -98,7 +68,7 @@ export function TimeEstimateStep({
       </div>
 
       <div>
-        <FieldLabel>Arrival window</FieldLabel>
+        <FieldLabel hint="Eastern time">Arrival window</FieldLabel>
         <div className="grid grid-cols-2 gap-2">
           {TIME_WINDOWS.map((w) => {
             const ok = day ? windowAvailable(day, w) : false;

@@ -47,7 +47,7 @@ export function useNow(ms = 30_000) {
 }
 
 function autoApproveLine(iso: string | null | undefined, now: number) {
-  if (!iso) return "The customer has 24 h to review. It auto-approves after that.";
+  if (!iso) return "The clean will be approved automatically when its review window ends.";
   const left = timeLeft(iso, now);
   const at = new Date(iso).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
   return left ? `Auto-approves in ${left} (${at}) if they don't respond.` : "Auto-approval is due now.";
@@ -93,7 +93,7 @@ export function SubmitSheet({
           <div className="flex gap-2 rounded-xl bg-violet-50 px-3 py-2.5 text-sm text-violet-900">
             <Hourglass className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
-              <span className="font-bold">Customer has 24 h to review</span> your before &amp; after photos room by room.{" "}
+              <span className="font-bold">Customer can now review</span> your before &amp; after photos room by room.{" "}
               {autoApproveLine(autoApproveAt, now)}
             </p>
           </div>

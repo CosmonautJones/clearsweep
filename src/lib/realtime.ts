@@ -29,7 +29,7 @@ export function useRealtime(
   cb.current = onChange;
 
   useEffect(() => {
-    if (subs.some((s) => s.filter?.includes("undefined") || s.filter?.endsWith("eq."))) return;
+    if (!subs.length || subs.some((s) => s.filter?.includes("undefined") || s.filter?.endsWith("eq."))) return;
     const sb = supabase();
     const name = `rt-${subs.map((s) => `${s.table}:${s.filter ?? "*"}`).join("|")}-${Math.random().toString(36).slice(2, 7)}`;
     let channel = sb.channel(name);

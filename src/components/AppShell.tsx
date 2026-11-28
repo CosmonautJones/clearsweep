@@ -26,7 +26,7 @@ export interface NavItem {
 /** Compact header pill: tap → small menu listing Customer · Crew · Owner (current checked). */
 function RoleSwitcher({ role }: { role: Role }) {
   const [open, setOpen] = useState(false);
-  const { switching, switchTo } = useRoleSwitch();
+  const { switching, switchTo, current } = useRoleSwitch();
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -68,7 +68,7 @@ function RoleSwitcher({ role }: { role: Role }) {
           <p className="px-3 pb-1 pt-1.5 text-[11px] font-bold uppercase tracking-wider text-ink-3">View the demo as</p>
           {ROLES.map((r) => {
             const RI = ROLE_ICON[r];
-            const on = r === role;
+            const on = r === current;
             return (
               <button
                 key={r}

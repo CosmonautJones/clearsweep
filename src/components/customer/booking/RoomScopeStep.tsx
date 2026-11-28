@@ -7,6 +7,7 @@ import { Card } from "@/components/ui";
 import { StageBadge } from "@/components/ui/Stage";
 import { PhotoCapture } from "@/components/PhotoCapture";
 import { useAuth } from "@/components/providers/AuthProvider";
+import { demoRoomImage } from "@/lib/demoPhotos";
 import { uploadPhoto } from "@/lib/photos";
 import { errMsg } from "@/lib/format";
 import type { RoomDraft, RoomType } from "@/lib/types";
@@ -94,13 +95,22 @@ export function RoomScopeStep({
     <div className="space-y-5">
       <div>
         <h2 className="text-xl font-extrabold">Show us each room</h2>
-        <p className="text-sm text-ink-2">One overview photo per room is required. Detail shots are optional.</p>
+        <p className="text-sm text-ink-2">Use a sample photo or upload an overview for each room. Demo uploads have public links.</p>
       </div>
 
       <Notice tone="sky">
         <span className="font-extrabold">Why photos?</span> Crews see the exact layout and mess level before they
         accept, so the price is accurate and nobody gets surprised on arrival.
       </Notice>
+
+      {rooms.some(room => !room.customer_photo_url) && (
+        <button type="button" className="min-h-11 rounded-full bg-brand-soft px-4 text-sm font-bold text-brand-dark"
+          onClick={() => onRooms(current => current.map(room => room.customer_photo_url ? room : {
+            ...room, customer_photo_url: demoRoomImage(room.room_type, "dirty"),
+          }))}>
+          Use sample photos for missing rooms
+        </button>
+      )}
 
       {prefilledFromBaseline && (
         <Notice tone="brand">
