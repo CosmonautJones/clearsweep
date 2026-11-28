@@ -6,23 +6,27 @@ import { CalendarClock, Flag, MapPin, UserRound } from "lucide-react";
 import { Sheet } from "@/components/ui/Sheet";
 import { ErrorNote, Pill, Spinner, StatusBadge } from "@/components/ui";
 import { StagedPhoto } from "@/components/ui/Stage";
+import { ManageClean } from "@/components/owner/ManageClean";
 import { PaymentHistory } from "@/components/checkout/SimulatedCheckout";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { BOOKING_LABEL, CONDITION_LABEL, duration, errMsg, FLOORING_LABEL, money, TIER_LABEL, windowLabel } from "@/lib/format";
 import type { Job, JobPhoto, JobRoom } from "@/lib/types";
 
-/** Owner: read-only job detail with money split, rooms, checkpoints and every photo. */
+/** Owner: job detail with the dispatch / reschedule / cancel controls, money split, rooms, checkpoints and every photo. */
 export function JobDetailSheet({
   job,
   customer,
   crew,
   onClose,
+  onChanged,
 }: {
   job: Job | null;
   customer?: string;
   crew?: string;
   onClose: () => void;
+  /** An owner action changed the job: refetch the list (realtime usually gets there first). */
+  onChanged?: () => void;
 }) {
   const jobId = job?.id ?? "";
   const [rooms, setRooms] = useState<JobRoom[] | null>(null);
@@ -102,6 +106,8 @@ export function JobDetailSheet({
           {job.cancel_reason && <p className="text-xs text-ink-3">Cancelled: “{job.cancel_reason}”</p>}
         </div>
 
+        <ManageClean job={job} customer={customer} crew={crew} onChanged={() => onChanged?.()} />
+
         {/* Money split */}
         <div className="overflow-hidden rounded-2xl border border-line">
           {job.quote?.lines?.length ? (
@@ -124,7 +130,7 @@ export function JobDetailSheet({
           </div>
         </div>
 
-        <PaymentHistory jobId={job.id} />
+        <PaymentHistory key={job.id + job.status} jobId={job.id} />
 
         {job.layout_notes && (
           <p className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-ink-2">
