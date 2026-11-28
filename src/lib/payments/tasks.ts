@@ -131,7 +131,7 @@ async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
         off_session: true,
         confirm: true,
         automatic_payment_methods: { enabled: true, allow_redirects: "never" },
-        metadata: { task: task.taskId, kind: task.kind, ...(task.jobId ? { job: task.jobId } : {}) },
+        metadata: { task_id: task.taskId, kind: task.kind, ...(task.jobId ? { job: task.jobId } : {}) },
       },
       { ...opts, idempotencyKey: task.idempotencyKey },
     );
@@ -163,7 +163,7 @@ async function refund(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
   const opts: RequestOpts = { timeout: TASK_TIMEOUT_MS, maxNetworkRetries: 0 };
   try {
     const made = await stripe.refunds.create(
-      { payment_intent: task.paymentIntentId, amount: task.amountCents, metadata: { task: task.taskId } },
+      { payment_intent: task.paymentIntentId, amount: task.amountCents, metadata: { task_id: task.taskId } },
       { ...opts, idempotencyKey: task.idempotencyKey },
     );
     if (made.status === "failed" || made.status === "canceled") return final("The refund was not accepted", made.id);

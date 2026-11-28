@@ -136,7 +136,7 @@ describe("POST /api/stripe/webhook", () => {
   it("records a balance charge the runner never got to report", async () => {
     const task = world.db.queue({ kind: "balance" });
     task.status = "processing";
-    const res = await deliver(event("payment_intent.succeeded", { id: "pi_lost", metadata: { task: task.task_id } }));
+    const res = await deliver(event("payment_intent.succeeded", { id: "pi_lost", metadata: { task_id: task.task_id } }));
     expect(res.json.result).toBe("payment_recorded");
     expect(task).toMatchObject({ status: "done", result: { ok: true, reference: "pi_lost" } });
   });

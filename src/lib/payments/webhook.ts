@@ -49,9 +49,9 @@ export async function handleStripeEvent(deps: Deps, event: ApiEvent): Promise<Ha
       if (owner.status !== "succeeded") await deps.db.markIntentResult(object.id, true, null);
       return "payment_recorded";
     }
-    if (isUuid(metadata.task)) {
+    if (isUuid(metadata.task_id)) {
       // The runner charged the card and died before telling the database: the task id on the intent says whose it is.
-      await deps.db.completeTask(metadata.task, true, object.id, null, false);
+      await deps.db.completeTask(metadata.task_id, true, object.id, null, false);
       return "payment_recorded";
     }
     return "ignored";

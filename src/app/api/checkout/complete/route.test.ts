@@ -115,6 +115,16 @@ describe("POST /api/checkout/complete", () => {
     expect([restart.status, restart.json.code]).toEqual([409, "CS006"]);
   });
 
+  it("never books a payment that was refunded outside the app", async () => {
+    const intent = await started();
+    world.stripe.confirm(intent);
+    await world.stripe.refunds.create({ payment_intent: intent, amount: 4500 }); // by hand, in the dashboard
+    const res = await complete();
+    expect([res.status, res.json.code]).toEqual([409, "CS001"]);
+    expect(world.db.count("pay_finalize_checkout")).toBe(0);
+    expect(world.db.jobs).toHaveLength(0);
+  });
+
   it("still answers CS001 when the refund could not be sent yet", async () => {
     world.stripe.confirm(await started());
     world.db.priceMoved = true;

@@ -54,7 +54,7 @@ describe("POST /api/payments/run", () => {
       off_session: true,
       confirm: true,
       automatic_payment_methods: { enabled: true, allow_redirects: "never" },
-      metadata: { task: task.task_id, kind: "balance", job: task.job_id },
+      metadata: { task_id: task.task_id, kind: "balance", job: task.job_id },
     });
     expect(charge.opts).toMatchObject({ idempotencyKey: task.idempotency_key, maxNetworkRetries: 0 });
     expect(task).toMatchObject({ status: "done", result: { ok: true, reference: expect.stringMatching(/^pi_/), error: null } });

@@ -1,6 +1,6 @@
 # Phase 3 — what the payment routes need from the database (owner: payments API engineer)
 
-Written against `phase3-db-interface.md` (DB worktree) as read on 2026-11-28. Every database call
+Written against `phase3-db-interface.md` (DB worktree) as re-read after DB commit 0515b4b. Every database call
 the routes make lives in `src/lib/payments/db.ts`; names and shapes can be changed there only.
 
 ## Used exactly as documented
@@ -36,7 +36,7 @@ Read-only. (Until it exists `complete` answers 502.)
    automatically; flag it for the owner instead.
    On a decline `p_intent_or_refund_id` is the failed PaymentIntent id when Stripe gave one.
 6. Webhook `payment_intent.succeeded` for an intent `pay_payment_by_intent` does not know but whose
-   metadata carries `task` (the runner died between Stripe and the database): the route calls
+   metadata carries `task_id` (the runner died between Stripe and the database): the route calls
    `pay_complete_payment_task(task, true, pi, null, false)`. Must be safe for a `processing` or
    finished task.
 7. Webhook `payment_intent.payment_failed` only calls `pay_mark_intent_result(pi, false, msg)` when
@@ -50,5 +50,5 @@ Read-only. (Until it exists `complete` answers 502.)
 
 ## Stripe metadata written by the routes
 - Checkout PaymentIntent / SetupIntent: `{checkout_session: <request id>, user: <uuid>}`.
-- Task PaymentIntent: `{task: <task id>, job: <job id>, kind: balance|deposit_visit}`.
+- Task PaymentIntent: `{task_id: <task id>, job: <job id>, kind: balance|deposit_visit}`; refund: `{task_id}`.
 - "Update card" SetupIntent: `{user: <uuid>, purpose: 'card_update', consent: '1'|'0'}`.
