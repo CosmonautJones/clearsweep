@@ -114,19 +114,16 @@ describe("reschedule slot math", () => {
     expect(slot.win).toBe("afternoon");
     expect(isSameSlot({ scheduled_window: start }, slot)).toBe(true);
   });
-  it("falls back to the first open slot when the job's slot has passed or is off the calendar", () => {
+  it("starts with nothing picked when the job's slot has passed or is off the picker", () => {
     const passed = initialSlot({ scheduled_window: windowISO(days[0], "morning").start }, days, now);
-    expect(dayKey(passed.day!)).toBe(dayKey(days[0]));
-    expect(passed.win).toBe("midday");
+    expect(passed).toEqual({ day: null, win: null });
     const far = initialSlot({ scheduled_window: "2027-03-01T13:00:00Z" }, days, now);
-    expect(dayKey(far.day!)).toBe(dayKey(days[0]));
+    expect(far).toEqual({ day: null, win: null });
     expect(isSameSlot({ scheduled_window: "2027-03-01T13:00:00Z" }, far)).toBe(false);
-  });
-  it("skips a day with nothing left", () => {
-    const late = new Date("2026-11-29T00:30:00Z"); // Sat 7:30 PM: every window today has started
-    const slot = initialSlot({ scheduled_window: "2020-01-01T13:00:00Z" }, nextDays(14, late), late);
-    expect(dayKey(slot.day!)).toBe("2026-11-29");
-    expect(slot.win).toBe("morning");
+    // An off-grid window (10 AM–3 PM) on a day that is on the picker is not a bookable slot either.
+    const offGrid = new Date(windowISO(days[3], "morning").start);
+    offGrid.setHours(offGrid.getHours() + 2);
+    expect(initialSlot({ scheduled_window: offGrid.toISOString() }, days, now)).toEqual({ day: null, win: null });
   });
   it("a different day or window is a change; an unfinished pick is not the same slot", () => {
     const { start } = windowISO(days[3], "afternoon");

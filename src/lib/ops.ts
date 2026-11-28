@@ -103,15 +103,15 @@ export interface Slot {
 
 /**
  * Where the reschedule picker starts: on the job's current slot when it's still bookable (so the
- * person sees what they're changing from), otherwise on the first slot that is.
+ * person sees what they're changing from), otherwise on nothing. A time nobody chose must never
+ * be one tap away from being saved.
  */
 export function initialSlot(job: Pick<Job, "scheduled_window">, days: Date[], now = new Date()): Slot {
   const key = windowKeyOf(job.scheduled_window);
   const current = days.find((d) => dayKey(d) === dayKey(new Date(job.scheduled_window)));
   const win = TIME_WINDOWS.find((w) => w.key === key);
   if (current && win && windowAvailable(current, win, now)) return { day: current, win: win.key };
-  const day = days.find((d) => firstOpenWindow(d, now)) ?? null;
-  return { day, win: day ? firstOpenWindow(day, now) : null };
+  return { day: null, win: null };
 }
 
 /** True when the picked slot is exactly the slot the job already has (nothing to save). */

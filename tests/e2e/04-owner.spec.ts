@@ -67,6 +67,21 @@ test.describe("BrightClean, the owner", () => {
     await expect(manage.getByRole("button", { name: /^Assign a cleaner/ })).toBeVisible();
   });
 
+  test("reschedule: nothing is preselected when the booked time isn't on the picker", async ({ as }) => {
+    const page = await as("owner");
+    // Maria's seeded window (10 AM–3 PM) is not one of the four arrival windows.
+    const manage = await openOwnerJob(page, "Maria Chen");
+    await manage.getByRole("button", { name: /^Reschedule/ }).click();
+    const sheet = page.getByRole("dialog", { name: "Reschedule this clean" });
+    await expect(sheet.getByRole("button", { name: "Pick a day and time" })).toBeDisabled();
+    await expect(sheet.getByText(/^New time:/)).toHaveCount(0);
+    // Picking a day alone still saves nothing.
+    await sheet.getByRole("button", { name: DAY_CHIP }).nth(8).click();
+    await expect(sheet.getByRole("button", { name: "Pick a day and time" })).toBeDisabled();
+    await sheet.getByRole("button", { name: /^Midday / }).click();
+    await expect(sheet.getByRole("button", { name: "Save new time" })).toBeEnabled();
+  });
+
   test("reschedules a clean", async ({ as }) => {
     const page = await as("owner");
     const manage = await openOwnerJob(page, "Dev Patel");
@@ -262,7 +277,9 @@ test.describe("BrightClean, the owner", () => {
     const deposit = page.getByRole("spinbutton", { name: /^Deposit at booking/ });
     const depositBefore = await deposit.inputValue();
     await deposit.fill("150");
-    await expect(save).toBeDisabled();
+    await expect(deposit).toHaveAttribute("aria-invalid", "true");
+    await save.click();
+    await expect(page.getByRole("alert").filter({ hasText: "Fix the highlighted field first: Deposit at booking" })).toBeVisible();
     await page.getByRole("button", { name: "Undo changes" }).click();
     await expect(deposit).toHaveValue(depositBefore);
 

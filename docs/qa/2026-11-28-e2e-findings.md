@@ -26,6 +26,12 @@ Screenshots are in `docs/qa/screenshots/2026-11-28-e2e/`.
 
 ## Observations
 
+**All four are fixed in v0.5.2** (after this suite's first runs, which were against v0.5.1):
+O1 the status line clears when the next action opens; O2 the reschedule picker starts empty when
+the booked time isn't bookable, and picking a day no longer picks a window for you; O3 "Save
+rates" stays enabled and names the invalid field, and invalid inputs carry `aria-invalid`; O4
+radar offer cards are labelled groups. `04-owner.spec.ts` covers O2 and O3.
+
 ### O1. Owner job sheet keeps the previous action's status line after the next action
 
 - Steps: Owner → Jobs → open an open clean → Assign a cleaner → Jordan → Cancel this clean →

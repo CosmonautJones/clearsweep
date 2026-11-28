@@ -158,7 +158,8 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
   const save = async () => {
     if (!edit || stale) return;
     if (invalid.size) {
-      setError("Fix the highlighted fields first");
+      const names = ALL_FIELDS.filter((f) => invalid.has(f.key)).map((f) => f.label);
+      setError(`Fix the highlighted ${names.length === 1 ? "field" : "fields"} first: ${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}`);
       return;
     }
     setSaving(true);
@@ -242,7 +243,7 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
               <RotateCcw className="h-4 w-4" />
               <span className={stale ? "" : "max-[379px]:hidden"}>{stale ? "Use latest" : "Undo"}</span>
             </Button>
-            <Button size="sm" className="shrink-0 whitespace-nowrap" loading={saving} disabled={!dirty || stale || !!invalid.size} onClick={save}>
+            <Button size="sm" className="shrink-0 whitespace-nowrap" loading={saving} disabled={!dirty || stale} onClick={save}>
               <Save className="h-4 w-4" /> Save rates
             </Button>
           </div>

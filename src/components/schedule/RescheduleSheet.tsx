@@ -100,7 +100,7 @@ export function RescheduleSheet({
           </Button>
         ) : (
           <Button size="lg" full loading={busy} disabled={!picked || same} onClick={save}>
-            {same ? "Pick a different time" : "Save new time"}
+            {same ? "Pick a different time" : picked ? "Save new time" : "Pick a day and time"}
           </Button>
         )
       }
@@ -131,7 +131,7 @@ export function RescheduleSheet({
             <WindowPicker
               days={days}
               day={slot.day}
-              onDay={(d) => setSlot((s) => ({ day: d, win: windowForDay(d, s.win, notBefore) }))}
+              onDay={(d) => setSlot((s) => ({ day: d, win: s.win ? windowForDay(d, s.win, notBefore) : null }))}
               win={slot.win}
               onWin={(w: WindowKey) => setSlot((s) => ({ ...s, win: w }))}
               bleed="-mx-5 px-5"
