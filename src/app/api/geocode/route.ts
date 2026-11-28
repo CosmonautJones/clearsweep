@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { demoGeocode } from "@/lib/geo";
 import { geoapifyUrl, parseGeoapify } from "@/lib/geocode/geoapify";
 import { RateLimiter } from "@/lib/geocode/rateLimit";
 import { cleanQuery, type GeocodeResult } from "@/lib/geocode/types";
+import { signLocation } from "@/lib/geocode/token";
 import { IS_LIVE } from "@/lib/mode";
+import { bearerToken, userIdFor } from "@/lib/server/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,39 +18,24 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const dailyPerUser = new RateLimiter(200, DAY_MS);
 const dailyAll = new RateLimiter(Math.max(1, Number(process.env.GEOCODE_DAILY_CAP) || 2500), DAY_MS, 4);
 
-// Verified tokens are remembered briefly so each keystroke doesn't cost a round trip to Supabase Auth.
-const TOKEN_TTL_MS = 60_000;
-const verified = new Map<string, { uid: string; until: number }>();
-
 function json(body: { results: GeocodeResult[] } | { error: string }, status = 200, headers?: Record<string, string>) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store", ...headers } });
 }
 
-async function userIdFor(token: string): Promise<string | null | "unconfigured"> {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anon) return "unconfigured";
-  const key = createHash("sha256").update(token).digest("hex");
-  const now = Date.now();
-  const hit = verified.get(key);
-  if (hit && hit.until > now) return hit.uid;
-  verified.delete(key);
-  const sb = createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
-  const { data, error } = await sb.auth.getUser(token);
-  if (error || !data.user) return null;
-  if (verified.size >= 2000) {
-    for (const [k, v] of verified) if (v.until <= now) verified.delete(k);
-    if (verified.size >= 2000) verified.clear();
-  }
-  verified.set(key, { uid: data.user.id, until: now + TOKEN_TTL_MS });
-  return data.user.id;
+/** Adds the signed location token the checkout needs. Without the signing secret results stay plain. */
+function signed(results: GeocodeResult[]): GeocodeResult[] {
+  const secret = process.env.GEOCODE_SIGNING_SECRET;
+  return secret ? results.map((r) => ({ ...r, token: signLocation(r, secret) })) : results;
 }
 
-/** GET /api/geocode?q=<text> → {results: [{label, lat, lng}]} (max 5). Signed-in users only. */
+/**
+ * GET /api/geocode?q=<text> → {results: [{label, lat, lng, token?}]} (max 5). Signed-in users only.
+ * `token` (present when GEOCODE_SIGNING_SECRET is set) is what /api/checkout/start accepts as the
+ * booking location; the demo fallback is never signed.
+ */
 export async function GET(request: Request) {
-  const auth = request.headers.get("authorization") ?? "";
-  const token = /^Bearer\s+(\S+)$/i.exec(auth)?.[1];
-  if (!token || token.length > 8192) return json({ error: "Sign in to look up addresses" }, 401);
+  const token = bearerToken(request);
+  if (!token) return json({ error: "Sign in to look up addresses" }, 401);
 
   let uid: string | null | "unconfigured";
   try {
@@ -91,7 +76,7 @@ export async function GET(request: Request) {
       console.error(`geocode: provider responded ${res.status}`);
       return json({ error: "Address lookup failed. Try again." }, 502);
     }
-    return json({ results: parseGeoapify(await res.json()) });
+    return json({ results: signed(parseGeoapify(await res.json())) });
   } catch (e) {
     const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
     console.error(`geocode: provider ${timedOut ? "timed out" : "request failed"}`);

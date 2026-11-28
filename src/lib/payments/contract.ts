@@ -30,6 +30,7 @@ export const PAYMENT_ROUTES = {
  *   (`refunded: true`). Refresh the quote and start again with a NEW `request_id`.
  * - `CS004` 409 — this customer already booked this slot (`job_id` of the earlier booking in `details`).
  * - `CS005` 409 — outside the service area.
+ * - `CS006` 409 — this checkout has ended (it failed or was refunded). Start again with a NEW `request_id`.
  * - `rejected` 409 — any other rule the database refused (message is safe to show).
  * - `unavailable` 502/503/504 — Stripe or the database could not be reached; safe to retry the same call.
  * - `server_error` 500.
@@ -46,6 +47,7 @@ export type PaymentsErrorCode =
   | "CS001"
   | "CS004"
   | "CS005"
+  | "CS006"
   | "rejected"
   | "unavailable"
   | "server_error";
@@ -138,6 +140,11 @@ export interface CardOnFile {
  */
 export interface CardRequest {
   setup_intent?: string;
+  /**
+   * First call only. Send `true` when the customer ticked the same authorisation line as at
+   * checkout; it is recorded as their consent to later charges on the new card.
+   */
+  consent?: boolean;
 }
 export interface CardSetupResponse {
   client_secret: string;

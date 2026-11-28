@@ -3,6 +3,8 @@ export interface GeocodeResult {
   label: string;
   lat: number;
   lng: number;
+  /** Signed proof of this location for /api/checkout/start (30 minutes). Absent in the demo fallback. */
+  token?: string;
 }
 
 export const GEOCODE_MIN_CHARS = 3;
