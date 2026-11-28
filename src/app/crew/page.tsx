@@ -11,6 +11,8 @@ import { JobMap, type MapHub, type MapPin } from "@/components/map/JobMap";
 import { RadarJobCard, type RadarJob } from "@/components/crew/RadarJobCard";
 import { JobDetailsSheet } from "@/components/crew/JobDetailsSheet";
 import { Toast } from "@/components/crew/CrewUI";
+import { CrewPausedHome } from "@/components/crew/CrewPaused";
+import { isCrewPaused } from "@/lib/authLogic";
 import {
   ACTIVE_STATUSES,
   areaOf,
@@ -49,6 +51,8 @@ export default function CrewRadarPage() {
   const { profile, session, refreshProfile } = useAuth();
   const uid = session?.user.id;
   const router = useRouter();
+  // Deactivated by the owner: no open-job feed, no go-online control; assigned jobs stay reachable.
+  const paused = isCrewPaused(profile);
 
   const center = useMemo<[number, number]>(
     () => (profile?.lat != null && profile?.lng != null ? [num(profile.lat), num(profile.lng)] : DEFAULT_CENTER),
@@ -85,7 +89,9 @@ export default function CrewRadarPage() {
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
       const [openRes, mineRes, doneRes] = await Promise.all([
-        sb.from("jobs").select("*").eq("status", "open").order("scheduled_window", { ascending: true }),
+        paused
+          ? Promise.resolve({ data: [] as Job[], error: null })
+          : sb.from("jobs").select("*").eq("status", "open").order("scheduled_window", { ascending: true }),
         sb.from("jobs").select("*").eq("crew_id", uid).in("status", ACTIVE_STATUSES).order("scheduled_window"),
         sb
           .from("jobs")
@@ -126,7 +132,7 @@ export default function CrewRadarPage() {
         setOpenJobs((j) => j ?? []);
       }
     }
-  }, [uid, center]);
+  }, [uid, center, paused]);
 
   useEffect(() => {
     load();
@@ -276,6 +282,18 @@ export default function CrewRadarPage() {
   const selectedIdx = offers.findIndex((j) => j.id === selectedId);
 
   if (!openJobs) return <PageLoader />;
+  if (paused) {
+    return (
+      <>
+        {loadError && (
+          <div className="mb-3">
+            <ErrorNote>{loadError}</ErrorNote>
+          </div>
+        )}
+        <CrewPausedHome active={active} />
+      </>
+    );
+  }
 
   return (
     <div className="-mx-4 -mt-3">

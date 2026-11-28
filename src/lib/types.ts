@@ -39,6 +39,10 @@ export interface Profile {
   home_bathrooms: number | null;
   home_flooring: Flooring[];
   online: boolean;
+  /** Contact number, E.164 for US numbers (`+17345550123`). */
+  phone?: string | null;
+  /** Crew only: false once the owner pauses their access. Absent before the pilot migration. */
+  crew_active?: boolean;
 }
 
 export interface Job {
@@ -264,4 +268,50 @@ export interface FinalizeSummary {
 export function num(v: unknown): number {
   const n = typeof v === "string" ? parseFloat(v) : (v as number);
   return Number.isFinite(n) ? n : 0;
+}
+
+/** Row of `job_people(p_job_id)`: the job's customer and assigned crew. */
+export interface JobPerson {
+  id: string;
+  full_name: string;
+  role: Role;
+}
+
+/** `crew_invite_info(p_token)`. */
+export interface CrewInviteInfo {
+  email: string | null;
+  full_name: string | null;
+  valid: boolean;
+}
+
+/** `invite_crew(p_email, p_full_name)` — the only time the token is returned. */
+export interface CrewInviteCreated {
+  id: string;
+  token: string;
+  email: string;
+  expires_at: string;
+}
+
+export interface CrewMember {
+  id: string;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  crew_active: boolean;
+  online: boolean;
+  jobs_completed: number;
+}
+
+export interface CrewInvite {
+  id: string;
+  email: string;
+  full_name: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+/** `list_crew()`. */
+export interface CrewList {
+  members: CrewMember[];
+  invites: CrewInvite[];
 }

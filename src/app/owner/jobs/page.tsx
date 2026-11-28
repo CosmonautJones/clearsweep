@@ -9,6 +9,7 @@ import { STATUS_ORDER } from "@/components/owner/OwnerUI";
 import { useAllJobs } from "@/components/owner/data";
 import { BOOKING_LABEL, money, STATUS_LABEL, windowLabel } from "@/lib/format";
 import type { JobStatus } from "@/lib/types";
+import { IS_LIVE } from "@/lib/mode";
 
 type Filter = "all" | "active" | JobStatus;
 const ACTIVE: JobStatus[] = ["accepted", "in_progress", "scope_adjustment_pending", "pending_review", "touch_up"];
@@ -96,7 +97,7 @@ export default function OwnerJobs() {
       )}
 
       {shown.length === 0 ? (
-        <EmptyState icon={<ClipboardList className="h-10 w-10" />} title="No jobs here" body="Try another filter, or reset the demo data." />
+        <EmptyState icon={<ClipboardList className="h-10 w-10" />} title="No jobs here" body={IS_LIVE ? "Try another filter." : "Try another filter, or reset the demo data."} />
       ) : (
         <ul className="space-y-2">
           {shown.map((j) => {

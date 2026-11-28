@@ -32,6 +32,7 @@ import { useRealtime } from "@/lib/realtime";
 import { duration, errMsg, money } from "@/lib/format";
 import type { Job, JobPhoto, JobRoom, JobStatus, ScopeAdjustment } from "@/lib/types";
 import { num } from "@/lib/types";
+import { IS_DEMO } from "@/lib/mode";
 
 type RtTable = Parameters<typeof useRealtime>[0][number]["table"];
 // job_photos is in the realtime publication; cast in case the shared Table union hasn't caught up.
@@ -480,7 +481,7 @@ export default function CrewJobPage() {
                 {doneRooms}/{rooms.length} rooms{cpTotal > 0 ? ` · ${cpDone}/${cpTotal} checks` : ""}
               </span>
             </span>
-            {canUpload && (
+            {canUpload && IS_DEMO && (
               <button
                 type="button"
                 onClick={fastVerify}

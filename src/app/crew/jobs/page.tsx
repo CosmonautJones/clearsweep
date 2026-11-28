@@ -10,12 +10,14 @@ import { byAttention, earnedAt, fetchNames, normalizeJob, type NameMap } from "@
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg } from "@/lib/format";
+import { isCrewPaused } from "@/lib/authLogic";
 import type { Job } from "@/lib/types";
 
 type JobRow = Job & { job_rooms?: { count: number }[] };
 
 export default function CrewMyJobsPage() {
-  const { session } = useAuth();
+  const { session, profile } = useAuth();
+  const paused = isCrewPaused(profile);
   const uid = session?.user.id;
   const [jobs, setJobs] = useState<JobRow[] | null>(null);
   const [names, setNames] = useState<NameMap>({});
@@ -87,11 +89,13 @@ export default function CrewMyJobsPage() {
         <EmptyState
           icon={<Briefcase className="h-10 w-10" />}
           title="No jobs yet"
-          body="Accept a job from the radar and it shows up here."
+          body={paused ? "Jobs assigned to you show up here." : "Accept a job from the radar and it shows up here."}
           action={
-            <Link href="/crew" className="text-sm font-bold text-brand">
-              Open Radar
-            </Link>
+            paused ? undefined : (
+              <Link href="/crew" className="text-sm font-bold text-brand">
+                Open Radar
+              </Link>
+            )
           }
         />
       )}

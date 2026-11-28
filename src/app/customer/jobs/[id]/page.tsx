@@ -152,24 +152,24 @@ export default function JobTrackerPage() {
     [id, loadJobSoon, loadRoomsSoon, loadPhotosSoon, flashRooms],
   );
 
-  // Crew name (profiles are readable by any signed-in user).
+  // Crew name via job_people (other users' profile rows aren't readable). Falls back to "Your crew".
   const crewId = job?.crew_id ?? null;
   useEffect(() => {
-    if (!crewId) {
+    if (!crewId || !id) {
       setCrewName(null);
       return;
     }
     let alive = true;
     supabase()
-      .from("profiles")
-      .select("full_name")
-      .eq("id", crewId)
-      .maybeSingle()
-      .then(({ data }) => alive && setCrewName((data as { full_name: string } | null)?.full_name || "Your crew"));
+      .rpc("job_people", { p_job_id: id })
+      .then(({ data }) => {
+        const people = Array.isArray(data) ? (data as { id: string; full_name: string | null }[]) : [];
+        if (alive) setCrewName(people.find((p) => p.id === crewId)?.full_name || "Your crew");
+      });
     return () => {
       alive = false;
     };
-  }, [crewId]);
+  }, [crewId, id]);
 
   // Baseline rooms for "Compare to baseline" (any later clean of a home with a locked baseline).
   const baselineId = profile?.baseline_job_id ?? null;

@@ -10,6 +10,9 @@ import { APP_VERSION } from "@/lib/version";
 import { homeFor, ROLE_INFO } from "@/lib/supabase";
 import { PageLoader } from "@/components/ui";
 import { DemoMenu } from "@/components/demo/DemoMenu";
+import { AccountMenu } from "@/components/AccountMenu";
+import { IS_LIVE } from "@/lib/mode";
+import { guardDecision } from "@/lib/authLogic";
 import { ROLE_ICON, ROLE_SHORT as SHORT, ROLES, useRoleSwitch } from "@/components/demo/useRoleSwitch";
 import type { Role } from "@/lib/types";
 
@@ -106,7 +109,8 @@ function RoleSwitcher({ role }: { role: Role }) {
 }
 
 /**
- * Role-guarded app frame: sticky header (brand, version, role switcher, demo menu),
+ * Role-guarded app frame: sticky header (brand, version, then the account menu in live mode or the
+ * role switcher + demo menu in demo mode),
  * scrollable content, thumb-friendly bottom nav. `wide` lets dashboards (owner) grow on desktop.
  */
 export function AppShell({
@@ -124,19 +128,27 @@ export function AppShell({
   const router = useRouter();
   const pathname = usePathname();
 
+  // Role guard: one pure decision (authLogic.guardDecision) shared by /customer, /crew and /owner.
+  const decision = guardDecision({
+    loading,
+    signedIn: !!session,
+    role: profile?.role,
+    required: role,
+    live: IS_LIVE,
+    path: pathname,
+  });
+  const redirectTo = decision.kind === "redirect" ? decision.to : null;
   useEffect(() => {
-    if (loading) return;
-    if (!session) router.replace("/");
-    else if (profile && profile.role !== role) router.replace(homeFor(profile.role));
-  }, [loading, session, profile, role, router]);
+    if (redirectTo) router.replace(redirectTo);
+  }, [redirectTo, router]);
 
-  const ready = !loading && session && profile && profile.role === role;
+  const ready = decision.kind === "allow";
   const width = wide ? "max-w-md md:max-w-3xl" : "max-w-md";
 
   return (
     <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
       <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-white/95 px-4 py-2.5 backdrop-blur max-[359px]:px-3">
-        <Link href={homeFor(role)} className="flex min-w-0 items-center gap-1.5" aria-label={`ClearSweep home, version ${APP_VERSION}`}>
+        <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ClearSweep home, version ${APP_VERSION}`}>
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
             <Sparkles className="h-4 w-4" />
           </span>
@@ -146,8 +158,14 @@ export function AppShell({
           </span>
         </Link>
         <div className="flex shrink-0 items-center gap-1">
-          <RoleSwitcher role={role} />
-          <DemoMenu />
+          {IS_LIVE ? (
+            <AccountMenu />
+          ) : (
+            <>
+              <RoleSwitcher role={role} />
+              <DemoMenu />
+            </>
+          )}
         </div>
       </header>
 
