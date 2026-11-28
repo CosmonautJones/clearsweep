@@ -31,6 +31,8 @@ export interface HomeForm {
   /** Coordinates of `address` once it is located (picked from the suggestions; typed, in the demo). Null until then. */
   lat?: number | null;
   lng?: number | null;
+  /** The server's signature over the picked address; sent at checkout when cards are charged for real. */
+  location_token?: string | null;
   sqft: number;
   bedrooms: number;
   bathrooms: number;
@@ -56,6 +58,7 @@ export function HomeProfileStep({
   entryNotes,
   onEntryNotes,
   outOfArea,
+  needsToken,
 }: {
   bookingType: BookingType;
   availableTypes: BookingType[];
@@ -69,6 +72,8 @@ export function HomeProfileStep({
   onEntryNotes: (v: string) => void;
   /** Set when the address is outside the service area: shown under the address field. */
   outOfArea?: string | null;
+  /** Real payments: the address only counts once it carries the server's signature. */
+  needsToken?: boolean;
 }) {
   const tiers = tiersFor(bookingType);
   const toggleFloor = (f: Flooring) =>
@@ -134,8 +139,8 @@ export function HomeProfileStep({
           variant="hero"
           label="Service address"
           value={home.address}
-          resolved={home.lat != null && home.lng != null}
-          onChange={(address, place) => onHome({ address, lat: place?.lat ?? null, lng: place?.lng ?? null })}
+          resolved={home.lat != null && home.lng != null && (!needsToken || !!home.location_token)}
+          onChange={(address, place) => onHome({ address, lat: place?.lat ?? null, lng: place?.lng ?? null, location_token: place?.token ?? null })}
         />
         {outOfArea && (
           <p role="alert" className="mt-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-900">

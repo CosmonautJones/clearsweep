@@ -1,35 +1,55 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import clsx from "clsx";
 
-export function Sheet({ open, onClose, title, children, footer, tall }: {
+/**
+ * Bottom sheet. `modal={false}` keeps it out of the browser's top layer: needed around Stripe, whose
+ * 3-D Secure challenge is added to <body> and would sit unreachable underneath a modal dialog.
+ */
+export function Sheet({ open, onClose, title, children, footer, tall, modal = true }: {
   open: boolean;
   onClose: () => void;
   title?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
   tall?: boolean;
+  modal?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
     if (!open || !dialog) return;
-    dialog.showModal();
+    if (modal) dialog.showModal();
+    else dialog.show();
     return () => dialog.close();
-  }, [open]);
+  }, [open, modal]);
+  // A non-modal dialog gets no `cancel` event from Escape.
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!open || modal) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, modal]);
 
   if (!open) return null;
-  return (
+  const sheet = (
     <dialog
       ref={ref}
       aria-labelledby={title ? titleId : undefined}
       aria-label={title ? undefined : "Details"}
+      aria-modal={modal ? undefined : true}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
-      className="cs-sheet fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-transparent p-0 text-ink backdrop:bg-black/40"
+      className={clsx(
+        "cs-sheet fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden p-0 text-ink backdrop:bg-black/40",
+        modal ? "bg-transparent" : "z-[1000] bg-black/40",
+      )}
     >
       <div className={clsx(
         "absolute inset-x-0 bottom-0 mx-auto flex w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl animate-slide-up",
@@ -47,4 +67,6 @@ export function Sheet({ open, onClose, title, children, footer, tall }: {
       </div>
     </dialog>
   );
+  // Outside every stacking context (a sheet opened from the sticky header would otherwise sit under the bottom nav).
+  return modal ? sheet : createPortal(sheet, document.body);
 }

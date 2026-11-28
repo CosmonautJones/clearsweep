@@ -9,6 +9,8 @@ const schema = z.object({
     // Coordinates of the address once located; absent or null while it still has to be picked.
     lat: z.optional(z.nullable(z.number().check(z.gte(-90), z.lte(90)))),
     lng: z.optional(z.nullable(z.number().check(z.gte(-180), z.lte(180)))),
+    // The server's signature over the picked address (Stripe mode sends it at checkout). Optional: older drafts and the demo have none.
+    location_token: z.optional(z.nullable(z.string().check(z.maxLength(4000)))),
     sqft: z.number().check(z.positive()),
     bedrooms: z.number().check(z.nonnegative()),
     bathrooms: z.number().check(z.nonnegative()),

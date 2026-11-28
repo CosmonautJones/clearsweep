@@ -2,11 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, CalendarCheck, Info } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ArrowRight, BellRing, CalendarCheck, Info } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, Card, ErrorNote, PageLoader } from "@/components/ui";
 import { SimulatedCheckout, type CheckoutLine } from "@/components/checkout/SimulatedCheckout";
+import { LazyStripeCheckout } from "@/components/checkout/lazy";
+import { completeCheckout, refreshLocationToken } from "@/lib/payments/client";
+import type { CheckoutBooking } from "@/lib/payments/contract";
+import { POLL_DELAYS_MS, stripStripeParams } from "@/lib/payments/checkoutMachine";
+import { tokenExpiry, tokenNeedsRefresh } from "@/lib/payments/locationToken";
+import { BEING_SET_UP, PICK_ADDRESS_AGAIN } from "@/lib/payments/mode";
+import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
 import { supabase } from "@/lib/supabase";
 import { demoGeocode } from "@/lib/geo";
 import { saveEntryNotesAfterBooking } from "@/lib/jobAccess";
@@ -47,8 +54,13 @@ const PLAN_IDS: PlanId[] = ["essential", "plus", "premium"];
 export function BookWizard() {
   const { profile, session, refreshProfile } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   const params = useSearchParams();
   const { plans, error: plansError } = useSubscriptionPlans();
+  // simulated (the demo, and any database not switched over) · stripe · unavailable; null while loading.
+  const payMode = usePaymentsMode();
+  // The wizard's own query string: Stripe adds parameters when it sends a customer back after a redirect.
+  const ownParams = stripStripeParams(params.toString());
 
   // ---- what this customer may book ----
   const hasBaseline = !!profile?.baseline_job_id;
@@ -65,12 +77,14 @@ export function BookWizard() {
 
   const requested = params.get("type") as BookingType | null;
   // AppShell mounts the wizard after the authenticated customer and profile are available.
-  const draftKey = `${draftPrefix}${session?.user.id}:${params.toString()}`;
+  const draftKey = `${draftPrefix}${session?.user.id}:${ownParams}`;
   const [stored] = useState(() => readDraft(draftKey));
   const [saved] = useState(() => stored && available.includes(stored.type) ? stored : null);
   const [recovering, setRecovering] = useState(!!stored?.request);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  // Stripe mode: the bank is still settling a payment made before this page loaded.
+  const [recoveryWait, setRecoveryWait] = useState<null | "processing" | "pending">(null);
   const [earlierBooking, setEarlierBooking] = useState<string | null>(null);
   const [bookingType, setBookingType] = useState<BookingType>(() =>
     saved?.type ?? (requested && available.includes(requested) ? requested : available[0]),
@@ -141,36 +155,71 @@ export function BookWizard() {
     request: checkoutKey.current,
   }), [bookingType, tier, plan, home, rooms, layoutNotes, entryNotes, day, win, stepIdx]);
   useEffect(() => {
-    if (!leaving.current && !recovering) saveDraft(draftKey, draft);
+    // The request id lives in a ref: read it now, so an id dropped after a changed quote isn't written back.
+    if (!leaving.current && !recovering) saveDraft(draftKey, { ...draft, request: checkoutKey.current });
   }, [draftKey, draft, recovering]);
 
   // A checkout may have committed just before a reload or a lost response.
   useEffect(() => {
-    if (!stored?.request || !session?.user.id) return;
+    if (!stored?.request || !session?.user.id || !payMode) return;
+    const request = stored.request;
     let alive = true;
+    const booked = async (jobId: string) => {
+      leaving.current = true;
+      // The booking went through but the page never heard back: its entry instructions still need saving.
+      await saveEntryNotesAfterBooking(jobId, stored.entry ?? "");
+      if (!alive) return;
+      saveDraft(draftKey, null);
+      router.replace(`/customer/jobs/${jobId}`);
+    };
     const recover = async () => {
       try {
         const { data, error } = await supabase().from("jobs").select("id")
-          .eq("customer_id", session.user.id).eq("booking_request_id", stored.request).maybeSingle();
+          .eq("customer_id", session.user.id).eq("booking_request_id", request).maybeSingle();
         if (!alive) return;
         if (error) throw error;
-        if (data) {
-          leaving.current = true;
-          // The booking went through but the page never heard back: its entry instructions still need saving.
-          await saveEntryNotesAfterBooking(data.id, stored.entry ?? "");
-          if (!alive) return;
-          saveDraft(draftKey, null);
-          router.replace(`/customer/jobs/${data.id}`);
-        } else {
-          setRecovering(false);
+        if (data) return await booked(data.id);
+        if (payMode !== "stripe") return setRecovering(false);
+
+        // Real payments: the card may have been charged without the booking being written yet.
+        // Ask the server to finish before anything can start a second payment.
+        let r = await completeCheckout(request);
+        for (const delay of POLL_DELAYS_MS) {
+          if (r.kind !== "processing" || !alive) break;
+          setRecoveryWait("processing");
+          await new Promise((done) => setTimeout(done, delay));
+          const next = await completeCheckout(request);
+          if (!(next.kind === "error" && (next.code === "network" || next.code === "temporary"))) r = next;
         }
+        if (!alive) return;
+        if (r.kind === "booked") return await booked(r.jobId);
+        if (r.kind === "processing") return setRecoveryWait("pending");
+        if (r.code === "network" || r.code === "temporary" || r.code === "auth") throw new Error(r.message);
+        if (r.code === "earlier_booking" && r.jobId) {
+          leaving.current = true;
+          saveDraft(draftKey, null);
+          setEarlierBooking(r.jobId);
+        } else if (r.spent || r.code === "quote_changed" || r.code === "session_ended") {
+          // That request id is finished: the next payment starts a new one. Say what happened to the money.
+          checkoutKey.current = null;
+          setError(r.message);
+        }
+        // Anything else (not paid yet, unknown checkout): carry on; paying reuses the same request id.
+        setRecoveryWait(null);
+        setRecovering(false);
       } catch (error) {
         if (alive) setRecoveryError(errMsg(error));
       }
     };
     void recover();
     return () => { alive = false; };
-  }, [draftKey, router, stored, session?.user.id, recoveryAttempt]);
+  }, [draftKey, router, stored, session?.user.id, recoveryAttempt, payMode]);
+
+  // Back from a Stripe redirect: drop its parameters once the draft has been found under the clean key.
+  useEffect(() => {
+    if (recovering || ownParams === params.toString()) return;
+    router.replace(ownParams ? `${pathname}?${ownParams}` : pathname, { scroll: false });
+  }, [recovering, ownParams, params, pathname, router]);
 
   const steps: StepId[] = bookingType === "baseline_deep" ? ["home", "plan", "rooms", "time"] : ["home", "rooms", "time"];
   const step = steps[Math.min(stepIdx, steps.length - 1)];
@@ -257,8 +306,11 @@ export function BookWizard() {
   const unnamed = rooms.some((r) => !r.room_name.trim());
   // `serviceable` is absent on databases without the service-area rule: treat that as inside the area.
   const outOfArea = quote?.serviceable === false ? outOfAreaMessage(quote.max_service_miles) : null;
+  // Real payments: the server takes the address from its own signed token, so one must be on hand.
+  const needsToken = payMode === "stripe";
+  const tokenMissing = needsToken && !!coords && !home.location_token;
   const ok: Record<StepId, boolean> = {
-    home: !!coords && !outOfArea,
+    home: !!coords && !outOfArea && !tokenMissing,
     plan: !outOfArea,
     rooms: rooms.length > 0 && missingPhotos === 0 && !unnamed && !outOfArea,
     time: timeOk && !!quote && !quoteLoading && !quoteError && !outOfArea,
@@ -268,6 +320,10 @@ export function BookWizard() {
       ? IS_DEMO || !addr
         ? "Enter the address to clean"
         : "Choose your address from the suggestions"
+      : tokenMissing
+        ? PICK_ADDRESS_AGAIN
+      : payMode === "unavailable" && step === "time"
+        ? BEING_SET_UP
       : outOfArea
         ? outOfArea
       : step === "rooms" && rooms.length === 0
@@ -370,6 +426,76 @@ export function BookWizard() {
     else setCheckoutOpen(false);
   };
 
+  // ---- real payments (Stripe mode): the sheet drives start → confirm → complete; these keep the wizard in step ----
+  const ensureRequest = () => {
+    checkoutKey.current ??= crypto.randomUUID();
+    // Stored before any money can move, so a reload or a lost answer resumes this checkout instead of starting another.
+    saveDraft(draftKey, { ...draft, request: checkoutKey.current });
+    return checkoutKey.current;
+  };
+  const dropRequest = () => {
+    checkoutKey.current = null;
+    saveDraft(draftKey, { ...draft, request: null });
+  };
+  const buildBooking = (): CheckoutBooking | null =>
+    !iso || !quote
+      ? null
+      : {
+          expected_total: quote.total,
+          expected_deposit: quote.deposit,
+          expected_cancel_hours: quote.cancel_free_hours,
+          booking_type: bookingType,
+          tier,
+          sqft: Math.round(home.sqft),
+          bedrooms: Math.round(home.bedrooms),
+          bathrooms: home.bathrooms,
+          flooring: home.flooring,
+          condition: home.condition,
+          scheduled_window: iso.start,
+          scheduled_end: iso.end,
+          layout_notes: layoutNotes.trim() || null,
+          rooms: toRoomDrafts(rooms),
+          plan: bookingType === "baseline_deep" ? plan : null,
+        };
+  /** The signed address token, renewed when it is about to lapse (they last 30 minutes; photos can take longer). */
+  const getLocationToken = async (): Promise<string | null> => {
+    const current = home.location_token ?? null;
+    if (!tokenNeedsRefresh(current)) return current;
+    const fresh = coords ? await refreshLocationToken({ address: addr, lat: coords[0], lng: coords[1] }) : null;
+    if (fresh) {
+      setHome((h) => ({ ...h, location_token: fresh }));
+      return fresh;
+    }
+    const exp = tokenExpiry(current);
+    return current && (exp == null || exp > Date.now()) ? current : null;
+  };
+  const stripeBooked = async (jobId: string) => {
+    leaving.current = true;
+    bookedId.current = jobId;
+    // The clean is booked whatever happens here. If this fails, the clean's page offers the text again.
+    await saveEntryNotesAfterBooking(jobId, entryNotes);
+    saveDraft(draftKey, null);
+    void refreshProfile();
+    setTimeout(() => {
+      if (bookedId.current) router.replace(`/customer/jobs/${bookedId.current}`);
+    }, 1100);
+  };
+  const stripeDone = () => router.replace(bookedId.current ? `/customer/jobs/${bookedId.current}` : "/customer/jobs");
+  const changeAddress = () => {
+    setCheckoutOpen(false);
+    // Unsigned: the address field asks for a fresh pick from the suggestions.
+    setHome((h) => ({ ...h, location_token: null }));
+    refreshQuote();
+    go(0);
+  };
+  const earlier = async (jobId: string) => {
+    leaving.current = true;
+    await saveEntryNotesAfterBooking(jobId, entryNotes);
+    saveDraft(draftKey, null);
+    setCheckoutOpen(false);
+    setEarlierBooking(jobId);
+  };
+
   if (recovering && recoveryError) {
     return (
       <Card className="space-y-3 p-5">
@@ -380,7 +506,33 @@ export function BookWizard() {
       </Card>
     );
   }
-  if (recovering || !profile || openBaseline === undefined) return <PageLoader />;
+  if (recovering && recoveryWait) {
+    const waiting = recoveryWait === "processing";
+    return (
+      <Card className="space-y-3 p-5 text-center">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+          <BellRing className="h-7 w-7" />
+        </span>
+        <h1 className="text-xl font-bold">{waiting ? "Finishing your booking…" : "We'll confirm by notification"}</h1>
+        <p role="status" className="text-sm text-ink-2">
+          {waiting
+            ? "Your bank is still processing your payment. This can take up to a minute."
+            : "Your payment is still being processed by your bank. As soon as it clears we'll book your clean and send you a notification. You don't need to pay again."}
+        </p>
+        {!waiting && (
+          <div className="flex flex-col gap-2">
+            <Button variant="secondary" full onClick={() => { setRecoveryWait(null); setRecoveryAttempt(n => n + 1); }}>
+              Check again
+            </Button>
+            <Link href="/customer/jobs" className="flex h-11 w-full items-center justify-center rounded-full bg-brand px-3 text-[15px] font-semibold text-white hover:bg-brand-dark">
+              My Cleans
+            </Link>
+          </div>
+        )}
+      </Card>
+    );
+  }
+  if (recovering || !payMode || !profile || openBaseline === undefined) return <PageLoader />;
   if (earlierBooking) {
     return (
       <Card className="space-y-3 p-5">
@@ -434,6 +586,19 @@ export function BookWizard() {
         }}
       />
 
+      {payMode === "unavailable" && (
+        <div className="mb-4">
+          <Notice>
+            <span className="flex items-start gap-1.5">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                <b>{BEING_SET_UP}.</b> You can look at prices, but booking isn&apos;t open yet.
+              </span>
+            </span>
+          </Notice>
+        </div>
+      )}
+
       {notice && stepIdx === 0 && (
         <div className="mb-4">
           <Notice>
@@ -457,6 +622,7 @@ export function BookWizard() {
           entryNotes={entryNotes}
           onEntryNotes={setEntryNotes}
           outOfArea={outOfArea}
+          needsToken={needsToken}
         />
       )}
       {step === "plan" && <PlanStep plans={plans} error={plansError} plan={plan} onPlan={setPlan} />}
@@ -497,13 +663,36 @@ export function BookWizard() {
             Continue <ArrowRight className="h-4 w-4" />
           </Button>
         ) : (
-          <Button size="lg" full disabled={!ok.home || !ok.rooms || !ok.time} onClick={() => setCheckoutOpen(true)}>
+          <Button size="lg" full disabled={!ok.home || !ok.rooms || !ok.time || payMode === "unavailable"} onClick={() => setCheckoutOpen(true)}>
             {quote && quote.deposit > 0 ? `Continue · ${money(quote.deposit)} due today` : "Continue to confirm"}
           </Button>
         )}
       </ActionBar>
 
-      {quote && (
+      {/* Real payments. Stays mounted while a changed quote reloads, so the sheet can show the new price. */}
+      {payMode === "stripe" && (step === "time" || checkoutOpen) && (
+        <LazyStripeCheckout
+          open={checkoutOpen}
+          onClose={closeCheckout}
+          lines={quote ? checkoutLines : null}
+          total={quote?.deposit ?? 0}
+          ensureRequest={ensureRequest}
+          buildBooking={buildBooking}
+          getLocationToken={getLocationToken}
+          returnUrl={typeof window === "undefined" ? "" : `${window.location.origin}${pathname}${ownParams ? `?${ownParams}` : ""}`}
+          onBooked={stripeBooked}
+          onDone={stripeDone}
+          onQuoteChanged={() => {
+            dropRequest();
+            refreshQuote();
+          }}
+          onNewRequest={dropRequest}
+          onChangeAddress={changeAddress}
+          onEarlierBooking={(id) => void earlier(id)}
+        />
+      )}
+
+      {payMode === "simulated" && quote && (
         <SimulatedCheckout
           open={checkoutOpen}
           onClose={closeCheckout}

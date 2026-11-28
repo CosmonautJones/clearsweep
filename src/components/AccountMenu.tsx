@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, KeyRound, LogOut, UserRound } from "lucide-react";
+import { CheckCircle2, CreditCard, KeyRound, LogOut, UserRound } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { TextField } from "@/components/auth/AuthUI";
 import { ThemePicker } from "@/components/ThemePicker";
@@ -15,6 +15,9 @@ import { supabase } from "@/lib/supabase";
 import { formatPhone, initialsOf, nameError, normalizePhone, phoneError, rpcErrorMessage } from "@/lib/authLogic";
 import { errMsg } from "@/lib/format";
 import { APP_VERSION } from "@/lib/version";
+import { LazyCardSheet } from "@/components/checkout/lazy";
+import { cardLabel } from "@/lib/payments/receipt";
+import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
 import type { Role } from "@/lib/types";
 
 const ROLE_LABEL: Record<Role, string> = { customer: "Customer", crew: "BrightClean crew", owner: "Owner" };
@@ -31,6 +34,11 @@ export function AccountMenu() {
   const [saved, setSaved] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cardOpen, setCardOpen] = useState(false);
+  const payMode = usePaymentsMode();
+  // Absent before the payments migration, and for anyone who has never paid by card.
+  const card = cardLabel(profile?.card_brand, profile?.card_last4);
+  const canAddCard = payMode === "stripe" && profile?.role === "customer";
 
   const storedName = profile?.full_name ?? "";
   const storedPhone = profile?.phone ?? "";
@@ -155,6 +163,35 @@ export function AccountMenu() {
             </Button>
           </form>
 
+          {(card || canAddCard) && (
+            <section aria-label="Card on file" className="space-y-3 rounded-2xl border border-line p-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-2">
+                  <CreditCard className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-bold">{card ? `Card on file: ${card}` : "No card on file"}</p>
+                  <p className="text-xs text-ink-3">
+                    {card ? "Used for your balance and scheduled plan visits." : "Add one so your balance and plan visits can be charged."}
+                  </p>
+                </div>
+              </div>
+              {payMode === "stripe" && (
+                <Button
+                  variant="secondary"
+                  full
+                  onClick={() => {
+                    // The card form can't sit above this (modal) sheet: Stripe's bank check opens on the page itself.
+                    setOpen(false);
+                    setCardOpen(true);
+                  }}
+                >
+                  {card ? "Update card" : "Add a card"}
+                </Button>
+              )}
+            </section>
+          )}
+
           <NotificationSettings />
 
           <ThemePicker roomy hint="Saved on this device." />
@@ -175,6 +212,9 @@ export function AccountMenu() {
           <p className="pb-1 text-center text-xs text-ink-3">ClearSweep v{APP_VERSION}</p>
         </div>
       </Sheet>
+      {payMode === "stripe" && cardOpen && (
+        <LazyCardSheet open={cardOpen} onClose={() => setCardOpen(false)} current={card} onSaved={() => void refreshProfile()} />
+      )}
     </>
   );
 }
