@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import clsx from "clsx";
 import {
   ArrowLeft,
+  CalendarClock,
   CalendarDays,
   CircleCheckBig,
   Clock,
@@ -13,6 +14,7 @@ import {
   Crown,
   Gem,
   MapPin,
+  MessageCircle,
   Radar,
   ShieldCheck,
   StickyNote,
@@ -21,7 +23,9 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, Card, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
-import { ChatButton } from "@/components/chat/ChatDrawer";
+import { ChatButton, ChatDrawer } from "@/components/chat/ChatDrawer";
+import { RescheduleSheet } from "@/components/schedule/RescheduleSheet";
+import { canChangeTime } from "@/lib/ops";
 import { ScopeAdjustmentPrompt } from "@/components/scope/Scope";
 import { PaymentHistory } from "@/components/checkout/SimulatedCheckout";
 import { supabase } from "@/lib/supabase";
@@ -70,6 +74,8 @@ export default function JobTrackerPage() {
   const [finalized, setFinalized] = useState<FinalizeSummary | null>(null);
   const [touchUpSent, setTouchUpSent] = useState<number | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [timeOpen, setTimeOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const prevRooms = useRef<Map<string, JobRoom> | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -220,6 +226,7 @@ export default function JobTrackerPage() {
   const cancelled = job.status === "cancelled";
   const completed = job.status === "completed";
   const canCancel = job.status === "open" || job.status === "accepted";
+  const canMove = canChangeTime(job);
   const canCompare = hasOtherBaseline && !!baselineMap && baselineMap.size > 0;
   const flaggedRooms = rooms.filter((r) => r.flagged).length;
   const balance = balanceOf(job);
@@ -298,12 +305,19 @@ export default function JobTrackerPage() {
               <span className="absolute inset-0 animate-ping rounded-full bg-amber-200 opacity-60" />
               <Radar className="relative h-5 w-5" />
             </span>
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="font-extrabold">Finding a crew near you</p>
               <p className="text-sm text-ink-2">Nearby crews can see your room photos and their payout right now.</p>
             </div>
+            {/* Nobody is assigned yet: messages go to the office, which answers as BrightClean. */}
+            <ChatButton inline jobId={job.id} otherPartyName="BrightClean" />
           </Card>
         ))}
+      {cancelled && (
+        <Button variant="secondary" full className="whitespace-nowrap px-3" onClick={() => setChatOpen(true)}>
+          <MessageCircle className="h-4 w-4 shrink-0" /> Message BrightClean
+        </Button>
+      )}
 
       {/* Summary */}
       <Card className="divide-y divide-line">
@@ -407,14 +421,36 @@ export default function JobTrackerPage() {
         </>
       )}
 
-      {canCancel && (
+      {(canCancel || canMove) && (
         <>
-          <Button variant="secondary" full className="mt-2" onClick={() => setCancelOpen(true)}>
-            <XCircle className="h-4 w-4" /> Cancel clean
-          </Button>
-          <CancelNote job={job} />
+          <div className="mt-2 flex gap-2">
+            {canMove && (
+              <Button variant="secondary" className="min-w-0 flex-1 whitespace-nowrap px-3" onClick={() => setTimeOpen(true)}>
+                <CalendarClock className="h-4 w-4 shrink-0" /> Change time
+              </Button>
+            )}
+            {canCancel && (
+              <Button variant="secondary" className="min-w-0 flex-1 whitespace-nowrap px-3" onClick={() => setCancelOpen(true)}>
+                <XCircle className="h-4 w-4 shrink-0" /> Cancel clean
+              </Button>
+            )}
+          </div>
+          {canCancel && <CancelNote job={job} />}
         </>
       )}
+      {/* Mounted outside the status guards so its result screen survives a realtime refresh. */}
+      <RescheduleSheet
+        job={job}
+        who="customer"
+        open={timeOpen}
+        onClose={() => setTimeOpen(false)}
+        onDone={() => void loadJob()}
+        onMessage={() => {
+          setTimeOpen(false);
+          setChatOpen(true);
+        }}
+      />
+      <ChatDrawer jobId={job.id} otherPartyName={crewName ?? "BrightClean"} open={chatOpen} onClose={() => setChatOpen(false)} />
       {/* Outside the canCancel guard so the refund/kept result stays visible after status flips to cancelled. */}
       <CancelSheet onCancelled={() => { void loadJob(); void refreshProfile(); }} job={job} open={cancelOpen} onClose={() => setCancelOpen(false)} />
 

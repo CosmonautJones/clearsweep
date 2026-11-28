@@ -5,9 +5,8 @@ import { Clock, HandCoins, MapPin, Receipt, ShieldCheck, Zap } from "lucide-reac
 import { Card, ErrorNote, Spinner } from "@/components/ui";
 import { BOOKING_LABEL, TIER_LABEL, money, pct } from "@/lib/format";
 import type { BookingType, Quote } from "@/lib/types";
-import { FieldLabel } from "./Controls";
-
-import { dayKey, TIME_WINDOWS, windowAvailable, type WindowKey } from "@/lib/schedule";
+import { WindowPicker } from "@/components/schedule/WindowPicker";
+import type { WindowKey } from "@/lib/schedule";
 
 export function TimeEstimateStep({
   days,
@@ -32,69 +31,9 @@ export function TimeEstimateStep({
   bookingType: BookingType;
   roomCount: number;
 }) {
-  const today = dayKey(new Date());
   return (
     <div className="space-y-6">
-      <div>
-        <FieldLabel>Pick a day</FieldLabel>
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
-          {days.map((d) => {
-            const k = dayKey(d);
-            const on = !!day && dayKey(day) === k;
-            const anyOpen = TIME_WINDOWS.some((w) => windowAvailable(d, w));
-            return (
-              <button
-                key={k}
-                type="button"
-                disabled={!anyOpen}
-                onClick={() => onDay(d)}
-                aria-pressed={on}
-                className={clsx(
-                  "flex w-[62px] shrink-0 flex-col items-center rounded-2xl border-2 py-2.5 transition active:scale-95 disabled:opacity-40",
-                  on ? "border-brand bg-brand text-white" : "border-line bg-white text-ink",
-                )}
-              >
-                <span className={clsx("text-[11px] font-semibold uppercase", on ? "text-white/80" : "text-ink-3")}>
-                  {k === today ? "Today" : d.toLocaleDateString("en-US", { weekday: "short" })}
-                </span>
-                <span className="text-xl font-extrabold leading-tight">{d.getDate()}</span>
-                <span className={clsx("text-[11px] font-medium", on ? "text-white/80" : "text-ink-3")}>
-                  {d.toLocaleDateString("en-US", { month: "short" })}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <FieldLabel hint="Eastern time">Arrival window</FieldLabel>
-        <div className="grid grid-cols-2 gap-2">
-          {TIME_WINDOWS.map((w) => {
-            const ok = day ? windowAvailable(day, w) : false;
-            const on = win === w.key && ok;
-            return (
-              <button
-                key={w.key}
-                type="button"
-                disabled={!ok}
-                onClick={() => onWin(w.key)}
-                aria-pressed={on}
-                className={clsx(
-                  "flex items-center gap-2 rounded-2xl border-2 px-3 py-3 text-left transition active:scale-[0.98] disabled:opacity-40",
-                  on ? "border-brand bg-brand-soft" : "border-line bg-white",
-                )}
-              >
-                <Clock className={clsx("h-4 w-4 shrink-0", on ? "text-brand" : "text-ink-3")} />
-                <span>
-                  <span className="block font-extrabold">{w.label}</span>
-                  <span className="block text-xs text-ink-3">{ok ? w.range : "Passed"}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <WindowPicker days={days} day={day} onDay={onDay} win={win} onWin={onWin} />
 
       <QuoteCard quote={quote} loading={loading} error={error} bookingType={bookingType} roomCount={roomCount} />
     </div>

@@ -43,6 +43,27 @@ export interface Profile {
   phone?: string | null;
   /** Crew only: false once the owner pauses their access. Absent before the pilot migration. */
   crew_active?: boolean;
+  /** Email updates for bookings. Absent before the phase 2 migration (treated as on). */
+  notify_email?: boolean;
+  /** Push alerts on subscribed devices. Absent before the phase 2 migration (treated as on). */
+  notify_push?: boolean;
+  /** Recurring visits (phase 2). All three are absent until the operations migration is applied. */
+  /** Preferred weekday, 0 = Sunday … 6 = Saturday; null until the member picks one. */
+  visit_weekday?: number | null;
+  /** Preferred arrival window: morning | midday | afternoon | evening. */
+  visit_window?: string | null;
+  recurring_paused?: boolean;
+}
+
+/** A row of `notifications` as the signed-in user reads it (the bell). */
+export interface AppNotification {
+  id: string;
+  job_id: string | null;
+  kind: string;
+  title: string;
+  body: string;
+  created_at: string;
+  read_at: string | null;
 }
 
 export interface Job {
@@ -88,6 +109,8 @@ export interface Job {
   submitted_at: string | null;
   approved_at: string | null;
   auto_approve_at: string | null;
+  /** True for visits created by the recurring-visit scheduler. Absent before the operations migration. */
+  auto_generated?: boolean;
 }
 
 export interface JobRoom {
@@ -248,6 +271,8 @@ export interface SubscriptionPlan {
   rush_discount: number;
   perks: string[];
   sort: number;
+  /** Days between recurring visits. Absent before the operations migration. */
+  cadence_days?: number;
 }
 
 /** Returned by submit_job (crew finished → awaiting customer walk-through). */
@@ -326,4 +351,18 @@ export interface CrewInvite {
 export interface CrewList {
   members: CrewMember[];
   invites: CrewInvite[];
+}
+
+/** Row of `list_assignable_crew()`: active cleaners the owner can assign a job to. */
+export interface AssignableCrew {
+  id: string;
+  full_name: string;
+  online: boolean;
+  active_jobs: number;
+}
+
+/** `owner_cancel_job(p_job_id, p_refund, p_reason)`. */
+export interface OwnerCancelResult {
+  refunded: boolean;
+  deposit: number;
 }

@@ -54,3 +54,18 @@ provide. Nothing here needs code. Do them in this order; items 1–5 unblock pha
     lawyer (Claude drafts them). Confirm BrightClean's insurance covers jobs booked this way.
 13. **Dry run.** Two or three crew members act as customers for a full clean before real
     clients are invited.
+
+## Added in phase 2 (notifications) — all free tier
+
+14. **Phone push alerts.** Claude generates the two VAPID keys; you paste them into Vercel as
+    `NEXT_PUBLIC_VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, plus `VAPID_SUBJECT`
+    (`mailto:` your email). On iPhone, each person must "Add to Home Screen" before turning
+    alerts on.
+15. **Email alerts.** Needs the Resend account and verified domain from item 5:
+    `RESEND_API_KEY`, `NOTIFY_FROM_EMAIL` (e.g. `ClearSweep <hello@yourdomain>`), `APP_URL`
+    (the site address).
+16. **Delivery hook.** `NOTIFY_SECRET` (any long random string) and `SUPABASE_SERVICE_ROLE_KEY`
+    (Supabase → Project Settings → API) in Vercel. Then Claude runs
+    `select private.set_notify_config('<site>/api/notify/dispatch', '<same secret>')` and
+    enables the `pg_net` extension. Until then, alerts still show in the app's bell; they just
+    aren't pushed or emailed.

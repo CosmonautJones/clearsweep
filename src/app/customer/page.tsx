@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
+import { RegularVisits } from "@/components/customer/RegularVisits";
 import { Card, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
 import { StagedPhoto } from "@/components/ui/Stage";
 import { BOOKING_LABEL, STATUS_LABEL, TIER_LABEL, money, pct, windowLabel } from "@/lib/format";
@@ -39,7 +40,7 @@ function greeting() {
 }
 
 export default function CustomerHome() {
-  const { profile, session } = useAuth();
+  const { profile, session, refreshProfile } = useAuth();
   const { jobs, error } = useMyJobs(session?.user.id);
   const { plans } = useSubscriptionPlans();
 
@@ -153,6 +154,8 @@ export default function CustomerHome() {
               </div>
             </Card>
           )}
+
+          {planActive && <RegularVisits profile={profile} plan={plan} jobs={jobs} onSaved={refreshProfile} />}
 
           <SectionTitle>Book a clean</SectionTitle>
           <Link href="/customer/book?type=one_time" className="block">

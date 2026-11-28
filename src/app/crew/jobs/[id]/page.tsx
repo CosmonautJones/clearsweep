@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import clsx from "clsx";
-import { AlertTriangle, ArrowLeft, Ban, ClipboardCheck, Hourglass, PlayCircle, ScanSearch, SearchX, Send, Wand2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Ban, ClipboardCheck, Hourglass, PlayCircle, ScanSearch, SearchX, Send, Undo2, Wand2 } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, Card, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
 import { StagedPhoto } from "@/components/ui/Stage";
@@ -30,7 +30,10 @@ import {
 import { fastVerifyAll, startJob as rpcStartJob, submitJob } from "@/components/crew/crewActions";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
-import { duration, errMsg, money } from "@/lib/format";
+import { duration, errMsg, money, windowLabel } from "@/lib/format";
+import { canHandBack } from "@/lib/ops";
+import { ConfirmSheet, Consequence } from "@/components/ops/ConfirmSheet";
+import { opsRpc } from "@/components/ops/rpc";
 import type { Job, JobPhoto, JobRoom, JobStatus, ScopeAdjustment } from "@/lib/types";
 import { num } from "@/lib/types";
 import { IS_DEMO } from "@/lib/mode";
@@ -43,6 +46,8 @@ export default function CrewJobPage() {
   const { id } = useParams<{ id: string }>();
   const { session } = useAuth();
   const uid = session?.user.id;
+  const router = useRouter();
+  const [handBackOpen, setHandBackOpen] = useState(false);
 
   const [job, setJob] = useState<Job | null | undefined>(undefined);
   const [rooms, setRooms] = useState<JobRoom[]>([]);
@@ -364,6 +369,36 @@ export default function CrewJobPage() {
           </div>
         </>
       )}
+
+      {canHandBack(job, uid) && (
+        <Card className="mt-3 p-4">
+          <p className="font-bold">Can&apos;t make this one?</p>
+          <p className="mt-0.5 text-sm text-ink-2">Hand it back early so another cleaner can take it and the customer isn&apos;t left waiting.</p>
+          <Button variant="secondary" full className="mt-3" onClick={() => setHandBackOpen(true)}>
+            <Undo2 className="h-4 w-4" /> Hand back this clean
+          </Button>
+        </Card>
+      )}
+      <ConfirmSheet
+        open={handBackOpen}
+        onClose={() => setHandBackOpen(false)}
+        title="Hand back this clean?"
+        confirmLabel="Yes, hand it back"
+        cancelLabel="Keep it"
+        danger
+        run={async () => (await opsRpc("release_job", { p_job_id: job.id })).error}
+        onDone={() => router.replace("/crew")}
+      >
+        <p>
+          You&apos;ll be taken off <b className="text-ink">{customerName}</b>&apos;s clean on{" "}
+          <b className="text-ink">{windowLabel(job.scheduled_window, job.scheduled_end)}</b>.
+        </p>
+        <ul className="space-y-1.5">
+          <Consequence>It goes back to the open list for any cleaner to claim.</Consequence>
+          <Consequence>The owner is told you handed it back.</Consequence>
+          <Consequence>You won&apos;t be paid for it unless you claim it again.</Consequence>
+        </ul>
+      </ConfirmSheet>
 
       {/* IN PROGRESS / TOUCH-UP: top-to-bottom room checklist */}
       {working && (

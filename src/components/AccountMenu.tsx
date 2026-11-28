@@ -7,6 +7,8 @@ import { CheckCircle2, KeyRound, LogOut, UserRound } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { TextField } from "@/components/auth/AuthUI";
 import { ThemePicker } from "@/components/ThemePicker";
+import { NotificationSettings } from "@/components/notifications/NotificationSettings";
+import { disablePushQuietly } from "@/components/notifications/pushClient";
 import { Button, ErrorNote } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { supabase } from "@/lib/supabase";
@@ -17,7 +19,7 @@ import type { Role } from "@/lib/types";
 
 const ROLE_LABEL: Record<Role, string> = { customer: "Customer", crew: "BrightClean crew", owner: "Owner" };
 
-/** Live-mode header button + sheet: who's signed in, edit name / phone, theme, sign out. */
+/** Live-mode header button + sheet: who's signed in, edit name / phone, notifications, theme, sign out. */
 export function AccountMenu() {
   const { session, profile, signOut, refreshProfile } = useAuth();
   const router = useRouter();
@@ -76,6 +78,8 @@ export function AccountMenu() {
     setSigningOut(true);
     setError(null);
     try {
+      // Alerts for this account must stop on a device that has signed out.
+      await disablePushQuietly();
       await signOut();
       setOpen(false);
       router.replace("/login");
@@ -150,6 +154,8 @@ export function AccountMenu() {
               Save changes
             </Button>
           </form>
+
+          <NotificationSettings />
 
           <ThemePicker roomy hint="Saved on this device." />
 

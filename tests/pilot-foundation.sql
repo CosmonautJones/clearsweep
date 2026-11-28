@@ -492,7 +492,11 @@ declare
     'confirm_cancellation', 'confirm_clean', 'crew_invite_info', 'crew_update_checkpoints', 'crew_update_room', 'invite_crew',
     'is_crew', 'is_job_participant', 'is_owner', 'job_people', 'list_crew', 'miles_between', 'owner_overview', 'people_names',
     'quote_job', 'request_scope_adjustment', 'reset_demo', 'respond_scope_adjustment', 'review_job', 'revoke_crew_invite',
-    'room_checkpoints', 'save_rate_card', 'set_crew_active', 'set_job_access', 'set_online', 'start_job', 'submit_job', 'upsert_hub'];
+    'room_checkpoints', 'save_rate_card', 'set_crew_active', 'set_job_access', 'set_online', 'start_job', 'submit_job', 'upsert_hub',
+    -- 20261130000017 (pilot operations)
+    'assign_job', 'delete_push_subscription', 'generate_recurring_now', 'list_assignable_crew', 'mark_notifications_read',
+    'owner_cancel_job', 'release_job', 'report_no_show', 'reschedule_job', 'save_push_subscription', 'set_owner_note',
+    'set_visit_preference'];
   got text[]; hubs_before int; q jsonb;
 begin
   -- Signed-out visitors: exactly one function.
@@ -522,7 +526,7 @@ begin
      and not has_column_privilege('authenticated', 'public.profiles', 'online', 'update'), 'profile column grants';
   assert (select array_agg(column_name::text order by column_name::text) from information_schema.column_privileges
           where table_schema = 'public' and table_name = 'profiles' and grantee = 'authenticated' and privilege_type = 'UPDATE')
-         = array['address', 'crew_radius_miles', 'full_name', 'lat', 'lng', 'phone'], 'self-update columns';
+         = array['address', 'crew_radius_miles', 'full_name', 'lat', 'lng', 'notify_email', 'notify_push', 'phone'], 'self-update columns';
 
   -- Functions added by later migrations start closed.
   create function public.zz_future_probe() returns integer language sql as 'select 1';

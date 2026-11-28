@@ -12,7 +12,8 @@ export type Table =
   | "profiles"
   | "payments"
   | "rate_card"
-  | "hubs";
+  | "hubs"
+  | "notifications";
 
 /**
  * Subscribe to Postgres changes on one or more tables and call `onChange` for each event.
