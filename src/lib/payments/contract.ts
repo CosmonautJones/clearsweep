@@ -1,0 +1,162 @@
+/**
+ * Request/response shapes of the phase 3 payment routes. Types and plain constants only: this file
+ * is safe to import from client components (no server imports, no secrets).
+ *
+ * Every route: `POST`, JSON body (≤ 200 KB), `Authorization: Bearer <supabase access token>`
+ * (except the webhook and the task runner, which the browser never calls), `Cache-Control: no-store`.
+ * Every non-2xx answer is a `PaymentsError`.
+ */
+import type { BookingType, Condition, Flooring, PlanId, Quote, RoomDraft, ServiceTier } from "@/lib/types";
+
+/** Paths, so client and server cannot drift. */
+export const PAYMENT_ROUTES = {
+  checkoutStart: "/api/checkout/start",
+  checkoutComplete: "/api/checkout/complete",
+  card: "/api/payments/card",
+  retry: "/api/payments/retry",
+} as const;
+
+/**
+ * Machine-readable reasons. `CS…` codes are the database's own (same meaning as on `confirm_clean`).
+ * - `unauthorized` 401 — missing/expired session.
+ * - `not_configured` 503 — the server is missing its keys ("Online booking is being set up").
+ * - `invalid_request` 400 — malformed body.
+ * - `consent_required` 400 — `consent` was not `true`.
+ * - `location_invalid` 400 — location token missing, forged or expired: pick the address again.
+ * - `not_found` 404 — no such checkout / job for this user.
+ * - `payment_incomplete` 409 — the intent has not been paid (needs a card, 3-D Secure not finished, cancelled).
+ * - `card_error` 402 — the card was refused; `error` is Stripe's customer-facing message.
+ * - `CS001` 409 — the quote changed. If money had been taken it has been refunded in full
+ *   (`refunded: true`). Refresh the quote and start again with a NEW `request_id`.
+ * - `CS004` 409 — this customer already booked this slot (`job_id` of the earlier booking in `details`).
+ * - `CS005` 409 — outside the service area.
+ * - `rejected` 409 — any other rule the database refused (message is safe to show).
+ * - `unavailable` 502/503/504 — Stripe or the database could not be reached; safe to retry the same call.
+ * - `server_error` 500.
+ */
+export type PaymentsErrorCode =
+  | "unauthorized"
+  | "not_configured"
+  | "invalid_request"
+  | "consent_required"
+  | "location_invalid"
+  | "not_found"
+  | "payment_incomplete"
+  | "card_error"
+  | "CS001"
+  | "CS004"
+  | "CS005"
+  | "rejected"
+  | "unavailable"
+  | "server_error";
+
+export interface PaymentsError {
+  /** Safe to show to the customer. */
+  error: string;
+  code: PaymentsErrorCode;
+  /** CS004: id of the earlier booking. */
+  details?: string;
+  /** CS001 after payment: true once the charge has been refunded in full. */
+  refunded?: boolean;
+}
+
+/**
+ * The `confirm_clean` arguments without the `p_` prefix. NOT sent: address and coordinates
+ * (taken from `location_token`), card details, and the request id (top level).
+ * The `expected_*` values are what the customer saw; the server re-quotes and answers CS001 if they moved.
+ */
+export interface CheckoutBooking {
+  expected_total: number;
+  expected_deposit: number;
+  expected_cancel_hours: number;
+  booking_type: BookingType;
+  tier: ServiceTier;
+  sqft: number;
+  bedrooms: number;
+  bathrooms: number;
+  flooring: Flooring[];
+  condition: Condition;
+  /** ISO timestamps. */
+  scheduled_window: string;
+  scheduled_end: string;
+  layout_notes: string | null;
+  rooms: RoomDraft[];
+  plan: PlanId | null;
+}
+
+/** POST /api/checkout/start */
+export interface CheckoutStartRequest {
+  /** The wizard's booking request id (uuid). Reuse it for retries of the same checkout. */
+  request_id: string;
+  booking: CheckoutBooking;
+  /** `token` of the picked `/api/geocode` suggestion (valid 30 minutes). */
+  location_token: string;
+  /** Must be literally `true`: the customer ticked the authorisation checkbox. */
+  consent: true;
+}
+
+/**
+ * 200. `payment`: confirm with `stripe.confirmPayment`; `setup` (deposit $0, e.g. a credit):
+ * confirm with `stripe.confirmSetup`. Then call `/api/checkout/complete`.
+ */
+export interface CheckoutStartPending {
+  client_secret: string;
+  intent_type: "payment" | "setup";
+  /** Dollars, for display. Authoritative: comes from the database quote. */
+  deposit: number;
+  deposit_cents: number;
+  quote: Quote;
+}
+/** 200 when this request id is already booked (lost response, double tap, paid in another tab). */
+export interface CheckoutBooked {
+  job_id: string;
+}
+export type CheckoutStartResponse = CheckoutStartPending | CheckoutBooked;
+
+/** POST /api/checkout/complete */
+export interface CheckoutCompleteRequest {
+  request_id: string;
+}
+/** 200 `{job_id}` — booked (idempotent: the same answer however often it is called). */
+export type CheckoutCompleteResponse = CheckoutBooked;
+/** 202 — the bank has not settled yet. Call again in `retry_after_ms`; the booking also completes by webhook. */
+export interface CheckoutProcessing {
+  status: "processing";
+  retry_after_ms: number;
+}
+
+export interface CardOnFile {
+  brand: string;
+  last4: string;
+}
+
+/**
+ * POST /api/payments/card
+ * - `{}` → `CardSetupResponse`: confirm with `stripe.confirmSetup`, then
+ * - `{setup_intent: "seti_…"}` → `CardSavedResponse` (the card is now the one charged later).
+ *   The second call is optional (a webhook does the same) but makes the new card show immediately.
+ */
+export interface CardRequest {
+  setup_intent?: string;
+}
+export interface CardSetupResponse {
+  client_secret: string;
+  intent_type: "setup";
+}
+export interface CardSavedResponse {
+  card: CardOnFile;
+}
+/** 202 from the confirm call when the setup has not finished yet. */
+export type CardProcessing = CheckoutProcessing;
+
+/** POST /api/payments/retry — re-queue a failed balance (or visit deposit) on the customer's own job. */
+export interface RetryPaymentRequest {
+  job_id: string;
+}
+/** 200. The charge itself runs in the background; the job's `balance_status` shows the outcome. */
+export interface RetryPaymentResponse {
+  queued: true;
+}
+
+/** `/api/geocode` results now carry `token` when the server signs locations (see `GeocodeResult`). */
+export const isBooked = (r: CheckoutStartResponse | CheckoutProcessing): r is CheckoutBooked => "job_id" in r;
