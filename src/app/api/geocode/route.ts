@@ -11,7 +11,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const PROVIDER_TIMEOUT_MS = 8000;
-const limiter = new RateLimiter(30, 60_000);
+const limiter = new RateLimiter(20, 60_000);
+// Daily caps protect the provider quota: live bookings need a picked suggestion, so an exhausted
+// quota would stop all bookings. Counters are per server instance; a shared store comes in phase 2.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const dailyPerUser = new RateLimiter(200, DAY_MS);
+const dailyAll = new RateLimiter(Math.max(1, Number(process.env.GEOCODE_DAILY_CAP) || 2500), DAY_MS, 4);
 
 // Verified tokens are remembered briefly so each keystroke doesn't cost a round trip to Supabase Auth.
 const TOKEN_TTL_MS = 60_000;
@@ -58,6 +63,7 @@ export async function GET(request: Request) {
 
   const wait = limiter.check(uid);
   if (wait > 0) return json({ error: "Too many address lookups. Try again in a minute." }, 429, { "Retry-After": String(wait) });
+  if (dailyPerUser.check(uid) > 0) return json({ error: "Too many address lookups today. Try again tomorrow." }, 429);
 
   const q = cleanQuery(new URL(request.url).searchParams.get("q"));
   if (!q) return json({ error: "Enter 3 to 200 characters" }, 400);
@@ -67,6 +73,11 @@ export async function GET(request: Request) {
     if (IS_LIVE) return json({ error: "Address lookup is not configured" }, 503);
     const [lat, lng] = demoGeocode(q);
     return json({ results: [{ label: q, lat, lng }] });
+  }
+
+  if (dailyAll.check("all") > 0) {
+    console.error("geocode: daily cap reached");
+    return json({ error: "Address lookup is busy. Try again later." }, 503);
   }
 
   // Neither the key nor the customer's address is ever logged; provider bodies are never forwarded.

@@ -105,10 +105,10 @@ describe("GET /api/geocode", () => {
     expect(await res.json()).toEqual({ error: "Address lookup is not configured" });
   });
 
-  it("limits each user to 30 lookups a minute", async () => {
+  it("limits each user to 20 lookups a minute", async () => {
     fetchMock.mockImplementation(async () => Response.json({ results: [] }));
     const GET = await load("live");
-    for (let i = 0; i < 30; i++) expect((await call(GET, "410 E Cross St", "good-a")).status).toBe(200);
+    for (let i = 0; i < 20; i++) expect((await call(GET, "410 E Cross St", "good-a")).status).toBe(200);
     const blocked = await call(GET, "410 E Cross St", "good-a");
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);

@@ -21,6 +21,7 @@ migrations in separate Supabase projects; a production database is then finalise
 | `20261128000013_demo_accounts.sql` | First-time customer account and demo-scoped reset |
 | `20261128000014_checkout_replay_and_rate_grants.sql` | Bind checkout retries to the submitted details and require versioned owner edits |
 | `20261129000015_pilot_foundation.sql` | Pilot foundation: sign-ups are always customers, invite-only crew, own-or-owner profile reads, entry notes, private photos, service area, `go_live()`, no anonymous function access |
+| `20261129000016_pilot_hardening.sql` | Review fixes: photo references must be real own uploads, entry notes close when the job ends, rate-card validation, tables writable only through functions, `lock_demo_accounts()`, stricter `go_live()` |
 
 ## Core tables
 
@@ -74,17 +75,25 @@ Signed-in demo accounts can use **Demo settings → Reset demo data** to restore
 
 ## Production setup
 
-Use a separate Supabase project from the demo. Until step 3 has run, the database still contains the seeded demo accounts with their public password (including a demo owner), so do not point the live app at it earlier.
+Use a separate Supabase project from the demo. The migrations seed the demo accounts (public password, including a demo owner), so follow the order below exactly.
 
-1. **Run the migrations** on the new project (`supabase db push`, or the SQL Editor in timestamp order through `20261129000015`).
-2. **Sign up the owner account in the app** with the owner's real email address and confirm the email.
-3. **Go live** — in the SQL Editor run, once:
+1. **Run the migrations** on the new project (`supabase db push`, or the SQL Editor in timestamp order through `20261129000016`).
+2. **Lock the demo accounts** — in the SQL Editor, immediately, before the site points at this project:
+
+   ```sql
+   select public.lock_demo_accounts();
+   ```
+
+   Nobody can sign in to a `@clearsweep.demo` account afterwards.
+3. **Sign up the owner account in the app** with the owner's real email address and confirm the email.
+4. **Go live** — in the SQL Editor run, once:
 
    ```sql
    select public.go_live('owner@email');
    ```
 
-   This deletes the seven seeded `@clearsweep.demo` accounts and their jobs, sets `app_settings.live` (which permanently disables `reset_demo()`), and promotes that account to owner. Hubs, the rate card and the subscription plans are kept — review them afterwards (the seeded hub is the demo's Ypsilanti hub). It fails if the email has no confirmed account, cannot be called through the API, and is safe to run again with the same email.
-4. **Storage.** The `job-photos` bucket is private; leave it that way. Photos are served through short-lived signed URLs.
+   This deletes the seeded `@clearsweep.demo` accounts and their jobs, removes every invite and every crew/owner role granted before the switch, restores the default rate card and the single seeded hub, sets `app_settings.live` (which permanently disables `reset_demo()` and the `/demo/` illustration photos), and promotes that account to owner. Review the rate card and hub afterwards. It fails if the email has no confirmed account, cannot be called through the API, is a no-op when repeated with the same email, and refuses a different email once live.
+5. **Storage.** The `job-photos` bucket is private; leave it that way. Photos are served through short-lived signed URLs.
+6. **Auth settings.** Minimum password length 10, email confirmation on, leaked-password protection on, custom SMTP, Site URL = the live domain, redirect allow-list includes `/login`, `/reset-password` and `/invite/*`.
 
 Crew members are then added from the app: the owner invites them by email (**Owner → Crew**), and they sign up with that address and accept the invite.
