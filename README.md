@@ -29,6 +29,7 @@ All accounts and test payments are shared demo data. Sample photos are included 
 
 - `npm test` runs the unit tests.
 - `npm run test:browser` exercises draft recovery, a lost checkout response and calendar export. Start the app on port 3000 with a local, migrated Supabase demo instance first. Install Chromium once with `npx playwright install chromium`. The test resets the local demo accounts.
+- `npm run test:e2e` clicks through the public demo (https://clearsweep.vercel.app, or `E2E_BASE_URL`) as Sam, Alex, Jordan and the owner on a 390×844 touch viewport. It resets the shared demo data before every spec file and again at the end, runs serially, and writes an HTML report to `playwright-report/`. The `E2E (live demo)` workflow runs it nightly and on demand, never on push. Findings are logged in `docs/qa/`.
 - `npm run lint` checks the codebase.
 - `npm run build` type-checks and builds the production app.
 - `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/booking-workflow.sql` tests checkout retries, quote changes, walkthroughs, plan activation, refunds and reset isolation on a migrated disposable database. The test rolls back its changes.

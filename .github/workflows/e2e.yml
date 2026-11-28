@@ -1,0 +1,44 @@
+name: E2E (live demo)
+
+# The suite drives the shared public demo database, so it never runs on push or pull_request:
+# only on demand and once a night, one run at a time.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 8 * * *" # 08:17 UTC, the middle of the night in Michigan
+
+concurrency:
+  group: e2e-live-demo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Run the e2e suite against https://clearsweep.vercel.app
+        run: npm run test:e2e
+      - name: Upload the HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14
+      - name: Upload traces and screenshots of failures
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 14
