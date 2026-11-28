@@ -1,0 +1,196 @@
+import type { PaymentTask, PaymentsDb } from "./db";
+import { DbError, logPayments } from "./errors";
+import {
+  AUTH_REQUIRED_MESSAGE,
+  cancelIntent,
+  classifyStripeError,
+  fromPaymentIntent,
+  isStripeId,
+  savedPaymentMethod,
+  type RequestOpts,
+  type StripeApi,
+} from "./stripe";
+
+export const MAX_TASKS = 20;
+/** Everything, including the last database write, is done inside this. The route's platform limit is 60 s. */
+export const RUN_BUDGET_MS = 45_000;
+/**
+ * The longest one task can take (two Stripe calls at TASK_TIMEOUT_MS plus the database). A task is
+ * only claimed while this much of the budget is left, so a claimed task is always attempted and the
+ * run still ends on time.
+ */
+export const TASK_WORST_MS = 15_000;
+const TASK_TIMEOUT_MS = 6_000;
+
+export interface Deps {
+  stripe: StripeApi;
+  db: PaymentsDb;
+}
+export interface RunSummary {
+  processed: number;
+  succeeded: number;
+  /** Declines and final failures, recorded in the database. */
+  failed: number;
+  /** Outcome not known yet: left `processing`; the database re-issues it with the same key, or parks it after 23 h. */
+  pending: number;
+}
+export interface TaskOutcome {
+  taskId: string;
+  result: "succeeded" | "failed" | "pending";
+}
+
+/** Thrown when the queue itself can't be read; `step` is safe to log. */
+export class RunError extends Error {
+  constructor(public step: string) {
+    super(`payments run failed at ${step}`);
+    this.name = "RunError";
+  }
+}
+
+/**
+ * Drains due payment tasks one at a time: claim one, settle it with Stripe, record the result,
+ * repeat — at most `max` tasks and never past the time budget. Because a task is claimed only when
+ * there is time to attempt it, none is ever left claimed and untouched.
+ */
+export async function runTasks(
+  deps: Deps,
+  opts: { max?: number; budgetMs?: number; now?: () => number } = {},
+): Promise<{ summary: RunSummary; outcomes: TaskOutcome[] }> {
+  const now = opts.now ?? Date.now;
+  const max = Math.min(opts.max ?? MAX_TASKS, MAX_TASKS);
+  const budget = opts.budgetMs ?? RUN_BUDGET_MS;
+  const started = now();
+  const outcomes: TaskOutcome[] = [];
+  const seen = new Set<string>();
+  while (outcomes.length < max && now() - started + TASK_WORST_MS <= budget) {
+    let task: PaymentTask | undefined;
+    try {
+      [task] = await deps.db.claimTasks(1);
+    } catch (e) {
+      logPayments("run: claim failed", e instanceof DbError ? e.code : undefined);
+      if (outcomes.length === 0) throw new RunError("claim");
+      break;
+    }
+    // The same task twice in one run means the queue is not advancing: stop rather than spin.
+    if (!task || seen.has(task.taskId)) break;
+    seen.add(task.taskId);
+    outcomes.push({ taskId: task.taskId, result: await settle(deps, task) });
+  }
+  const count = (r: TaskOutcome["result"]) => outcomes.filter((o) => o.result === r).length;
+  return { summary: { processed: outcomes.length, succeeded: count("succeeded"), failed: count("failed"), pending: count("pending") }, outcomes };
+}
+
+type Verdict =
+  | { ok: true; reference: string }
+  /** `retryable`: a decline the database retries on its schedule; otherwise final. */
+  | { ok: false; reference: string | null; error: string; retryable: boolean }
+  /** Unknown outcome: record nothing. */
+  | null;
+
+async function settle(deps: Deps, task: PaymentTask): Promise<TaskOutcome["result"]> {
+  let verdict: Verdict;
+  try {
+    verdict = task.kind === "refund" ? await refund(deps.stripe, task) : await charge(deps.stripe, task);
+  } catch {
+    logPayments(`run: ${task.kind} task threw`);
+    verdict = null;
+  }
+  if (!verdict) return "pending";
+  try {
+    if (verdict.ok) await deps.db.completeTask(task.taskId, true, verdict.reference, null, false);
+    else await deps.db.completeTask(task.taskId, false, verdict.reference, verdict.error, verdict.retryable);
+  } catch (e) {
+    // Stripe has answered but the database has not heard: the task stays `processing`. The
+    // database hands it out again with the same idempotency key (Stripe then repeats this same
+    // answer) for up to 23 hours; after that it parks the task for the owner to check in Stripe.
+    logPayments(`run: ${task.kind} result not recorded`, e instanceof DbError ? e.code : undefined);
+    return "pending";
+  }
+  return verdict.ok ? "succeeded" : "failed";
+}
+
+const final = (error: string, reference: string | null = null): Verdict => ({ ok: false, reference, error, retryable: false });
+const NO_CARD = "No card on file";
+const NOT_PROCESSED = "Payment could not be processed";
+
+/** Off-session charge of the saved card for a balance or a scheduled visit's deposit. */
+async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
+  // The amount is the database's, in whole cents, and so is the idempotency key — this code never
+  // makes one up. A re-claimed task re-sends the identical request and Stripe returns the first
+  // result instead of charging again; a task that arrives without a key is failed, not sent.
+  if (task.amountCents <= 0 || !task.idempotencyKey) return final(NOT_PROCESSED);
+  if (!isStripeId(task.stripeCustomerId, "cus_")) return final(NO_CARD);
+  const opts: RequestOpts = { timeout: TASK_TIMEOUT_MS, maxNetworkRetries: 0 };
+  try {
+    const paymentMethod = await savedPaymentMethod(stripe, task.stripeCustomerId, opts);
+    if (!paymentMethod) return final(NO_CARD);
+    const created = await stripe.paymentIntents.create(
+      {
+        amount: task.amountCents,
+        currency: task.currency,
+        customer: task.stripeCustomerId,
+        payment_method: paymentMethod,
+        off_session: true,
+        confirm: true,
+        automatic_payment_methods: { enabled: true, allow_redirects: "never" },
+        metadata: { task_id: task.taskId, kind: task.kind, ...(task.jobId ? { job: task.jobId } : {}) },
+      },
+      { ...opts, idempotencyKey: task.idempotencyKey },
+    );
+    let intent = fromPaymentIntent(created);
+    // A replayed response can be older than the truth, so anything not final is read again.
+    if (intent.status !== "succeeded") intent = fromPaymentIntent(await stripe.paymentIntents.retrieve(intent.id, undefined, opts));
+    if (intent.status === "succeeded") return { ok: true, reference: intent.id };
+    if (intent.status === "processing") return null; // the webhook records the result
+    if (intent.status === "requires_action" || intent.status === "requires_confirmation") {
+      // Nobody is there to pass a bank challenge: release the hold and ask for a card that works.
+      await cancelIntent(stripe, intent.id);
+      return { ok: false, reference: intent.id, error: AUTH_REQUIRED_MESSAGE, retryable: true };
+    }
+    return { ok: false, reference: intent.id, error: intent.lastError?.slice(0, 300) || "Your card was declined.", retryable: true };
+  } catch (e) {
+    const failure = classifyStripeError(e);
+    if (failure.kind === "card") return { ok: false, reference: failure.intentId, error: failure.message, retryable: true };
+    if (failure.kind === "invalid") {
+      logPayments(`run: ${task.kind} rejected by stripe`, failure.code);
+      return final(failure.code === "resource_missing" ? NO_CARD : NOT_PROCESSED);
+    }
+    logPayments(`run: ${task.kind} outcome unknown`, failure.code);
+    return null;
+  }
+}
+
+/**
+ * A refund needs only the intent, the amount and the key: it is sent even when the job or the
+ * customer's account no longer exists (their ids are then null on the task).
+ */
+async function refund(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
+  if (task.amountCents <= 0 || !task.idempotencyKey || !isStripeId(task.paymentIntentId, "pi_")) return final("Nothing to refund");
+  const opts: RequestOpts = { timeout: TASK_TIMEOUT_MS, maxNetworkRetries: 0 };
+  try {
+    const made = await stripe.refunds.create(
+      { payment_intent: task.paymentIntentId, amount: task.amountCents, metadata: { task_id: task.taskId } },
+      { ...opts, idempotencyKey: task.idempotencyKey },
+    );
+    if (made.status === "failed" || made.status === "canceled") return final("The refund was not accepted", made.id);
+    return { ok: true, reference: made.id }; // succeeded, or pending at the bank
+  } catch (e) {
+    const failure = classifyStripeError(e);
+    if (failure.kind === "invalid" && failure.code === "charge_already_refunded") {
+      // The money already went back (an earlier run, or by hand in the dashboard): record that refund.
+      try {
+        const existing = (await stripe.refunds.list({ payment_intent: task.paymentIntentId, limit: 1 }, opts)).data[0];
+        if (existing) return { ok: true, reference: existing.id };
+      } catch {
+        return null;
+      }
+      return final("Already refunded");
+    }
+    if (failure.kind === "invalid" || failure.kind === "card") {
+      logPayments("run: refund rejected by stripe", failure.code);
+      return final("The refund could not be processed");
+    }
+    logPayments("run: refund outcome unknown", failure.code);
+    return null;
+  }
+}
