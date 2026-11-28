@@ -11,7 +11,7 @@ import { timeAgo } from "@/lib/format";
 import { badgeLabel } from "@/lib/notify/inbox";
 import { notificationTarget } from "@/lib/notify/paths";
 import type { AppNotification } from "@/lib/types";
-import { kindLook, TONE_CLASS } from "./kinds";
+import { kindLook, kindTitle, TONE_CLASS } from "./kinds";
 import { useNotifications } from "./useNotifications";
 
 /**
@@ -112,7 +112,7 @@ export function NotificationBell() {
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className={clsx("block break-words text-[15px] leading-snug", isUnread ? "font-bold text-ink" : "font-semibold text-ink-2")}>
-                            {n.title}
+                            {kindTitle(n.kind, n.title)}
                           </span>
                           <span className="mt-0.5 block break-words text-sm leading-snug text-ink-2">{n.body}</span>
                           <span className="mt-1 block text-xs text-ink-3">{timeAgo(n.created_at)}</span>

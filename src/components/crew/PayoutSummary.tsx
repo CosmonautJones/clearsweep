@@ -6,6 +6,7 @@ import { CheckCircle2, Hourglass, PartyPopper, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { duration, money } from "@/lib/format";
+import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
 import { Stat } from "./CrewUI";
 import { timeLeft } from "./crewData";
 
@@ -20,12 +21,15 @@ export interface PayoutData {
 
 /** Big payout block with the clean / travel split. */
 export function PayoutBreakdown({ data, label = "You earned", note }: { data: PayoutData; label?: string; note?: string }) {
+  // Only simulated payments are called simulated; with real cards BrightClean pays cleaners through payroll.
+  const mode = usePaymentsMode();
+  const fallback = mode === "simulated" ? "Simulated payout · demo mode" : mode ? "Paid by BrightClean through payroll" : "\u00a0";
   return (
     <div className="space-y-3">
       <div className="rounded-2xl bg-ink px-4 py-5 text-center text-white">
         <div className="text-xs font-bold uppercase tracking-widest text-white/60">{label}</div>
         <div className="mt-1 text-5xl font-black tracking-tight text-brand tabular-nums">{money(data.payout)}</div>
-        <div className="mt-1 text-xs text-white/70">{note ?? "Simulated payout · demo mode"}</div>
+        <div className="mt-1 text-xs text-white/70">{note ?? fallback}</div>
       </div>
       <div className="grid grid-cols-3 gap-2">
         <Stat label="Cleaning" value={money(data.clean)} />

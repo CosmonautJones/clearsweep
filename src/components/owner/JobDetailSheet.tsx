@@ -7,7 +7,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { ErrorNote, Pill, Spinner, StatusBadge } from "@/components/ui";
 import { StagedPhoto } from "@/components/ui/Stage";
 import { ManageClean } from "@/components/owner/ManageClean";
-import { PaymentHistory } from "@/components/checkout/SimulatedCheckout";
+import { PaymentHistory } from "@/components/checkout/Receipt";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { BOOKING_LABEL, CONDITION_LABEL, duration, errMsg, FLOORING_LABEL, money, TIER_LABEL, windowLabel } from "@/lib/format";

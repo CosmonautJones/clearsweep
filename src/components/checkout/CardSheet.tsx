@@ -1,0 +1,211 @@
+"use client";
+
+// Loaded on demand (see lazy.tsx) and only in Stripe mode.
+import { useEffect, useMemo, useRef, useState } from "react";
+import clsx from "clsx";
+import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
+import type { Stripe, StripeElementsOptions } from "@stripe/stripe-js";
+import { CheckCircle2, Lock } from "lucide-react";
+import { Button, ErrorNote, Spinner } from "@/components/ui";
+import { Sheet } from "@/components/ui/Sheet";
+import { money } from "@/lib/format";
+import { createCardSetup, retryPayment, saveCard } from "@/lib/payments/client";
+import { MESSAGES } from "@/lib/payments/failures";
+import { cardLabel } from "@/lib/payments/receipt";
+import { ConsentBox } from "./ConsentBox";
+import { StripeTestTag } from "./ModeTag";
+import { APPEARANCE, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
+
+export interface CardSheetProps {
+  open: boolean;
+  onClose: () => void;
+  /** Card currently on file ("Visa •••• 4242"), if any. */
+  current?: string | null;
+  /** After saving the card, charge this job's failed balance again. */
+  retry?: { jobId: string; amount: number } | null;
+  /** The card was saved (and the retry queued, when asked for). */
+  onSaved?: () => void;
+}
+
+const OPTIONS: StripeElementsOptions = { mode: "setup", currency: "usd", appearance: APPEARANCE };
+
+/** "Update card": saves a new card with a SetupIntent, then optionally retries a failed balance. */
+export function CardSheet(props: CardSheetProps) {
+  const [stripe, setStripe] = useState<Stripe | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!props.open) return;
+    let alive = true;
+    setLoadError(false);
+    getStripe().then(
+      (s) => alive && (s ? setStripe(s) : setLoadError(true)),
+      () => alive && setLoadError(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [props.open, attempt]);
+  const options = useMemo(() => OPTIONS, []);
+  if (!props.open) return null;
+  return (
+    <Elements stripe={stripe} options={options}>
+      <Inner {...props} loadError={loadError} retryLoad={() => setAttempt((n) => n + 1)} />
+    </Elements>
+  );
+}
+
+type Phase = "form" | "saving" | "saved";
+
+function Inner({ open, onClose, current, retry, onSaved, loadError, retryLoad }: CardSheetProps & { loadError: boolean; retryLoad: () => void }) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [phase, setPhase] = useState<Phase>("form");
+  const [consent, setConsent] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [elementFailed, setElementFailed] = useState(false);
+  const [elementKey, setElementKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ card: string | null; retried: boolean; retryError: string | null } | null>(null);
+  const lock = useRef(false);
+
+  const save = async () => {
+    if (lock.current || !stripe || !elements || !consent || !ready) return;
+    lock.current = true;
+    setError(null);
+    setPhase("saving");
+    const stop = (message: string) => {
+      setError(message);
+      setPhase("form");
+    };
+    try {
+      const submitted = await elements.submit();
+      if (submitted.error) return stop(submitted.error.message ?? MESSAGES.card);
+      const setup = await createCardSetup(consent);
+      if (setup.kind === "error") return stop(setup.message);
+      const result = await stripe.confirmSetup({
+        elements,
+        clientSecret: setup.clientSecret,
+        confirmParams: { return_url: window.location.href },
+        redirect: "if_required",
+      });
+      let intentId = result.setupIntent?.id ?? null;
+      if (result.error) {
+        const already = result.error.setup_intent;
+        if (already?.status !== "succeeded" && already?.status !== "processing") return stop(result.error.message ?? MESSAGES.card);
+        intentId = already.id;
+      }
+      // Best effort: a webhook saves the card as well, so a slow answer here is not a failure.
+      const stored = intentId ? await saveCard(intentId) : null;
+      const card = stored?.kind === "saved" && stored.card ? cardLabel(stored.card.brand, stored.card.last4) : null;
+      let retryError: string | null = null;
+      if (retry) {
+        const queued = await retryPayment(retry.jobId);
+        if (queued.kind === "error") retryError = queued.message;
+      }
+      setSaved({ card, retried: !!retry && !retryError, retryError });
+      setPhase("saved");
+      onSaved?.();
+    } catch {
+      stop(MESSAGES.network);
+    } finally {
+      lock.current = false;
+    }
+  };
+
+  const busy = phase === "saving";
+  const title = (
+    <span className="flex flex-wrap items-center gap-2">
+      {current ? "Update card" : "Add a card"} <StripeTestTag />
+    </span>
+  );
+
+  if (phase === "saved" && saved) {
+    return (
+      <Sheet
+        modal={false}
+        open={open}
+        onClose={onClose}
+        title={title}
+        footer={
+          <Button size="lg" full onClick={onClose}>
+            Done
+          </Button>
+        }
+      >
+        <div role="status" className="flex flex-col items-center gap-3 py-8 text-center">
+          <span className="flex h-20 w-20 items-center justify-center rounded-full bg-brand-soft text-brand animate-fade-in">
+            <CheckCircle2 className="h-12 w-12" />
+          </span>
+          <p className="text-xl font-extrabold">Card saved</p>
+          <p className="max-w-xs text-sm text-ink-2">
+            {saved.card ? `${saved.card} is now the card on file. ` : "Your new card is now the card on file. "}
+            {saved.retried && retry
+              ? `We're charging the ${money(retry.amount)} balance to it now and will notify you when it's paid.`
+              : !retry
+                ? "It will be used for your balance and scheduled visits."
+                : ""}
+          </p>
+          {saved.retryError && <ErrorNote>Your card was saved, but we couldn&apos;t start the payment: {saved.retryError}</ErrorNote>}
+        </div>
+      </Sheet>
+    );
+  }
+
+  return (
+    <Sheet
+      modal={false}
+      open={open}
+      onClose={busy ? () => {} : onClose}
+      title={title}
+      footer={
+        <div className="space-y-2">
+          <Button size="lg" full loading={busy} disabled={!consent || !ready || !stripe} onClick={save}>
+            {busy ? "Saving card…" : retry ? `Save card & pay ${money(retry.amount)}` : "Save card"}
+          </Button>
+          <p className="flex items-center justify-center gap-1 text-center text-[11px] text-ink-3">
+            <Lock className="h-3 w-3 shrink-0" />
+            {!consent && !busy ? "Tick the box above to continue" : "Secure payment by Stripe"}
+          </p>
+        </div>
+      }
+    >
+      <div className={clsx("space-y-4", busy && "pointer-events-none opacity-60")} aria-busy={busy}>
+        <p className="text-sm text-ink-2">
+          {retry
+            ? `Enter a card for the ${money(retry.amount)} balance. It replaces ${current ?? "the card on file"} for later charges too.`
+            : current
+              ? `This replaces ${current} for your balance and scheduled plan visits. Nothing is charged now.`
+              : "Saved for your balance and scheduled plan visits. Nothing is charged now."}
+        </p>
+        {loadError || elementFailed ? (
+          <div className="space-y-2">
+            <ErrorNote>{STRIPE_LOAD_ERROR}</ErrorNote>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setElementFailed(false);
+                setReady(false);
+                setElementKey((k) => k + 1);
+                retryLoad();
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <div className="relative min-h-24">
+            {!ready && (
+              <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 rounded-xl bg-surface-2 text-sm text-ink-3">
+                <Spinner className="h-5 w-5" /> Loading secure card form…
+              </div>
+            )}
+            <PaymentElement key={elementKey} options={{ layout: "tabs" }} onReady={() => setReady(true)} onLoadError={() => setElementFailed(true)} />
+          </div>
+        )}
+        <ConsentBox checked={consent} onChange={setConsent} />
+        <ErrorNote>{error}</ErrorNote>
+      </div>
+    </Sheet>
+  );
+}

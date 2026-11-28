@@ -22,6 +22,7 @@ import {
 import { JobMap } from "@/components/map/JobMap";
 import { Button, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
 import { KpiTile, Panel, StatusStack } from "@/components/owner/OwnerUI";
+import { UnpaidBalances } from "@/components/owner/UnpaidBalances";
 import { hubRadius, nextHubInsight, useHubs, useOverview, useRateCard } from "@/components/owner/data";
 import { opsRpc } from "@/components/ops/rpc";
 import { money } from "@/lib/format";
@@ -90,6 +91,8 @@ export default function OwnerOverview() {
         <KpiTile label="Pipeline value" icon={BadgeDollarSign} value={money(data.pipeline_value)} sub="Not yet completed" />
         <KpiTile label="Travel fees" icon={Route} value={money(data.travel_fees)} sub="All non-cancelled jobs" />
       </div>
+
+      <UnpaidBalances reported={data.unpaid} />
 
       {/* Clients + reach */}
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">

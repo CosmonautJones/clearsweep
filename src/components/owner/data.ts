@@ -5,6 +5,8 @@ import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg } from "@/lib/format";
 import { milesBetween } from "@/lib/geo";
+import { isMissingColumn } from "@/lib/payments/mode";
+import { unpaidFromJobs, unpaidFromOverview, type UnpaidItem } from "@/lib/payments/receipt";
 import { num } from "@/lib/types";
 import type { Condition, Flooring, Hub, Job, JobStatus, Profile, RateCard, SubscriptionPlan } from "@/lib/types";
 
@@ -139,6 +141,8 @@ export interface Overview {
   avg_distance_miles: number | null;
   outside_free_radius: number;
   demand: DemandPoint[];
+  /** Balances / visit deposits Stripe hasn't collected. Null on databases that don't report them (before phase 3). */
+  unpaid: UnpaidItem[] | null;
 }
 
 function normalizeOverview(r: Record<string, unknown>): Overview {
@@ -154,6 +158,7 @@ function normalizeOverview(r: Record<string, unknown>): Overview {
     new_clients_pending_baseline: num(r.new_clients_pending_baseline),
     avg_distance_miles: r.avg_distance_miles == null ? null : num(r.avg_distance_miles),
     outside_free_radius: num(r.outside_free_radius),
+    unpaid: unpaidFromOverview(r.unpaid),
     demand: (((r.demand as unknown[]) ?? []) as Record<string, unknown>[])
       .map((d) => ({
         lat: num(d.lat),
@@ -183,6 +188,73 @@ export function useOverview() {
   }, [load]);
   useRealtime([{ table: "jobs" }, { table: "profiles" }], () => load(), [load]);
   return { data, error, reload: load, loading: !data && !error };
+}
+
+/**
+ * Unpaid balances for the overview, with the customers' names. Uses what `owner_overview` reported;
+ * on a database whose overview doesn't, reads `jobs.balance_status` itself. `null` = this database
+ * has no such column (before the payments migration): show nothing.
+ */
+export function useUnpaid(reported: UnpaidItem[] | null | undefined) {
+  const [fromJobs, setFromJobs] = useState<UnpaidItem[] | null | undefined>(undefined);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const needJobs = reported === null;
+  const load = useCallback(async () => {
+    if (!needJobs) return;
+    const { data, error } = await supabase()
+      .from("jobs")
+      .select("id, customer_id, estimated_price, deposit_amount, balance_status, deposit_status")
+      .or("balance_status.in.(due,failed),deposit_status.in.(due,failed)");
+    if (error) return setFromJobs(isMissingColumn(error) ? null : []);
+    setFromJobs(unpaidFromJobs((data as Job[]) ?? []));
+  }, [needJobs]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  useRealtime(needJobs ? [{ table: "jobs" }] : [], () => load(), [needJobs, load]);
+
+  const items = reported === undefined ? undefined : (reported ?? fromJobs);
+  const ids = [...new Set((items ?? []).map((i) => i.customerId).filter(Boolean) as string[])].sort().join(",");
+  useEffect(() => {
+    if (!ids) return;
+    let alive = true;
+    supabase()
+      .from("profiles")
+      .select("id, full_name")
+      .in("id", ids.split(","))
+      .then(({ data }) => alive && setNames(Object.fromEntries(((data as { id: string; full_name: string }[]) ?? []).map((p) => [p.id, p.full_name]))));
+    return () => {
+      alive = false;
+    };
+  }, [ids]);
+  return { items, names };
+}
+
+/**
+ * Whether a job's failed charge has an unknown outcome (only `owner_overview().unpaid` says so).
+ * `undefined` while asking; `false` on databases that don't report it.
+ */
+export function useOutcomeUnknown(jobId: string, enabled: boolean, version = 0): boolean | undefined {
+  const [state, setState] = useState<{ key: string; value: boolean } | null>(null);
+  const key = `${jobId}:${version}`;
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    supabase()
+      .rpc("owner_overview")
+      .then(
+        ({ data }) => {
+          const list = unpaidFromOverview((data as Record<string, unknown> | null)?.unpaid) ?? [];
+          if (alive) setState({ key, value: list.some((i) => i.jobId === jobId && i.outcomeUnknown) });
+        },
+        () => alive && setState({ key, value: false }),
+      );
+    return () => {
+      alive = false;
+    };
+  }, [jobId, enabled, key]);
+  if (!enabled) return false;
+  return state?.key === key ? state.value : undefined;
 }
 
 // ---------- All jobs (owner reads every row via RLS) ----------

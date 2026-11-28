@@ -9,6 +9,10 @@ import {
   CircleCheck,
   CircleX,
   ClipboardCheck,
+  CreditCard,
+  ReceiptText,
+  RotateCcw,
+  TriangleAlert,
   ListChecks,
   ListPlus,
   MessageCircle,
@@ -45,7 +49,23 @@ const KINDS: Record<string, { icon: Icon; tone: KindTone }> = {
   visit_scheduled: { icon: CalendarCheck, tone: "brand" },
   visit_reminder: { icon: AlarmClock, tone: "brand" },
   new_message: { icon: MessageCircle, tone: "brand" },
+  // Payments (phase 3)
+  payment_failed: { icon: TriangleAlert, tone: "bad" },
+  payment_succeeded: { icon: ReceiptText, tone: "good" },
+  refund_issued: { icon: RotateCcw, tone: "good" },
+  card_needed: { icon: CreditCard, tone: "warn" },
 };
+
+/** Headline to show when a notification row arrives without its own title. */
+const FALLBACK_TITLE: Record<string, string> = {
+  payment_failed: "Payment didn't go through",
+  payment_succeeded: "Payment received",
+  refund_issued: "Refund on its way",
+  card_needed: "Add a card to keep your visits",
+};
+export function kindTitle(kind: string, title: string | null | undefined): string {
+  return (title ?? "").trim() || FALLBACK_TITLE[kind] || "Update";
+}
 
 /** Icon + colour for a notification kind; unknown kinds (added by a later migration) get the bell. */
 export function kindLook(kind: string): { icon: Icon; tone: KindTone } {
