@@ -1,0 +1,213 @@
+# Phase 3 — database interface for the payment routes and UI
+
+Migration: `supabase/migrations/20261201000019_pilot_payments.sql`. Tests: `tests/pilot-payments.sql`.
+This file is the contract between the database and the server routes / UI. It is kept in step
+with the migration.
+
+## How the routes call the database
+
+- Every function the routes need is in schema **`public`** with a **`pay_`** prefix, so
+  supabase-js `.rpc('pay_…')` with the **service-role key** reaches it. `anon` and
+  `authenticated` cannot execute any of them (revoked; tested). Never call them with a user's
+  token.
+- All are `security definer` with an explicit `search_path`. Arguments are passed by name
+  (`p_…`) exactly as written below.
+- Money in the database is `numeric` dollars. Every amount that crosses this boundary is also
+  given in **integer cents** (`…_cents = round(x * 100)::int`); use the cents fields with
+  Stripe and never recompute them.
+- Errors are plain `raise exception` messages meant for the user (PostgREST `message`), with
+  the existing custom codes in `code`: `CS001` quote changed, `CS005` outside the service
+  area, plus new `CS006` (this checkout has ended — mint a new request id) and `CS007`
+  (Stripe customer mismatch — call start again).
+- **Acting for a user.** Booking functions use `auth.uid()`. `pay_prepare_checkout` and
+  `pay_finalize_checkout` set `request.jwt.claims` (and `request.jwt.claim.sub`) to the
+  customer for the duration of the booking call (transaction-local `set_config`) and put the
+  caller's values back before returning. Nothing else is needed from the route; the
+  customer's id comes from the verified bearer token (`p_user`) or from the stored session
+  (finalize).
+
+## Modes
+
+`app_settings.payments_mode` is `'simulated'` (default) or `'stripe'`; readable by the client
+(`select payments_mode, live from app_settings`).
+
+- `simulated`: everything behaves exactly as before this migration.
+- `stripe`: the client RPC `confirm_clean` raises `Online payment is required to book`.
+  Bookings are created only by `pay_finalize_checkout`.
+- Each job records the mode it was booked under in `jobs.payments_mode`; approval, cancellation
+  and refunds follow **the job's** mode, so jobs booked before a switch finish the way they
+  started.
+- Switch (SQL editor only): `select private.set_payments_mode('stripe');` — refused unless
+  `app_settings.live` is true. `select private.set_payments_mode('simulated');` switches back.
+
+## Columns the UI reads
+
+- `profiles.card_brand`, `profiles.card_last4`, `profiles.card_consent_at` (own row, as today).
+  The Stripe customer id is **not** on `profiles` (it lives in `private.stripe_customers`), so
+  `select("*")` keeps working.
+- `payments.status` (`pending | succeeded | failed | refunded | cancelled`),
+  `payments.failure_message`, `payments.attempts`, `payments.note`, `payments.updated_at`,
+  `payments.stripe_payment_intent_id`, `payments.stripe_refund_id`.
+  **Totals shown to users must sum only `status = 'succeeded'` rows** (a Stripe refund row is
+  `pending` then `refunded`, with a negative amount; show it as "Refunded").
+- `jobs.payments_mode`, `jobs.balance_status` and `jobs.deposit_status`
+  (`null | 'due' | 'paid' | 'failed'`).
+- `owner_overview()` keeps every existing key and adds `collected` (succeeded money in minus
+  refunds), `unpaid_balances` (dollars) and `unpaid` (array of
+  `{job_id, customer_id, kind, amount, status, attempts, next_attempt_at, last_error}`).
+- New notification kinds: `payment_failed`, `payment_succeeded`, `refund_issued`,
+  `card_needed`.
+
+## Checkout
+
+### `pay_prepare_checkout(p_user uuid, p_request_id uuid, p_payload jsonb) returns jsonb`
+
+Validates by running the real booking (`confirm_clean`'s own code) inside a savepoint that is
+always rolled back, so it raises exactly what `confirm_clean` would (same messages and codes)
+and writes no job. Then stores / refreshes the `checkout_sessions` row (2-hour expiry).
+
+`p_payload` keys = `confirm_clean`'s parameters without `p_request_id`:
+`p_expected_total`, `p_expected_deposit`, `p_expected_cancel_hours` (**required** — what the
+customer saw; a difference raises `CS001` as today), `p_booking_type`, `p_tier`, `p_address`,
+`p_lat`, `p_lng`, `p_sqft`, `p_bedrooms`, `p_bathrooms`, `p_flooring` (JSON array of strings),
+`p_condition`, `p_scheduled_window`, `p_scheduled_end`, `p_layout_notes`, `p_rooms`, `p_plan`,
+plus **`consent: true`** (required; otherwise `Please authorise the card to continue`).
+The route must overwrite `p_address`, `p_lat`, `p_lng` from the location token first.
+
+Returns
+
+```json
+{ "status": "open", "request_id": "…", "quote": { … }, "total": 180.00, "deposit": 45.00,
+  "total_cents": 18000, "deposit_cents": 4500, "intent_type": "payment",
+  "stripe_customer_id": "cus_… or null", "stripe_payment_intent_id": "pi_… or null",
+  "superseded_intent_id": "pi_… or null", "email": "…", "full_name": "…", "expires_at": "…" }
+```
+
+or, when this request id already produced a booking, `{ "status": "booked", "job_id": "…" }`.
+
+- `intent_type` is `"setup"` when `deposit_cents = 0` (credit redemption) — create a
+  SetupIntent; otherwise a PaymentIntent for exactly `deposit_cents`.
+- `stripe_payment_intent_id` is the intent already attached for this exact deposit (reuse it).
+  When the deposit changed since the last call it is null and the old id is returned as
+  `superseded_intent_id`: cancel that intent in Stripe (best effort).
+- Errors: `Checkout not found` (request id belongs to someone else), `CS006` (the session was
+  closed by a failed finalize; the wizard must mint a new request id).
+
+### `pay_attach_checkout_intent(p_request_id uuid, p_user uuid, p_intent_id text, p_stripe_customer_id text) returns void`
+
+Records the intent (PaymentIntent or SetupIntent id) on the open session and the Stripe
+customer for the user (first writer wins; a different stored customer raises `CS007`).
+`Checkout not found` for another user's or a closed / expired session.
+
+### `pay_finalize_checkout(p_request_id uuid, p_intent_id text, p_amount_cents integer, p_card_brand text, p_card_last4 text) returns jsonb`
+
+Call only after Stripe says the intent `succeeded` (client `complete` route **and** the
+`payment_intent.succeeded` / `setup_intent.succeeded` webhook — both may call it, in any
+order, any number of times). `p_amount_cents` = `intent.amount_received` (0 for a SetupIntent).
+
+Returns `{ "job_id": "… or null", "status": "booked" | "quote_changed" | "amount_mismatch",
+"reason": "…", "refund_task_id": "… or null" }`.
+
+- `booked`: the job exists (created now or by an earlier call — same `job_id`), deposit
+  payment row is `succeeded` with the intent id, card + consent saved.
+- `quote_changed`: the booking could not be made at the price paid (price moved, slot passed,
+  no longer serviceable, …; `reason` holds the message). No job. Return 409 `{code:'CS001'}`.
+- `amount_mismatch`: the amount paid is not the session's deposit, or the intent is not the
+  session's current intent. No job.
+- **Refunds for the last two are queued by the database** in the same transaction (a `refund`
+  payment task for that intent, `refund_task_id`). Do **not** call `refunds.create` yourself
+  in the complete route; drain tasks (same code as `/api/payments/run`) or let the kick do it.
+  The session is closed (`failed`); the wizard must start again with a new request id.
+- Raises `Checkout not found` for an unknown request id.
+- An expired session that was nevertheless paid is still booked if the booking is still valid
+  (expiry only stops new payment attempts).
+
+## Payment tasks (`/api/payments/run`)
+
+### `pay_claim_payment_tasks(p_limit integer) returns setof jsonb`
+
+Claims up to `p_limit` (max 20) due tasks (`for update skip locked`), marks them
+`processing`. Also re-claims tasks stuck in `processing` for more than 10 minutes **with the
+same attempt number and idempotency key**. Each row:
+
+```json
+{ "task_id": "…", "kind": "balance" | "deposit_visit" | "refund", "job_id": "… or null",
+  "checkout_session_id": "… or null", "customer_id": "…", "amount_cents": 13500,
+  "currency": "usd", "stripe_customer_id": "cus_… or null",
+  "payment_intent_id": "pi_… (refund: the intent to refund; otherwise null)",
+  "attempt": 1, "idempotency_key": "task:<id>:1" }
+```
+
+- **Use `idempotency_key` verbatim** (`task:<task id>:<attempt>` for charges, `refund:<job id>`
+  or `refund:checkout:<intent>` for refunds).
+- Refunds: `refunds.create({payment_intent: payment_intent_id, amount: amount_cents})` —
+  always pass the amount (it can be a partial refund).
+- `stripe_customer_id` null on a charge → complete with `p_ok=false, p_retryable=false,
+  p_error='No card on file'`.
+
+### `pay_complete_payment_task(p_task_id uuid, p_ok boolean, p_intent_or_refund_id text, p_error text, p_retryable boolean) returns void`
+
+- `p_ok = true`: charge → payment row `succeeded` with the intent id, job `balance_status` /
+  `deposit_status = 'paid'`, `payment_succeeded` to the customer. Refund → payment row
+  `refunded` with the refund id, `refund_issued` to the customer. `p_intent_or_refund_id`
+  is required.
+- `p_ok = false, p_retryable = true` — **a definite decline of this attempt** (card error,
+  authentication required): payment `failed`, status `failed` on the job, `payment_failed` to
+  customer and owner, next attempt after 1 day, then 3 days, then final failure.
+- `p_ok = false, p_retryable = false` — final failure now (no card, customer gone).
+- Final failure of a `deposit_visit` cancels the visit (if not started).
+- **Unknown outcome** (timeout, 5xx, crash): do **not** call complete. The task stays
+  `processing` and is re-claimed after 10 minutes with the same idempotency key, so Stripe
+  returns the first result instead of charging twice.
+- Calling it again for a finished task is a no-op. A charge that succeeds after the job was
+  cancelled is recorded and a full refund of it is queued automatically.
+
+### Hand-off
+
+`select private.set_payments_config('https://<app>/api/payments/run', '<PAYMENTS_SECRET>');`
+(SQL editor; both null switches it off). The database POSTs `{}` with header
+`x-payments-secret` through pg_net when a task is queued and from pg_cron every 5 minutes
+(`clearsweep-payments-flush`) while something is due. No config or no pg_net → no-op.
+
+## Webhook helpers
+
+- `pay_record_stripe_event(p_id text, p_type text) returns boolean` — true the first time,
+  false for a duplicate (answer 200 and stop).
+- `pay_forget_stripe_event(p_id text) returns void` — call when handling failed and you are
+  about to answer 5xx, so Stripe's retry is processed.
+- `pay_payment_by_intent(p_intent_id text) returns jsonb` — null when unknown, else
+  `{ "type": "checkout", "request_id", "user_id", "status", "job_id", "deposit_cents",
+  "superseded": false }` (a checkout session's intent; `superseded: true` = an older intent of
+  that session — still call `pay_finalize_checkout`, which answers `amount_mismatch` and
+  queues the refund) or `{ "type": "payment", "payment_id", "job_id", "customer_id", "kind",
+  "status", "amount_cents", "task_id" }`.
+- `pay_mark_intent_result(p_intent_id text, p_ok boolean, p_error text) returns void` — for an
+  intent already recorded on a balance / visit payment: applies the same result as
+  `pay_complete_payment_task` (never downgrades a succeeded payment; unknown intent → no-op).
+  For checkout intents use `pay_finalize_checkout` on success; a failed checkout payment needs
+  no call.
+
+## Cards and customers
+
+- `pay_customer(p_user uuid) returns jsonb` — `{ "user_id", "email", "full_name", "role",
+  "stripe_customer_id", "card_brand", "card_last4", "card_consent_at", "payments_mode",
+  "live" }` (null for an unknown user).
+- `pay_set_customer(p_user uuid, p_stripe_customer_id text) returns text` — stores the Stripe
+  customer if none is stored and returns the stored id (use the returned one).
+- `pay_set_card(p_user uuid, p_brand text, p_last4 text, p_consent boolean default false)
+  returns void` — card on file; `p_consent = true` also records `card_consent_at` (pass it
+  only when the consent line was shown and ticked, e.g. "Update card").
+- `pay_queue_balance_retry(p_user uuid, p_job_id uuid) returns void` — the customer's own job
+  with a failed balance or visit deposit: retried now. `Not your job` / `Nothing to retry`.
+
+## Owner RPCs (client, `authenticated`, owner-checked)
+
+- `owner_retry_payment(p_job_id uuid) returns void` — re-queues a failed balance / visit deposit.
+- `owner_mark_paid_offline(p_job_id uuid, p_note text) returns void` — cancels the open task,
+  records a succeeded `adjustment` payment for the amount owed (`method_label = 'Paid
+  offline'`, `note`), clears `failed`.
+
+## Tables (no client access; service role should prefer the functions)
+
+`checkout_sessions`, `payment_tasks`, `stripe_events` (public, RLS on, no policies, no grants
+to `anon` / `authenticated`), `private.stripe_customers`, `private.payments_config`.
