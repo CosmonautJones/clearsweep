@@ -31,6 +31,7 @@ export const PAYMENT_ROUTES = {
  * - `CS004` 409 — this customer already booked this slot (`job_id` of the earlier booking in `details`).
  * - `CS005` 409 — outside the service area.
  * - `CS006` 409 — this checkout has ended (it failed or was refunded). Start again with a NEW `request_id`.
+ *   After ANY 409 except `payment_incomplete`, the old request id is finished: mint a new one.
  * - `rejected` 409 — any other rule the database refused (message is safe to show).
  * - `unavailable` 502/503/504 — Stripe or the database could not be reached; safe to retry the same call.
  * - `server_error` 500.

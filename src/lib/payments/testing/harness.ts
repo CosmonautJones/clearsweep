@@ -213,7 +213,7 @@ export class FakeStripe implements StripeApi {
 
 interface Session {
   user: string;
-  status: "open" | "booked" | "failed";
+  status: "open" | "paid" | "booked" | "expired" | "failed";
   depositCents: number;
   intentId: string | null;
   superseded: string[];
@@ -224,7 +224,7 @@ export interface Task {
   task_id: string;
   kind: "balance" | "deposit_visit" | "refund";
   job_id: string | null;
-  customer_id: string;
+  customer_id: string | null;
   amount_cents: number;
   currency: string;
   stripe_customer_id: string | null;
@@ -349,6 +349,7 @@ export class FakeDb {
     pay_finalize_checkout: (a: Row) => {
       const s = this.sessions.get(a.p_request_id as string);
       if (!s) return raise("Checkout not found");
+      if (s.status === "booked" && !s.jobId) return raise("Checkout not found"); // its job was deleted
       if (s.status === "booked") return { data: { status: "booked", job_id: s.jobId, refund_task_id: null }, error: null };
       if (s.status === "failed") return { data: { status: "quote_changed", job_id: null, refund_task_id: null }, error: null };
       const amount = a.p_amount_cents as number;

@@ -79,6 +79,52 @@ describe("POST /api/checkout/complete", () => {
     expect(world.db.jobs).toHaveLength(0);
   });
 
+  it("answers from the database alone once the checkout is booked", async () => {
+    world.stripe.confirm(await started());
+    const first = await complete();
+    const stripeCalls = world.stripe.calls.length;
+    const finalized = world.db.count("pay_finalize_checkout");
+    expect((await complete()).json).toEqual(first.json);
+    expect(world.db.last("pay_checkout")).toEqual({ p_user: ALEX, p_request_id: REQUEST });
+    expect(world.stripe.calls.length).toBe(stripeCalls);
+    expect(world.db.count("pay_finalize_checkout")).toBe(finalized);
+  });
+
+  it.each(["open", "paid", "expired"] as const)("books a paid checkout whose session is %s", async (status) => {
+    world.stripe.confirm(await started());
+    world.db.sessions.get(REQUEST)!.status = status;
+    const res = await complete();
+    expect([res.status, res.json]).toEqual([200, { job_id: world.db.jobs[0].id }]);
+  });
+
+  it.each(["open", "paid", "expired"] as const)("does not book an unpaid checkout whose session is %s", async (status) => {
+    await started();
+    world.db.sessions.get(REQUEST)!.status = status;
+    const res = await complete();
+    expect([res.status, res.json.code]).toEqual([409, "payment_incomplete"]);
+    expect(world.db.count("pay_finalize_checkout")).toBe(0);
+  });
+
+  it("answers payment_incomplete before any intent exists, and CS006 for a closed checkout without one", async () => {
+    const session = { user: ALEX, status: "open" as const, depositCents: 4500, intentId: null, superseded: [], jobId: null, payload: {} };
+    world.db.sessions.set(REQUEST, session);
+    expect((await complete()).json.code).toBe("payment_incomplete");
+    world.db.sessions.set(REQUEST, { ...session, status: "failed" });
+    const closed = await complete();
+    expect([closed.status, closed.json.code]).toEqual([409, "CS006"]);
+    expect(world.stripe.calls).toEqual([]);
+    expect(world.db.count("pay_finalize_checkout")).toBe(0);
+  });
+
+  it("answers 404 when the database says booked but the job is gone", async () => {
+    world.stripe.confirm(await started());
+    await complete();
+    world.db.sessions.get(REQUEST)!.jobId = null;
+    const res = await complete();
+    expect([res.status, res.json.code]).toEqual([404, "not_found"]);
+    expect(world.db.jobs).toHaveLength(1);
+  });
+
   it("answers 202 while the bank is still settling, then books", async () => {
     const intent = await started();
     world.stripe.confirm(intent, "processing");

@@ -46,6 +46,11 @@ Request `{request_id}`.
 - 409 `payment_incomplete` (not paid yet: stay on the payment form) | `CS001` + `refunded: true`
   (paid, the quote moved meanwhile, refunded in full: refresh the quote, new `request_id`) | `CS004` | `CS005` | `rejected`.
 
+- 409 `CS006` — the checkout was closed before any payment existed.
+
+**After any 409 other than `payment_incomplete`, mint a new `request_id`** (the old checkout is
+closed in the database; reusing it answers `CS006`).
+
 Resume after a lost response (stored request id): call `complete` first; on 404/`payment_incomplete`
 call `start`.
 
@@ -56,6 +61,8 @@ call `start`.
 
 ## `POST /api/payments/retry`
 Request `{job_id}` → 200 `{queued: true}`; 404 `not_found`; 409 `rejected` (nothing failed to retry).
+`rejected` also covers a payment whose last charge has an unknown outcome (the owner has to check it
+in Stripe first); show the message as is.
 The outcome arrives on the job row (`balance_status`) and as a notification.
 
 ## Not called by the browser

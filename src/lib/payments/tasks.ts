@@ -31,7 +31,7 @@ export interface RunSummary {
   succeeded: number;
   /** Declines and final failures, recorded in the database. */
   failed: number;
-  /** Outcome not known yet: left `processing` for the database to hand out again with the same key. */
+  /** Outcome not known yet: left `processing`; the database re-issues it with the same key, or parks it after 23 h. */
   pending: number;
 }
 export interface TaskOutcome {
@@ -100,8 +100,9 @@ async function settle(deps: Deps, task: PaymentTask): Promise<TaskOutcome["resul
     if (verdict.ok) await deps.db.completeTask(task.taskId, true, verdict.reference, null, false);
     else await deps.db.completeTask(task.taskId, false, verdict.reference, verdict.error, verdict.retryable);
   } catch (e) {
-    // Stripe has answered but the database has not heard: the task stays `processing`, is handed
-    // out again with the same idempotency key, and Stripe repeats this same answer.
+    // Stripe has answered but the database has not heard: the task stays `processing`. The
+    // database hands it out again with the same idempotency key (Stripe then repeats this same
+    // answer) for up to 23 hours; after that it parks the task for the owner to check in Stripe.
     logPayments(`run: ${task.kind} result not recorded`, e instanceof DbError ? e.code : undefined);
     return "pending";
   }
@@ -114,8 +115,9 @@ const NOT_PROCESSED = "Payment could not be processed";
 
 /** Off-session charge of the saved card for a balance or a scheduled visit's deposit. */
 async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
-  // The amount is the database's, in whole cents, and the key is the database's too: a re-claimed
-  // task re-sends the identical request and Stripe returns the first result instead of charging again.
+  // The amount is the database's, in whole cents, and so is the idempotency key — this code never
+  // makes one up. A re-claimed task re-sends the identical request and Stripe returns the first
+  // result instead of charging again; a task that arrives without a key is failed, not sent.
   if (task.amountCents <= 0 || !task.idempotencyKey) return final(NOT_PROCESSED);
   if (!isStripeId(task.stripeCustomerId, "cus_")) return final(NO_CARD);
   const opts: RequestOpts = { timeout: TASK_TIMEOUT_MS, maxNetworkRetries: 0 };
@@ -158,6 +160,10 @@ async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
   }
 }
 
+/**
+ * A refund needs only the intent, the amount and the key: it is sent even when the job or the
+ * customer's account no longer exists (their ids are then null on the task).
+ */
 async function refund(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
   if (task.amountCents <= 0 || !task.idempotencyKey || !isStripeId(task.paymentIntentId, "pi_")) return final("Nothing to refund");
   const opts: RequestOpts = { timeout: TASK_TIMEOUT_MS, maxNetworkRetries: 0 };

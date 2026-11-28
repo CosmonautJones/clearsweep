@@ -144,6 +144,47 @@ describe("POST /api/payments/run", () => {
     expect(task).toMatchObject({ status: "done", result: { ok: true, reference: expect.stringMatching(/^re_/) } });
   });
 
+  it("still refunds when the job and the customer's account are gone", async () => {
+    const { customer } = world.stripe.customerWithCard();
+    const paid = await world.stripe.paymentIntents.create({ amount: 4500, currency: "usd", customer, metadata: {} });
+    world.stripe.confirm(paid.id);
+    const orphan = world.db.queue({ kind: "refund", amount_cents: 4500, payment_intent_id: paid.id, customer_id: null, stripe_customer_id: null, job_id: null });
+    expect((await run()).json).toEqual({ processed: 1, succeeded: 1, failed: 0, pending: 0 });
+    expect(world.stripe.last("refunds.create")).toMatchObject({ params: { payment_intent: paid.id, amount: 4500 }, opts: { idempotencyKey: orphan.idempotency_key } });
+    expect(orphan).toMatchObject({ status: "done", result: { ok: true, reference: expect.stringMatching(/^re_/) } });
+    expect(world.stripe.count("customers.retrieve")).toBe(0);
+  });
+
+  it("never invents an idempotency key: a task without one is failed, not sent", async () => {
+    const { customer } = world.stripe.customerWithCard();
+    const paid = await world.stripe.paymentIntents.create({ amount: 4500, currency: "usd", customer, metadata: {} });
+    world.stripe.confirm(paid.id);
+    const before = world.stripe.calls.length;
+    const charge = world.db.queue({ kind: "balance", idempotency_key: "" });
+    const refund = world.db.queue({ kind: "refund", payment_intent_id: paid.id, idempotency_key: undefined as never });
+    expect((await run()).json).toEqual({ processed: 2, succeeded: 0, failed: 2, pending: 0 });
+    for (const t of [charge, refund]) expect(t.result).toMatchObject({ ok: false, retryable: false });
+    expect(world.stripe.calls.length).toBe(before);
+    // Every key Stripe ever saw in a run is one the database issued.
+    world.db.queue({ kind: "balance" });
+    world.db.queue({ kind: "refund", payment_intent_id: paid.id, amount_cents: 100 });
+    await run();
+    const issued = new Set(world.db.tasks.map((t) => t.idempotency_key));
+    const sent = world.stripe.calls.slice(before).filter((c) => c.op === "paymentIntents.create" || c.op === "refunds.create");
+    expect(sent).toHaveLength(2);
+    for (const c of sent) expect(issued.has(c.opts!.idempotencyKey!)).toBe(true);
+  });
+
+  it("leaves a task whose outcome stays unknown to the database (re-issued, then parked): one attempt per run", async () => {
+    world.stripe.customerWithCard();
+    const task = world.db.queue({ kind: "balance" });
+    world.stripe.failures["paymentIntents.create"] = [stripeError("StripeConnectionError", "", "timeout")];
+    expect((await run()).json).toEqual({ processed: 1, succeeded: 0, failed: 0, pending: 1 });
+    expect(world.stripe.count("paymentIntents.create")).toBe(1); // no retry loop inside the run
+    expect(task.status).toBe("processing");
+    expect(task.result).toBeUndefined();
+  });
+
   it("records the existing refund when the charge was already refunded, and fails a refund with nothing to refund", async () => {
     const { customer } = world.stripe.customerWithCard();
     const paid = await world.stripe.paymentIntents.create({ amount: 4500, currency: "usd", customer, metadata: {} });

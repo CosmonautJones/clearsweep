@@ -167,7 +167,13 @@ export async function completeOwnCheckout(deps: Deps, userId: string, requestId:
   // Unknown and somebody else's look the same from outside.
   if (!session) throw new PayError(404, "not_found", "We couldn't find that checkout.");
   if (session.status === "booked" && session.jobId) return { status: 200 as const, body: { job_id: session.jobId } };
-  if (!session.intentId) throw new PayError(409, "payment_incomplete", "This payment has not been completed.");
+  if (!session.intentId) {
+    // Closed without a payment to look at: nothing can be completed under this request id any more.
+    if (session.status === "failed") throw new PayError(409, "CS006", "This checkout has ended. Start again.");
+    throw new PayError(409, "payment_incomplete", "This payment has not been completed.");
+  }
+  // open, expired (a paid checkout is still booked after its 2 hours) and failed (the answer
+  // then says whether the refund has gone out) are all decided by Stripe's state and the database.
   return completeCheckout(deps, requestId, session.intentId);
 }
 
