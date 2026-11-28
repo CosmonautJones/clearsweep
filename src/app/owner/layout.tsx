@@ -1,6 +1,6 @@
 "use client";
 
-import { LayoutDashboard, MapPinned, ReceiptText, Tags } from "lucide-react";
+import { LayoutDashboard, MapPinned, ReceiptText, Tags, Users } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
@@ -12,6 +12,7 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
         { href: "/owner", label: "Overview", icon: LayoutDashboard, prefix: false },
         { href: "/owner/pricing", label: "Pricing", icon: Tags },
         { href: "/owner/hubs", label: "Hubs", icon: MapPinned },
+        { href: "/owner/crew", label: "Crew", icon: Users },
         { href: "/owner/jobs", label: "Jobs", icon: ReceiptText },
       ]}
     >

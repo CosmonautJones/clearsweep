@@ -88,9 +88,12 @@ export function normalizeRoom(r: JobRoom): JobRoom {
 export async function fetchNames(ids: string[]): Promise<NameMap> {
   const uniq = [...new Set(ids.filter(Boolean))];
   if (!uniq.length) return {};
-  const { data } = await supabase().from("profiles").select("id, full_name").in("id", uniq);
+  // people_names only returns people who share a job with the caller. If it fails (or isn't
+  // migrated yet) callers fall back to a generic label instead of breaking the page.
+  const { data, error } = await supabase().rpc("people_names", { p_ids: uniq });
   const out: NameMap = {};
-  for (const p of (data ?? []) as Pick<Profile, "id" | "full_name">[]) out[p.id] = p.full_name;
+  if (error || !Array.isArray(data)) return out;
+  for (const p of data as Pick<Profile, "id" | "full_name">[]) if (p?.id && p.full_name) out[p.id] = p.full_name;
   return out;
 }
 

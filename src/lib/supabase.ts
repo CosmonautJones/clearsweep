@@ -2,7 +2,6 @@
 
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Role } from "./types";
 
 let client: SupabaseClient | null = null;
 
@@ -16,7 +15,9 @@ export function supabase(): SupabaseClient {
   return client;
 }
 
-export const DEMO_PASSWORD = "clearsweep-demo";
+// Shared password of the seeded demo accounts. Compiled out of live builds (the env check is inlined
+// at build time), and go_live() deletes those accounts from a production database anyway.
+export const DEMO_PASSWORD = process.env.NEXT_PUBLIC_APP_MODE === "live" ? "" : "clearsweep-demo";
 export const DEMO_ACCOUNTS = {
   newcomer: { email: "new@clearsweep.demo", name: "Sam Brooks" },
   customer: { email: "customer@clearsweep.demo", name: "Alex Rivera" },
@@ -26,10 +27,8 @@ export const DEMO_ACCOUNTS = {
 
 export type DemoAccount = keyof typeof DEMO_ACCOUNTS;
 
-/** Home route for each demo role. Use this everywhere routing depends on the signed-in role. */
-export function homeFor(role: Role | null | undefined): "/customer" | "/crew" | "/owner" {
-  return role === "crew" ? "/crew" : role === "owner" ? "/owner" : "/customer";
-}
+/** Home route for each role (pure; lives in authLogic so it can be unit-tested). */
+export { homeFor } from "./authLogic";
 
 /** Display copy for the role switcher / landing. */
 export const ROLE_INFO: Record<DemoAccount, { label: string; who: string }> = {

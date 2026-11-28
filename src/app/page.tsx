@@ -9,6 +9,8 @@ import { ErrorNote, PageLoader } from "@/components/ui";
 import { APP_VERSION } from "@/lib/version";
 import { homeFor, type DemoAccount } from "@/lib/supabase";
 import { errMsg } from "@/lib/format";
+import { IS_LIVE } from "@/lib/mode";
+import { ButtonLink } from "@/components/auth/AuthUI";
 
 const ENTRIES: {
   role: DemoAccount;
@@ -105,6 +107,28 @@ export default function Landing() {
         </div>
       </section>
 
+      {IS_LIVE ? (
+        <section className="mt-auto space-y-2.5 px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-8">
+          <ButtonLink href="/signup">
+            Get started <ChevronRight className="h-5 w-5" />
+          </ButtonLink>
+          <ButtonLink href="/login" variant="outline">
+            Log in
+          </ButtonLink>
+          <p className="pt-1 text-center text-xs text-ink-3">
+            On the BrightClean crew? Open the invite link BrightClean sent you to set up your account.
+          </p>
+        </section>
+      ) : (
+        <DemoEntry busy={busy} go={go} error={error} />
+      )}
+    </div>
+  );
+}
+
+function DemoEntry({ busy, go, error }: { busy: DemoAccount | null; go: (role: DemoAccount) => void; error: string | null }) {
+  return (
+    <>
       {/* Demo entry */}
       <section className="mt-auto space-y-2.5 px-4 pb-10 pt-8">
         <p className="text-center text-xs font-bold uppercase tracking-wider text-ink-3">Try the demo — pick a seat</p>
@@ -137,6 +161,6 @@ export default function Landing() {
           live.
         </p>
       </section>
-    </div>
+    </>
   );
 }

@@ -1,0 +1,174 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { CheckCircle2, KeyRound, LogOut, UserRound } from "lucide-react";
+import { useAuth } from "@/components/providers/AuthProvider";
+import { TextField } from "@/components/auth/AuthUI";
+import { ThemePicker } from "@/components/ThemePicker";
+import { Button, ErrorNote } from "@/components/ui";
+import { Sheet } from "@/components/ui/Sheet";
+import { supabase } from "@/lib/supabase";
+import { formatPhone, initialsOf, nameError, normalizePhone, phoneError, rpcErrorMessage } from "@/lib/authLogic";
+import { errMsg } from "@/lib/format";
+import { APP_VERSION } from "@/lib/version";
+import type { Role } from "@/lib/types";
+
+const ROLE_LABEL: Record<Role, string> = { customer: "Customer", crew: "BrightClean crew", owner: "Owner" };
+
+/** Live-mode header button + sheet: who's signed in, edit name / phone, theme, sign out. */
+export function AccountMenu() {
+  const { session, profile, signOut, refreshProfile } = useAuth();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const storedName = profile?.full_name ?? "";
+  const storedPhone = profile?.phone ?? "";
+
+  // Reset the form to what's stored every time the sheet opens.
+  useEffect(() => {
+    if (!open) return;
+    setFullName(storedName);
+    setPhone(formatPhone(storedPhone));
+    setTouched(false);
+    setSaved(false);
+    setError(null);
+  }, [open, storedName, storedPhone]);
+
+  const email = session?.user.email ?? "";
+  const initials = initialsOf(storedName);
+  const nameErr = nameError(fullName);
+  const phoneErr = phoneError(phone);
+  const nextPhone = normalizePhone(phone);
+  const dirty = fullName.trim() !== storedName || (nextPhone ?? phone) !== storedPhone;
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTouched(true);
+    setSaved(false);
+    setError(null);
+    if (!profile || nameErr || phoneErr) return;
+    setSaving(true);
+    try {
+      const { error: e2 } = await supabase()
+        .from("profiles")
+        .update({ full_name: fullName.trim(), phone: nextPhone || null })
+        .eq("id", profile.id);
+      if (e2) throw e2;
+      await refreshProfile();
+      setSaved(true);
+    } catch (err) {
+      setError(rpcErrorMessage(err, "We couldn't save your details. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const doSignOut = async () => {
+    setSigningOut(true);
+    setError(null);
+    try {
+      await signOut();
+      setOpen(false);
+      router.replace("/login");
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        onClick={() => setOpen(true)}
+        className="flex h-10 w-10 items-center justify-center rounded-full bg-surface-2 text-xs font-extrabold text-ink-2 hover:bg-line"
+        aria-label="Account menu"
+        aria-haspopup="dialog"
+        title="Account"
+      >
+        {initials || <UserRound className="h-5 w-5" />}
+      </button>
+
+      <Sheet open={open} onClose={() => setOpen(false)} title="Account">
+        <div className="space-y-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-base font-extrabold text-white">
+              {initials || <UserRound className="h-6 w-6" />}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-base font-extrabold">{storedName || "Your account"}</p>
+              <p className="truncate text-sm text-ink-2">{email}</p>
+              {profile && <p className="text-xs font-semibold text-ink-3">{ROLE_LABEL[profile.role]}</p>}
+            </div>
+          </div>
+
+          <form onSubmit={save} noValidate className="space-y-3 rounded-2xl border border-line p-4">
+            <p className="font-bold">Your details</p>
+            <TextField
+              label="Full name"
+              name="name"
+              autoComplete="name"
+              autoCapitalize="words"
+              value={fullName}
+              onChange={(v) => {
+                setFullName(v);
+                setSaved(false);
+              }}
+              error={touched ? nameErr : null}
+              disabled={saving}
+            />
+            <TextField
+              label="Mobile number"
+              name="tel"
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              placeholder="(734) 555-0123"
+              value={phone}
+              onChange={(v) => {
+                setPhone(v);
+                setSaved(false);
+              }}
+              error={touched ? phoneErr : null}
+              disabled={saving}
+            />
+            {saved && !dirty && (
+              <p role="status" className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700">
+                <CheckCircle2 className="h-4 w-4" /> Saved
+              </p>
+            )}
+            <Button type="submit" full loading={saving} disabled={!dirty}>
+              Save changes
+            </Button>
+          </form>
+
+          <ThemePicker roomy hint="Saved on this device." />
+
+          <ErrorNote>{error}</ErrorNote>
+
+          <Link
+            href="/reset-password"
+            onClick={() => setOpen(false)}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-surface-2 text-[15px] font-semibold text-ink hover:bg-line"
+          >
+            <KeyRound className="h-4 w-4" /> Change password
+          </Link>
+          <Button variant="secondary" full loading={signingOut} onClick={doSignOut}>
+            <LogOut className="h-4 w-4" /> Sign out
+          </Button>
+
+          <p className="pb-1 text-center text-xs text-ink-3">ClearSweep v{APP_VERSION}</p>
+        </div>
+      </Sheet>
+    </>
+  );
+}
