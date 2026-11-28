@@ -93,11 +93,26 @@ or, when this request id already produced a booking, `{ "status": "booked", "job
 - Errors: `Checkout not found` (request id belongs to someone else), `CS006` (the session was
   closed by a failed finalize; the wizard must mint a new request id).
 
+### `pay_checkout(p_user uuid, p_request_id uuid) returns jsonb`
+
+Read-only; what `/api/checkout/complete` needs to find the intent. **Null** when the request
+id is unknown **or belongs to another user** (answer 404 for both), else
+`{ "status": "open|paid|booked|expired|failed", "job_id": "… or null",
+"stripe_payment_intent_id": "pi_…/seti_… or null", "deposit_cents": 4500 }`.
+(`paid` is reserved and never written today.)
+
 ### `pay_attach_checkout_intent(p_request_id uuid, p_user uuid, p_intent_id text, p_stripe_customer_id text) returns void`
 
 Records the intent (PaymentIntent or SetupIntent id) on the open session and the Stripe
 customer for the user (first writer wins; a different stored customer raises `CS007`).
 `Checkout not found` for another user's or a closed / expired session.
+
+**Replacing the intent is allowed** (same deposit or not — e.g. the stored one was cancelled
+in Stripe): attach the new id. The old id is kept in the session's superseded list, so if it
+later turns up paid, `pay_payment_by_intent` returns it as `type: 'checkout', superseded:
+true` and `pay_finalize_checkout` answers `amount_mismatch` and queues its full refund — the
+session and its current intent are not affected, and it can still be booked once. A superseded
+id can never be attached again (`This payment belongs to another checkout`).
 
 ### `pay_finalize_checkout(p_request_id uuid, p_intent_id text, p_amount_cents integer, p_card_brand text, p_card_last4 text) returns jsonb`
 
@@ -121,6 +136,8 @@ Returns `{ "job_id": "… or null", "status": "booked" | "quote_changed" | "amou
 - Raises `Checkout not found` for an unknown request id.
 - An expired session that was nevertheless paid is still booked if the booking is still valid
   (expiry only stops new payment attempts).
+- `p_card_brand` / `p_card_last4` may be null (wallets, or Stripe did not say): the booking is
+  made and consent recorded; the receipt label is `Card on file`.
 
 ## Payment tasks (`/api/payments/run`)
 
@@ -128,7 +145,10 @@ Returns `{ "job_id": "… or null", "status": "booked" | "quote_changed" | "amou
 
 Claims up to `p_limit` (max 20) due tasks (`for update skip locked`), marks them
 `processing`. Also re-claims tasks stuck in `processing` for more than 10 minutes **with the
-same attempt number and idempotency key**. Each row:
+same attempt number and idempotency key** — but only until 23 hours after that attempt was
+first claimed (Stripe may forget idempotency keys after 24 h). Past that the task is **parked**
+(see "Unknown outcomes") and never handed out again automatically. `customer_id` and
+`stripe_customer_id` can be null on a refund whose customer deleted their account. Each row:
 
 ```json
 { "task_id": "…", "kind": "balance" | "deposit_visit" | "refund", "job_id": "… or null",
@@ -162,8 +182,33 @@ same attempt number and idempotency key**. Each row:
 - **Unknown outcome** (timeout, 5xx, crash): do **not** call complete. The task stays
   `processing` and is re-claimed after 10 minutes with the same idempotency key, so Stripe
   returns the first result instead of charging twice.
-- Calling it again for a finished task is a no-op. A charge that succeeds after the job was
-  cancelled is recorded and a full refund of it is queued automatically.
+- Safe to call with `(task, true, pi, null, false)` in every state (webhook with
+  `metadata.task_id`): a `processing` task is completed; a finished task with the same
+  intent is a no-op; a charge that succeeds after the job was cancelled (or after the owner
+  marked it paid offline) is recorded and a full refund of it is queued automatically; a
+  finished task reported with a **different** intent is a second charge and is queued for a
+  full refund.
+- A failure is applied only to a `processing` task, so a decline can never be applied twice
+  (not by a repeated call, not by `pay_mark_intent_result`). The id of a declined
+  PaymentIntent passed in `p_intent_or_refund_id` is ignored and not stored.
+
+### Unknown outcomes (parked tasks)
+
+A task still `processing` 23 hours after its attempt started becomes `failed` with
+`outcome_unknown = true` and `last_error = 'Outcome unknown — check Stripe before retrying'`
+(done by the claim and by the 5-minute cron). The attempt number is used up. The owner gets
+one `payment_failed` notification ("Check a payment in Stripe"); the customer is not told.
+It is listed in `owner_overview().unpaid` with `outcome_unknown: true`. From there:
+
+- `owner_retry_payment` and `pay_queue_balance_retry` are **refused** (`The last charge may
+  have gone through. It has to be checked in Stripe before it can be retried.`).
+- `owner_resolve_unknown_payment(p_job_id uuid, p_charged boolean, p_stripe_id text default
+  null)` (owner RPC): `p_charged = true` + the `pi_…` / `re_…` id from Stripe records it as
+  paid / refunded; `p_charged = false` queues a **new attempt with a new idempotency key**.
+- `owner_mark_paid_offline` also closes it.
+- A late `pay_complete_payment_task(task, true, …)` still records the money; if the owner had
+  retried and both charges went through, the second one reported is refunded automatically.
+- A parked refund with no job (unbooked payment) has no RPC: the owner refunds it in Stripe.
 
 ### Hand-off
 
@@ -206,11 +251,21 @@ same attempt number and idempotency key**. Each row:
 ## Owner RPCs (client, `authenticated`, owner-checked)
 
 - `owner_retry_payment(p_job_id uuid) returns void` — re-queues a failed balance / visit deposit
-  (`Nothing to retry` otherwise).
+  (`Nothing to retry` otherwise; refused for a parked task, see "Unknown outcomes").
+- `owner_resolve_unknown_payment(p_job_id uuid, p_charged boolean, p_stripe_id text default null)
+  returns void` — see "Unknown outcomes". Errors: `Nothing to resolve on this clean`,
+  `Say whether Stripe shows the payment`, `Enter the payment id from Stripe (it starts with pi_ or re_)`.
 - `owner_mark_paid_offline(p_job_id uuid, p_note text) returns void` — cancels the open task,
   records a succeeded `adjustment` payment for the amount owed (`method_label = 'Paid
   offline'`, `note`), clears `failed`. Errors: `Nothing is owed on this clean`,
   `A charge is in progress. Try again in a few minutes.`
+
+## Who can read `payments`
+
+The customer (own rows) and the owner (all). A cleaner reads the rows of their own jobs only
+when the job is `payments_mode = 'simulated'` (exactly as before phase 3); for card-paid jobs
+a cleaner gets **no payment rows** — decline messages, Stripe ids and owner notes never reach
+crew. `PaymentHistory` on a crew screen is simply empty for those jobs.
 
 ## Tables (no client access; service role should prefer the functions)
 
@@ -238,8 +293,9 @@ to `anon` / `authenticated`), `private.stripe_customers`, `private.payments_conf
    payment that never became a booking. Always pass `amount_cents` to `refunds.create`.
 8. **`finalize_job` / `review_job` still return `balance_charged`**; for a card job it is the
    amount now *due* (`jobs.balance_status = 'due'`), not yet charged.
-9. **`pay_set_card` has a fourth argument `p_consent`** (default false) and there are three
-   extra helpers: `pay_customer`, `pay_set_customer`, `pay_forget_stripe_event`.
+9. **`pay_set_card` has a fourth argument `p_consent`** (default false) and there are four
+   extra helpers: `pay_checkout`, `pay_customer`, `pay_set_customer`, `pay_forget_stripe_event`;
+   plus one extra owner RPC, `owner_resolve_unknown_payment`.
 10. **An expired checkout session that was paid is still booked** when the booking is still
     valid; expiry only blocks `pay_attach_checkout_intent`.
 11. **A plan visit whose deposit was never collected** is cancelled with nothing recorded (no
@@ -250,3 +306,10 @@ to `anon` / `authenticated`), `private.stripe_customers`, `private.payments_conf
 13. **`pay_mark_intent_result` is a safety net only**: a balance / visit payment row gets its
     intent id when `pay_complete_payment_task` succeeds, so use `metadata.task_id` (above)
     for webhook-driven completion.
+14. **Crew cannot read payment rows of card-paid jobs** (see "Who can read `payments`").
+15. **Recurring visits need consent and a Stripe customer, not card digits** (a wallet payment
+    leaves `card_last4` null).
+16. **Refund tasks outlive the customer's account**: `payment_tasks.job_id` / `customer_id`
+    become null; the refund is still claimed and paid.
+17. **Not mirrored:** a refund made by hand in the Stripe dashboard (`charge.refunded`) writes
+    nothing here; there is no `pay_record_refund`.
