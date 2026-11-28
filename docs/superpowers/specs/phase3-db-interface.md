@@ -138,8 +138,10 @@ same attempt number and idempotency key**. Each row:
   "attempt": 1, "idempotency_key": "task:<id>:1" }
 ```
 
-- **Use `idempotency_key` verbatim** (`task:<task id>:<attempt>` for charges, `refund:<job id>`
-  or `refund:checkout:<intent>` for refunds).
+- **Use `idempotency_key` verbatim** (`task:<task id>:<attempt>` for charges, `refund:<task id>`
+  for refunds). Put `task_id` in the PaymentIntent metadata: if a `payment_intent.succeeded`
+  webhook carries `metadata.task_id`, call `pay_complete_payment_task(task_id, true, intent_id,
+  null, false)` — it is idempotent and covers a run that died after Stripe charged.
 - Refunds: `refunds.create({payment_intent: payment_intent_id, amount: amount_cents})` —
   always pass the amount (it can be a partial refund).
 - `stripe_customer_id` null on a charge → complete with `p_ok=false, p_retryable=false,
@@ -153,7 +155,8 @@ same attempt number and idempotency key**. Each row:
   is required.
 - `p_ok = false, p_retryable = true` — **a definite decline of this attempt** (card error,
   authentication required): payment `failed`, status `failed` on the job, `payment_failed` to
-  customer and owner, next attempt after 1 day, then 3 days, then final failure.
+  customer and owner, next attempt 1 day later, then 2 days after that (day 3), then final
+  failure (three declines in all).
 - `p_ok = false, p_retryable = false` — final failure now (no card, customer gone).
 - Final failure of a `deposit_visit` cancels the visit (if not started).
 - **Unknown outcome** (timeout, 5xx, crash): do **not** call complete. The task stays
@@ -202,12 +205,48 @@ same attempt number and idempotency key**. Each row:
 
 ## Owner RPCs (client, `authenticated`, owner-checked)
 
-- `owner_retry_payment(p_job_id uuid) returns void` — re-queues a failed balance / visit deposit.
+- `owner_retry_payment(p_job_id uuid) returns void` — re-queues a failed balance / visit deposit
+  (`Nothing to retry` otherwise).
 - `owner_mark_paid_offline(p_job_id uuid, p_note text) returns void` — cancels the open task,
   records a succeeded `adjustment` payment for the amount owed (`method_label = 'Paid
-  offline'`, `note`), clears `failed`.
+  offline'`, `note`), clears `failed`. Errors: `Nothing is owed on this clean`,
+  `A charge is in progress. Try again in a few minutes.`
 
 ## Tables (no client access; service role should prefer the functions)
 
 `checkout_sessions`, `payment_tasks`, `stripe_events` (public, RLS on, no policies, no grants
 to `anon` / `authenticated`), `private.stripe_customers`, `private.payments_config`.
+
+## Deviations from the phase 3 spec (read these)
+
+1. **Route functions are `public.pay_*`, not `private.*`** (PostgREST exposes only `public`);
+   `set_payments_mode` / `set_payments_config` stay in `private`.
+2. **No `profiles.stripe_customer_id`.** `select *` fails in Postgres when one column is not
+   granted, and the app reads profiles with `select("*")`, so the id is in
+   `private.stripe_customers`; read it with `pay_customer` / `pay_prepare_checkout`.
+3. **The complete route must not refund.** When `pay_finalize_checkout` answers
+   `quote_changed` or `amount_mismatch` the refund is already queued as a payment task
+   (durable even if the route dies); just drain tasks. `quote_changed` also covers every
+   other refusal to book (slot passed, no longer serviceable); `reason` has the message.
+4. **A closed checkout needs a new request id** (`CS006` from `pay_prepare_checkout`). After
+   any 409 the wizard mints a new `request_id`; with the old one Stripe would hand back the
+   already-refunded PaymentIntent.
+5. **`p_payload` must carry `consent: true` and the three `p_expected_*` figures.**
+6. **`p_retryable` means "declined, retry on the schedule"**; an unknown outcome is reported by
+   *not* calling `pay_complete_payment_task` (see above). Idempotency keys come from the claim.
+7. **Refund tasks can exist without a job** (`job_id: null`, `checkout_session_id` set): a
+   payment that never became a booking. Always pass `amount_cents` to `refunds.create`.
+8. **`finalize_job` / `review_job` still return `balance_charged`**; for a card job it is the
+   amount now *due* (`jobs.balance_status = 'due'`), not yet charged.
+9. **`pay_set_card` has a fourth argument `p_consent`** (default false) and there are three
+   extra helpers: `pay_customer`, `pay_set_customer`, `pay_forget_stripe_event`.
+10. **An expired checkout session that was paid is still booked** when the booking is still
+    valid; expiry only blocks `pay_attach_checkout_intent`.
+11. **A plan visit whose deposit was never collected** is cancelled with nothing recorded (no
+    refund, no forfeit), whatever the cancellation window says; a deposit still unpaid when
+    the visit is approved stays on the owner's unpaid list (retry / mark paid offline).
+12. **Mode is per job** (`jobs.payments_mode`): jobs booked while simulated are settled the
+    simulated way even after the switch.
+13. **`pay_mark_intent_result` is a safety net only**: a balance / visit payment row gets its
+    intent id when `pay_complete_payment_task` succeeds, so use `metadata.task_id` (above)
+    for webhook-driven completion.
