@@ -3,8 +3,18 @@
  * `sent`     delivered to the provider
  * `failed`   attempted, failed in a way worth retrying
  * `expired`  attempted, every push subscription was gone (404/410) — retrying can't help
+ * `rejected` attempted, the provider refused the request itself (4xx) — retrying can't help
  */
-export type ChannelResult = "skipped" | "sent" | "failed" | "expired";
+export type ChannelResult = "skipped" | "sent" | "failed" | "expired" | "rejected";
+
+/**
+ * A provider status that the same request will get again: any 4xx except 408 (request timeout)
+ * and 429 (rate limited). A bad address, an unverified sender or a wrong key is not worth two
+ * hours of retries.
+ */
+export function isPermanentStatus(status: number | null | undefined): boolean {
+  return typeof status === "number" && status >= 400 && status <= 499 && status !== 408 && status !== 429;
+}
 
 export interface Outcome {
   push: ChannelResult;
@@ -50,7 +60,8 @@ export interface DeliveryDecision {
  * What to record for one notification.
  * - nothing attempted, or anything sent → delivered, no error (so it is never retried forever)
  * - every attempted channel failed → error recorded; left undelivered for a retry unless the
- *   failure is permanent (subscriptions gone) or the row is older than two hours (abandoned).
+ *   failure is permanent (subscriptions gone, request refused with a 4xx other than 408 / 429)
+ *   or the row is older than two hours (abandoned).
  */
 export function decideDelivery(outcome: Outcome, createdAt: string, now: Date): DeliveryDecision {
   if (!allFailed(outcome)) return { delivered: true, error: null };

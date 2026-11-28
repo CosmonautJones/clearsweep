@@ -76,7 +76,7 @@ function notification(id: string, user: string, over: Row = {}): Row {
   };
 }
 const profile = (id: string, role: string, over: Row = {}): Row => ({ id, role, notify_push: true, notify_email: true, ...over });
-const sub = (id: string, user: string): Row => ({ id, user_id: user, endpoint: `https://push.example/send/${id}-endpoint-token`, p256dh: `p256-${id}`, auth: `auth-${id}` });
+const sub = (id: string, user: string): Row => ({ id, user_id: user, endpoint: `https://fcm.googleapis.com/fcm/send/${id}-endpoint-token`, p256dh: `p256-${id}`, auth: `auth-${id}` });
 const row = (id: string) => db.notifications.find((n) => n.id === id)!;
 
 async function post(headers: Record<string, string> = { "x-notify-secret": SECRET }) {
@@ -161,7 +161,7 @@ describe("POST /api/notify/dispatch", () => {
 
     expect(sendNotification).toHaveBeenCalledTimes(2);
     const [target, payload, options] = sendNotification.mock.calls[0];
-    expect(target).toEqual({ endpoint: "https://push.example/send/s1-endpoint-token", keys: { p256dh: "p256-s1", auth: "auth-s1" } });
+    expect(target).toEqual({ endpoint: "https://fcm.googleapis.com/fcm/send/s1-endpoint-token", keys: { p256dh: "p256-s1", auth: "auth-s1" } });
     expect(JSON.parse(payload)).toEqual({ title: "Title n1", body: "Private body n1", url: `/customer/jobs/${JOB}`, tag: "n1" });
     expect(options.vapidDetails).toEqual({ subject: "mailto:ops@brightclean.example", publicKey: "vapid-public", privateKey: VAPID_PRIVATE });
     expect(options.timeout).toBe(8000);
@@ -372,6 +372,91 @@ describe("POST /api/notify/dispatch", () => {
     expect(sendNotification).not.toHaveBeenCalled();
   });
 
+  it("never sends to an endpoint that is not a known push service, and removes it", async () => {
+    db.notifications = [notification("n1", "u-cust", { channels: ["inapp", "push"] })];
+    db.push_subscriptions = [
+      sub("ok", "u-cust"),
+      { ...sub("ssrf", "u-cust"), endpoint: "https://169.254.169.254/latest/meta-data/endpoint-token" },
+      { ...sub("local", "u-cust"), endpoint: "https://localhost:6379/endpoint-token" },
+      { ...sub("userinfo", "u-cust"), endpoint: "https://fcm.googleapis.com@evil.example/endpoint-token" },
+      { ...sub("plain", "u-crew"), endpoint: "http://fcm.googleapis.com/fcm/send/endpoint-token" },
+    ];
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 1, emailed: 0, failed: 0 });
+    expect(sendNotification).toHaveBeenCalledTimes(1);
+    expect(sendNotification.mock.calls[0][0].endpoint).toBe("https://fcm.googleapis.com/fcm/send/ok-endpoint-token");
+    // "plain" belongs to somebody with nothing waiting: only this batch's recipients are loaded.
+    expect(db.push_subscriptions.map((s) => s.id).sort()).toEqual(["ok", "plain"]);
+    for (const s of ["169.254", "localhost", "evil.example", "endpoint-token"]) expect(logged()).not.toContain(s);
+  });
+
+  it("sends one person's devices at the same time", async () => {
+    db.notifications = [notification("n1", "u-cust", { channels: ["inapp", "push"] })];
+    db.push_subscriptions = [sub("s1", "u-cust"), sub("s2", "u-cust"), sub("s3", "u-cust")];
+    const release: (() => void)[] = [];
+    sendNotification.mockImplementation(() => new Promise((resolve) => release.push(() => resolve({ statusCode: 201 }))));
+    const res = post();
+    await vi.waitFor(() => expect(sendNotification).toHaveBeenCalledTimes(3)); // all three in flight before any answers
+    release.forEach((r) => r());
+    expect(await (await res).json()).toEqual({ processed: 1, pushed: 1, emailed: 0, failed: 0 });
+  });
+
+  it("stops at the time budget: rows not reached stay unclaimed, a row in flight is released", async () => {
+    const { runDispatch } = await import("@/lib/notify/dispatch");
+    const config = { appUrl: "https://app.brightclean.example", vapid: { publicKey: "p", privateKey: VAPID_PRIVATE, subject: "mailto:x@example.com" }, email: null };
+    const client = { from, auth: { admin: { getUserById } } } as never;
+    db.notifications = Array.from({ length: 12 }, (_, i) => notification(`n${String(i).padStart(2, "0")}`, "u-cust", { channels: ["inapp", "push"], created_at: ago(30 - i) }));
+    db.push_subscriptions = [sub("s1", "u-cust")];
+    // Each send takes 20 s of (fake) clock: the first four rows start, then the 45 s budget is spent.
+    let sends = 0;
+    sendNotification.mockImplementation(async () => {
+      sends++;
+      vi.setSystemTime(new Date(Date.now() + 20_000));
+      return { statusCode: 201 };
+    });
+    expect(await runDispatch(client, config, NOW)).toEqual({ processed: sends, pushed: sends, emailed: 0, failed: 0 });
+    expect(sends).toBeGreaterThan(0);
+    expect(sends).toBeLessThan(12);
+    const delivered = db.notifications.filter((n) => n.delivered_at !== null);
+    expect(delivered.length).toBe(sends); // nothing is marked delivered without having been sent
+    expect(db.notifications.filter((n) => n.delivered_at === null).every((n) => n.delivery_error === null)).toBe(true);
+
+    // A send that never answers: the row is given back for the next run, with a reason.
+    vi.setSystemTime(NOW);
+    db.notifications = [notification("slow", "u-cust", { channels: ["inapp", "push"] }), notification("later", "u-cust", { channels: ["inapp", "push"] })];
+    sendNotification.mockReset().mockImplementation(() => new Promise(() => {}));
+    expect(await runDispatch(client, config, NOW, { budgetMs: 40 })).toEqual({ processed: 2, pushed: 0, emailed: 0, failed: 2 });
+    expect(sendNotification).toHaveBeenCalledTimes(2);
+    for (const id of ["slow", "later"]) {
+      expect(row(id).delivered_at).toBeNull();
+      expect(row(id).delivery_error).toBe("push: out of time");
+    }
+  });
+
+  it("does not retry what the provider refused for good (4xx other than 408 / 429)", async () => {
+    db.notifications = ["n400", "n401", "n403", "n422", "n408", "n429", "n500"].map((id) => notification(id, "u-cust", { channels: ["inapp", "email"], title: id }));
+    fetchMock.mockImplementation(async (_url: string, init: { body: string }) => new Response("no", { status: Number(JSON.parse(init.body).subject.replace(/\D/g, "")) }));
+    expect(await (await post()).json()).toEqual({ processed: 7, pushed: 0, emailed: 0, failed: 7 });
+    for (const id of ["n400", "n401", "n403", "n422"]) {
+      expect(row(id).delivered_at, id).toBe(NOW.toISOString());
+      expect(row(id).delivery_error, id).toBe(`email: ${id.slice(1)}`);
+    }
+    for (const id of ["n408", "n429", "n500"]) {
+      expect(row(id).delivered_at, id).toBeNull();
+      expect(row(id).delivery_error, id).toBe(`email: ${id.slice(1)}`);
+    }
+    // Push: a refused request is final too, but the subscription is kept (only 404 / 410 mean it is gone).
+    db.notifications = [notification("p403", "u-crew", { channels: ["inapp", "push"] }), notification("p429", "u-owner", { channels: ["inapp", "push"] })];
+    db.push_subscriptions = [sub("s2", "u-crew"), sub("s3", "u-owner")];
+    sendNotification.mockImplementation(async (s: { endpoint: string }) => {
+      throw Object.assign(new Error("refused"), { statusCode: s.endpoint.includes("s2") ? 403 : 429 });
+    });
+    await post();
+    expect(row("p403").delivered_at).toBe(NOW.toISOString());
+    expect(row("p403").delivery_error).toBe("push: 403");
+    expect(row("p429").delivered_at).toBeNull();
+    expect(db.push_subscriptions.length).toBe(2);
+  });
+
   it("never puts secrets, addresses, endpoints or message text in the response or the logs", async () => {
     db.notifications = [notification("n1", "u-cust"), notification("n2", "u-crew"), notification("n3", "u-owner")];
     db.push_subscriptions = [sub("s1", "u-cust"), sub("s2", "u-crew"), sub("s3", "u-owner")];
@@ -385,7 +470,7 @@ describe("POST /api/notify/dispatch", () => {
     expect(JSON.parse(text)).toEqual({ processed: 3, pushed: 0, emailed: 0, failed: 3 });
     const everything = text + logged() + JSON.stringify(db.notifications.map((n) => n.delivery_error));
     expect(vi.mocked(console.error).mock.calls.length).toBeGreaterThan(0);
-    for (const s of [...ALL_SECRETS, "pat@example.com", "jordan@example.com", "boss@example.com", "endpoint-token", "push.example", "Private body", "Title n", "p256-", "auth-s", "is invalid"])
+    for (const s of [...ALL_SECRETS, "pat@example.com", "jordan@example.com", "boss@example.com", "endpoint-token", "googleapis", "evil.example", "Private body", "Title n", "p256-", "auth-s", "is invalid"])
       expect(everything).not.toContain(s);
     expect(row("n2").delivery_error).toBe("push: 403; email: 401");
   });

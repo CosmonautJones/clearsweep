@@ -1,4 +1,4 @@
--- Pilot operations (migration 20261130000017): dispatch, owner tools, recurring visits,
+-- Pilot operations (migrations 20261130000017 + 20261130000018): dispatch, owner tools, recurring visits,
 -- notifications (recipients per event, reminders, push subscriptions, delivery hand-off),
 -- privileges, reset_demo / go_live clean-up.
 -- Run against a migrated disposable Supabase *demo* database with psql -v ON_ERROR_STOP=1.
@@ -35,7 +35,7 @@ create function pg_temp.sudo_text(p_sql text) returns text language plpgsql secu
 declare t text; begin execute p_sql into t; return t; end $$;
 
 create temp table who (id uuid primary key, label text not null);
-create temp table seen (user_id uuid, job_id uuid, kind text, title text, body text);
+create temp table seen (user_id uuid, job_id uuid, kind text, title text, body text, created_at_seq bigserial);
 grant select on who, seen to public;
 
 -- Every notification written since the last call, as sorted 'who:kind:channels', then clears
@@ -48,7 +48,7 @@ begin
                             order by coalesce(w.label, n.user_id::text), n.kind), '{}')
     into res
   from public.notifications n left join who w on w.id = n.user_id;
-  insert into seen select user_id, job_id, kind, title, body from public.notifications;
+  insert into seen (user_id, job_id, kind, title, body) select user_id, job_id, kind, title, body from public.notifications order by created_at, id;
   delete from public.notifications where true;
   return res;
 end $$;
@@ -191,7 +191,7 @@ declare
   far_slot timestamptz := date_trunc('minute', now()) + interval '6 days';
   all_ch constant text := 'inapp+push+email';
   open_set text[];
-  j1 uuid; j2 uuid; j3 uuid; j5 uuid; j6 uuid; j7 uuid;
+  j1 uuid; j2 uuid; j3 uuid; j5 uuid; j6 uuid; j7 uuid; j8 uuid; j9 uuid;
   rid uuid; adj uuid; uid uuid; got text[]; res jsonb; n int; price numeric; dep numeric; t timestamptz; r record; s text;
 begin
   open_set := array['casey:job_available:inapp+push', 'jordan:job_available:inapp+push', 'owner:job_booked:' || all_ch];
@@ -275,7 +275,10 @@ begin
   perform release_job(j1);
   assert (select status = 'open' and crew_id is null and accepted_at is null from jobs where id = j1), 'handing back reopens the job';
   got := pg_temp.take();
-  assert got = array['owner:job_released:' || all_ch], format('release: %s', got); -- no job_unassigned, nothing for the customer
+  -- No job_unassigned for the cleaner who handed it back; the other cleaner can claim it and
+  -- the customer hears a new cleaner is being found.
+  assert got = array['casey:job_available:inapp+push', 'owner:job_released:' || all_ch, 'sam:crew_changed:' || all_ch], format('release: %s', got);
+  assert (select body = 'We''re assigning a new cleaner to your clean.' from seen where kind = 'crew_changed' and user_id = sam and job_id = j1), 'reopened: customer wording';
   perform pg_temp.fails(format('select public.release_job(%L)', j1), 'You can only hand back a clean before it starts');
 
   perform pg_temp.as_user(owner_id);
@@ -300,7 +303,7 @@ begin
   perform assign_job(j1, null);
   assert (select status = 'open' and crew_id is null and accepted_at is null from jobs where id = j1), 'unassigning reopens the job';
   got := pg_temp.take();
-  assert got = array['casey:job_unassigned:' || all_ch], format('unassign: %s', got); -- customer only hears about a new cleaner
+  assert got = array['casey:job_unassigned:' || all_ch, 'jordan:job_available:inapp+push', 'sam:crew_changed:' || all_ch], format('unassign: %s', got);
   perform assign_job(j1, null);
   assert pg_temp.take() = '{}', 'unassigning an open job notifies nobody';
 
@@ -346,19 +349,21 @@ begin
   got := pg_temp.take();
   assert got = array['casey:scope_answered:inapp+push', 'sam:scope_requested:' || all_ch], format('scope declined: %s', got);
 
+  -- Customer -> the assigned cleaner and the owner (no email while a cleaner is on the job).
   insert into messages (job_id, sender_id, content) values (j1, sam, 'The side door sticks, code is 7391 ZEBRA');
-  assert pg_temp.peek() = array['casey:new_message:inapp+push'], format('chat: %s', pg_temp.peek());
+  assert pg_temp.peek() = array['casey:new_message:inapp+push', 'owner:new_message:inapp+push'], format('chat: %s', pg_temp.peek());
   insert into messages (job_id, sender_id, content) values (j1, sam, 'second message');
-  assert pg_temp.peek() = array['casey:new_message:inapp+push'], 'an unread new_message from the last 10 minutes throttles the next';
+  assert pg_temp.peek() = array['casey:new_message:inapp+push', 'owner:new_message:inapp+push'], 'an unread new_message from the last 10 minutes throttles the next';
   perform pg_temp.as_user(casey);
   assert (select count(*) from notifications) = 1 and (select count(*) from notifications where user_id <> casey) = 0, 'a user reads only their own notifications';
   perform pg_temp.as_user(sam);
   assert (select count(*) from notifications) = 0, 'a user read somebody else''s notifications';
   assert mark_notifications_read() = 0, 'mark_notifications_read must not touch other people''s rows';
-  -- Still unread, but older than 10 minutes: notify again.
-  perform pg_temp.sudo('update public.notifications set created_at = now() - interval ''11 minutes'' where kind = ''new_message''');
+  -- Still unread, but older than 10 minutes: notify again. The throttle is per recipient: the
+  -- owner's unread one is still recent.
+  perform pg_temp.sudo(format('update public.notifications set created_at = now() - interval ''11 minutes'' where kind = ''new_message'' and user_id = %L', casey));
   insert into messages (job_id, sender_id, content) values (j1, sam, 'third message');
-  assert pg_temp.peek() = array['casey:new_message:inapp+push', 'casey:new_message:inapp+push'], 'throttle window is 10 minutes';
+  assert pg_temp.peek() = array['casey:new_message:inapp+push', 'casey:new_message:inapp+push', 'owner:new_message:inapp+push'], 'throttle window is 10 minutes, per recipient';
   -- Recent but read: notify again.
   perform pg_temp.as_user(casey);
   assert mark_notifications_read(array[gen_random_uuid()]) = 0, 'unknown ids mark nothing';
@@ -368,16 +373,47 @@ begin
   assert (select count(*) from notifications where read_at is null) = 0;
   perform pg_temp.as_user(sam);
   insert into messages (job_id, sender_id, content) values (j1, sam, 'fourth message');
-  assert cardinality(pg_temp.peek()) = 3, 'a read notification does not throttle';
+  assert cardinality(pg_temp.peek()) = 4, 'a read notification does not throttle';
+  -- Cleaner -> the customer only.
   perform pg_temp.as_user(casey);
   insert into messages (job_id, sender_id, content) values (j1, casey, 'On it');
   got := pg_temp.take();
-  assert got = array['casey:new_message:inapp+push', 'casey:new_message:inapp+push', 'casey:new_message:inapp+push', 'sam:new_message:inapp+push'],
-    format('chat both ways: %s', got);
-  -- No cleaner on the job: nobody to tell.
+  assert got = array['casey:new_message:inapp+push', 'casey:new_message:inapp+push', 'casey:new_message:inapp+push',
+                     'owner:new_message:inapp+push', 'sam:new_message:inapp+push'], format('chat both ways: %s', got);
+  -- Owner -> the customer and the assigned cleaner, as "BrightClean".
+  perform pg_temp.as_user(owner_id);
+  assert (select count(*) from messages where job_id = j1) = 5, 'the owner reads the job chat';
+  insert into messages (job_id, sender_id, content) values (j1, owner_id, 'Thanks both');
+  got := pg_temp.take();
+  assert got = array['casey:new_message:inapp+push', 'sam:new_message:inapp+push'], format('owner message: %s', got);
+  assert (select bool_and(body like 'BrightClean sent you a message about the clean on %') and count(*) = 2
+          from seen where kind = 'new_message' and job_id = j1 and created_at_seq > (select max(created_at_seq) - 2 from seen)),
+    'the owner writes as BrightClean';
+  perform pg_temp.fails(format('insert into public.messages (job_id, sender_id, content) values (%L, %L, ''forged'')', j1, sam),
+    'new row violates row-level security policy for table "messages"');
+  perform pg_temp.fails(format('insert into public.messages (job_id, sender_id, content, created_at) values (%L, %L, ''x'', now())', j1, owner_id),
+    'permission denied for table messages');
+  -- No cleaner on the job: the owner hears about it, by email too.
   perform pg_temp.as_user(maria);
   insert into messages (job_id, sender_id, content) values (j_maria, maria, 'Anyone there?');
-  assert pg_temp.take() = '{}', 'a message on an unassigned job notifies nobody';
+  select count(*) into n from messages where job_id = j_maria;
+  got := pg_temp.take();
+  assert got = array['owner:new_message:' || all_ch], format('a message on an unassigned job reaches the owner: %s', got);
+  assert (select body like 'Maria % sent a message about the clean on %No cleaner is assigned yet.' from seen
+          where kind = 'new_message' and job_id = j_maria), 'unassigned-job wording for the owner';
+  perform pg_temp.as_user(owner_id);
+  assert n >= 1 and (select count(*) from messages where job_id = j_maria) = n, 'the owner reads a customer''s message on an unassigned job';
+  insert into messages (job_id, sender_id, content) values (j_maria, owner_id, 'We are here. Moving your clean now.');
+  got := pg_temp.take();
+  assert got = array['maria:new_message:inapp+push'], format('owner reply on an unassigned job: %s', got);
+  -- Still closed to everybody else: another customer, and a cleaner who is not on the job.
+  foreach uid in array array[alex, jordan, casey] loop
+    perform pg_temp.as_user(uid);
+    assert (select count(*) from messages where job_id = j_maria) = 0, 'a stranger read a job chat';
+    perform pg_temp.fails(format('insert into public.messages (job_id, sender_id, content) values (%L, %L, ''hi'')', j_maria, uid),
+      'new row violates row-level security policy for table "messages"');
+  end loop;
+  assert pg_temp.take() = '{}';
 
   -- ---- Submit, reminders, touch-up, approval ----------------------------------
   perform pg_temp.as_user(casey);
@@ -443,6 +479,42 @@ begin
   perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot + interval '1 day', far_slot + interval '1 day'), 'Choose a new arrival window');
   perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot + interval '1 day', far_slot), 'Choose a new arrival window');
   perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, now() - interval '1 hour', now() + interval '2 hours'), 'Choose a new arrival window');
+  -- Bounds (both callers): finite, at most 120 days ahead, 1 to 8 hours long.
+  foreach uid in array array[alex, owner_id] loop
+    perform pg_temp.as_user(uid);
+    perform pg_temp.fails(format('select public.reschedule_job(%L, ''infinity'', ''infinity'')', j2), 'Choose a new arrival window');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, %L, ''infinity'')', j2, far_slot), 'Choose a new arrival window');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, ''-infinity'', %L)', j2, far_slot), 'Choose a new arrival window');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, ''99999-01-01 03:17:00+00'', ''99999-01-01 06:17:00+00'')', j2), 'Choose a new arrival window');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, now() + interval '120 days 1 minute', now() + interval '120 days 3 hours'), 'Choose a new arrival window');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot, far_slot + interval '59 minutes'), 'Choose a new arrival window');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot, far_slot + interval '8 hours 1 minute'), 'Choose a new arrival window');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot, far_slot + interval '5 days'), 'Choose a new arrival window');
+  end loop;
+  assert pg_temp.take() = '{}' and (select scheduled_window = far_slot and scheduled_end = far_slot + interval '3 hours' from jobs where id = j2), 'an out-of-bounds window was stored';
+  perform pg_temp.as_user(owner_id); -- the edges are allowed
+  perform reschedule_job(j2, now() + interval '120 days', now() + interval '120 days 8 hours');
+  perform reschedule_job(j2, far_slot + interval '1 hour', far_slot + interval '2 hours');
+  perform reschedule_job(j2, far_slot, far_slot + interval '3 hours');
+  assert pg_temp.take() = array['alex:job_rescheduled:' || all_ch], 'three owner moves in a row: one notification';
+  -- The same bounds at checkout; the answers that come before the window check are unchanged.
+  perform pg_temp.as_user(alex);
+  foreach t in array array['infinity'::timestamptz, now() + interval '120 days 1 minute', '99999-01-01 03:17:00+00'::timestamptz] loop
+    perform pg_temp.fails(format('select pg_temp.book(''one_time'', ''standard'', %L)', t), 'Choose a new arrival window');
+  end loop;
+  perform pg_temp.fails(format('select public.confirm_clean(gen_random_uuid(), 1, 1, 48, ''one_time'', ''standard'', ''918 Quartz Lane, Ypsilanti, MI'', 42.25, -83.6, 1200, 2, 1, ''{}'', ''moderate'', %L, %L, null, ''[]'')',
+    far_slot, far_slot + interval '30 minutes'), 'Choose a new arrival window');
+  perform pg_temp.fails(format('select public.confirm_clean(gen_random_uuid(), 1, 1, 48, ''one_time'', ''standard'', ''918 Quartz Lane, Ypsilanti, MI'', 42.25, -83.6, 1200, 2, 1, ''{}'', ''moderate'', %L, %L, null, ''[]'')',
+    far_slot, far_slot + interval '9 hours'), 'Choose a new arrival window');
+  perform pg_temp.fails(format('select public.confirm_clean(null, 1, 1, 48, ''one_time'', ''standard'', ''x'', 42.25, -83.6, 1200, 2, 1, ''{}'', ''moderate'', ''infinity'', ''infinity'', null, ''[]'')'),
+    'Missing checkout reference');
+  perform pg_temp.fails('select public.confirm_clean_base(gen_random_uuid(), 1, 1, 48, ''one_time'', ''standard'', ''x'', 42.25, -83.6, 1200, 2, 1, ''{}'', ''moderate'', now(), now(), null, ''[]'')',
+    'permission denied for function confirm_clean_base');
+  perform pg_temp.as_user(jordan);
+  perform pg_temp.fails(format('select public.confirm_clean(gen_random_uuid(), 1, 1, 48, ''one_time'', ''standard'', ''x'', 42.25, -83.6, 1200, 2, 1, ''{}'', ''moderate'', ''infinity'', ''infinity'', null, ''[]'')'),
+    'Only customers can book');
+  perform pg_temp.as_user(alex);
+  assert pg_temp.take() = '{}' and (select count(*) from jobs where customer_id = alex and scheduled_window > now() + interval '120 days') = 0, 'a refused booking left something behind';
   -- New window inside the rush period (24 h): not online.
   perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, now() + interval '23 hours', now() + interval '26 hours'),
     'Too close to the start to change online — message us instead');
@@ -586,6 +658,8 @@ begin
   perform confirm_cancellation(j5, 'Plans changed', true);
   got := pg_temp.take();
   assert got = array['jordan:job_cancelled:' || all_ch, 'owner:job_cancelled:' || all_ch], format('customer cancel: %s', got); -- not the customer
+  assert (select body like 'Alex % cancelled the standard clean on %' from seen where kind = 'job_cancelled' and user_id = owner_id and job_id = j5),
+    'the owner is told the customer cancelled when the customer did';
 
   -- ---- No-shows ---------------------------------------------------------------------
   j6 := pg_temp.book('one_time', 'standard', far_slot);
@@ -605,7 +679,8 @@ begin
   assert (select note from job_owner_notes where job_id = j6) = E'Gate is sticky\nCrew no-show: Jordan Lee · Sparkle Squad', 'crew no-show is added to the owner note';
   assert not exists (select 1 from payments where job_id = j6 and kind in ('refund', 'forfeit')), 'a crew no-show costs the customer nothing';
   got := pg_temp.take();
-  assert got = array['jordan:job_unassigned:' || all_ch], format('crew no-show: %s', got);
+  assert got = array['alex:crew_changed:' || all_ch, 'casey:job_available:inapp+push', 'jordan:job_unassigned:' || all_ch], format('crew no-show: %s', got);
+  assert (select body = 'We''re assigning a new cleaner to your clean.' from seen where kind = 'crew_changed' and user_id = alex and job_id = j6), 'crew no-show: customer wording';
   perform assign_job(j7, casey);
   perform report_no_show(j7, 'crew');
   assert (select note from job_owner_notes where job_id = j7) = 'Crew no-show: Casey Crew', 'crew no-show creates the owner note';
@@ -647,6 +722,112 @@ begin
   res := owner_cancel_job(j7, true, null); -- but the owner can still cancel it
   assert (select status = 'cancelled' and auto_approve_at is null from jobs where id = j7);
   perform pg_temp.take();
+
+  -- ---- A cancelled clean stays cancelled (stale scope request) -------------------------
+  perform pg_temp.as_user(alex);
+  j8 := pg_temp.book('one_time', 'standard', far_slot + interval '2 days');
+  select deposit_amount, estimated_price into dep, price from jobs where id = j8;
+  perform pg_temp.as_user(owner_id);
+  perform assign_job(j8, casey);
+  perform pg_temp.as_user(casey);
+  perform start_job(j8);
+  adj := request_scope_adjustment(j8, price + 150, 300, 'extra mess');
+  assert (select status = 'scope_adjustment_pending' from jobs where id = j8) and dep > 0;
+  perform pg_temp.take();
+  perform pg_temp.as_user(owner_id);
+  res := owner_cancel_job(j8, true, 'Customer asked by phone');
+  assert pg_temp.sudo_int(format('select count(*) from public.scope_adjustments where id = %L and status = ''rejected'' and responded_at = now()', adj)) = 1,
+    'cancelling closes the pending scope request';
+  got := pg_temp.take();
+  assert got = array['alex:job_cancelled:' || all_ch, 'casey:job_cancelled:' || all_ch], format('cancel with a pending scope request: %s', got); -- no scope_answered
+  perform pg_temp.as_user(alex);
+  perform pg_temp.fails(format('select public.respond_scope_adjustment(%L, false)', adj), 'This request is no longer open');
+  perform pg_temp.fails(format('select public.respond_scope_adjustment(%L, true)', adj), 'This request is no longer open');
+  -- Even a request that is somehow still pending cannot move a job that is not waiting for it.
+  perform pg_temp.sudo(format('update public.scope_adjustments set status = ''pending'', responded_at = null where id = %L', adj));
+  perform pg_temp.fails(format('select public.respond_scope_adjustment(%L, false)', adj), 'This request is no longer open');
+  perform pg_temp.fails(format('select public.respond_scope_adjustment(%L, true)', adj), 'This request is no longer open');
+  perform pg_temp.fails(format('select public.respond_scope_adjustment(%L, true)', gen_random_uuid()), 'Adjustment not found');
+  perform pg_temp.as_user(maria);
+  perform pg_temp.fails(format('select public.respond_scope_adjustment(%L, true)', adj), 'Not your job');
+  perform pg_temp.as_user(alex);
+  assert (select status = 'cancelled' and cancelled_at is not null and estimated_price = price from jobs where id = j8), 'a cancelled job was resurrected';
+  assert (select sum(amount) = 0 and count(*) = 2 from payments where job_id = j8)
+     and (select sum(amount) = dep from payments where job_id = j8 and kind = 'deposit')
+     and (select sum(amount) = -dep from payments where job_id = j8 and kind = 'refund'), 'deposit and refund must net to zero';
+  assert pg_temp.take() = '{}', 'a refused answer notified somebody';
+  -- Any other way a job becomes cancelled closes its requests too (here: the SQL editor, with
+  -- nobody signed in, which is also what a cron job looks like). Nobody is said to have cancelled.
+  perform pg_temp.as_user(alex);
+  j9 := pg_temp.book('one_time', 'standard', far_slot + interval '3 days');
+  perform pg_temp.as_user(owner_id);
+  perform assign_job(j9, casey);
+  perform pg_temp.as_user(casey);
+  adj := request_scope_adjustment(j9, price + 20, 200, 'pet hair');
+  perform pg_temp.take();
+  perform pg_temp.as_nobody();
+  perform pg_temp.sudo(format('update public.jobs set status = ''cancelled'', cancelled_at = now() where id = %L', j9));
+  assert pg_temp.sudo_int(format('select count(*) from public.scope_adjustments where id = %L and status = ''rejected''', adj)) = 1, 'the trigger covers every path to cancelled';
+  got := pg_temp.take();
+  assert got = array['alex:job_cancelled:' || all_ch, 'casey:job_cancelled:' || all_ch, 'owner:job_cancelled:' || all_ch], format('cancelled by nobody: %s', got);
+  assert (select body = 'This clean was cancelled.' from seen where kind = 'job_cancelled' and user_id = owner_id and job_id = j9),
+    'nobody signed in: the owner is not told the customer cancelled';
+  assert (select count(*) from seen where job_id = j9 and kind = 'job_cancelled' and body ~* 'alex') = 0, 'a system cancellation named the customer';
+  -- An open request is still answered normally, exactly once.
+  perform pg_temp.as_user(alex);
+  j9 := pg_temp.book('one_time', 'standard', far_slot + interval '4 days');
+  perform pg_temp.as_user(owner_id);
+  perform assign_job(j9, casey);
+  perform pg_temp.as_user(casey);
+  adj := request_scope_adjustment(j9, price + 20, 200, 'pet hair');
+  perform pg_temp.as_user(alex);
+  perform respond_scope_adjustment(adj, true);
+  assert (select status = 'accepted' and estimated_price = price + 20 from jobs where id = j9), 'approving still applies the change';
+  perform pg_temp.fails(format('select public.respond_scope_adjustment(%L, false)', adj), 'This request is no longer open');
+  perform confirm_cancellation(j9, 'done testing', true);
+  perform pg_temp.take();
+
+  -- ---- Flooding: one notification per person, job and kind in ten minutes --------------
+  perform pg_temp.as_user(alex);
+  j9 := pg_temp.book('one_time', 'standard', far_slot);
+  perform pg_temp.as_user(jordan);
+  perform accept_job(j9);
+  perform pg_temp.take();
+  for n in 1..5 loop
+    perform release_job(j9);
+    perform accept_job(j9);
+  end loop;
+  got := pg_temp.take();
+  assert got = array['alex:crew_assigned:' || all_ch, 'alex:crew_changed:' || all_ch, 'casey:job_available:inapp+push', 'owner:job_released:' || all_ch],
+    format('5 release / claim cycles: %s', got);
+  perform pg_temp.as_user(alex);
+  for n in 1..20 loop
+    perform reschedule_job(j9, far_slot + make_interval(days => n), far_slot + make_interval(days => n, hours => 3));
+  end loop;
+  got := pg_temp.peek();
+  assert got = array['jordan:job_rescheduled:' || all_ch, 'owner:job_rescheduled:' || all_ch], format('20 reschedules: %s', got);
+  assert pg_temp.sudo_int(format('select count(*) from public.notifications where kind = ''job_rescheduled'' and body like %L',
+           '%' || to_char((far_slot + interval '20 days') at time zone 'America/Detroit', 'Dy, Mon FMDD "at" FMHH12:MI AM') || '%')) = 2, 'the one notification carries the latest time';
+  -- A repeat puts the one notification back on top, unread, but does not send it again.
+  perform pg_temp.sudo('update public.notifications set read_at = now(), delivered_at = now(), created_at = now() - interval ''5 minutes'' where kind = ''job_rescheduled''');
+  perform reschedule_job(j9, far_slot + interval '21 days', far_slot + interval '21 days 3 hours');
+  assert pg_temp.sudo_int('select count(*) from public.notifications where kind = ''job_rescheduled'' and read_at is null and delivered_at is not null and created_at = now()') = 2
+     and cardinality(pg_temp.peek()) = 2, 'a repeat refreshes the existing row';
+  -- After ten minutes the next change is told again.
+  perform pg_temp.sudo('update public.notifications set created_at = now() - interval ''11 minutes'' where true');
+  perform reschedule_job(j9, far_slot + interval '2 days', far_slot + interval '2 days 3 hours');
+  assert cardinality(pg_temp.take()) = 4, 'the limit is ten minutes';
+  -- The events nobody may miss are never limited; everything else is, per person, job and kind.
+  perform pg_temp.sudo(format('select public.notify(%1$L, k, ''t'', ''b'', %2$L), public.notify(%1$L, k, ''t'', ''b2'', %2$L)
+    from unnest(array[''job_completed'', ''job_paid_out'', ''job_cancelled'', ''review_ready'', ''touch_up_requested'', ''new_message'',
+                      ''job_rescheduled'', ''job_available'', ''crew_changed'', ''scope_requested'']) k', alex, j9));
+  perform pg_temp.sudo(format('select public.notify(%L, ''job_rescheduled'', ''t'', ''b'', %L)', sam, j9));
+  assert pg_temp.sudo_int('select count(*) from public.notifications') = 6 * 2 + 4 + 1, 'exempt kinds are written every time';
+  assert pg_temp.sudo_int('select count(*) from public.notifications where kind in (''job_rescheduled'', ''job_available'', ''crew_changed'', ''scope_requested'') and body = ''b2''') = 4;
+  perform pg_temp.sudo('delete from public.notifications where true');
+  perform confirm_cancellation(j9, 'done testing', true);
+  perform pg_temp.take();
+  perform pg_temp.as_user(owner_id);
 
   -- ---- Owner notes -------------------------------------------------------------------
   perform pg_temp.fails(format('select public.set_owner_note(%L, ''x'')', gen_random_uuid()), 'Job not found');
@@ -700,38 +881,67 @@ begin
   perform pg_temp.fails('select public.save_push_subscription(''http://push.example/a'', ''k'', ''a'')', 'Invalid push subscription');
   perform pg_temp.fails('select public.save_push_subscription(''javascript:alert(1)'', ''k'', ''a'')', 'Invalid push subscription');
   perform pg_temp.fails('select public.save_push_subscription(null, ''k'', ''a'')', 'Invalid push subscription');
-  perform pg_temp.fails('select public.save_push_subscription(''https://push.example/a'', null, ''a'')', 'Invalid push subscription');
-  perform pg_temp.fails('select public.save_push_subscription(''https://push.example/a'', ''k'', '''')', 'Invalid push subscription');
-  perform pg_temp.fails('select public.save_push_subscription(''https://push.example/'' || repeat(''a'', 2000), ''k'', ''a'')', 'Invalid push subscription');
+  perform pg_temp.fails('select public.save_push_subscription(''https://fcm.googleapis.com/fcm/send/a'', null, ''a'')', 'Invalid push subscription');
+  perform pg_temp.fails('select public.save_push_subscription(''https://fcm.googleapis.com/fcm/send/a'', ''k'', '''')', 'Invalid push subscription');
+  perform pg_temp.fails('select public.save_push_subscription(''https://fcm.googleapis.com/fcm/send/'' || repeat(''a'', 2000), ''k'', ''a'')', 'Invalid push subscription');
+  -- Only real push services: https, no user info, no other port, no IP literal, no look-alikes.
+  foreach s in array array[
+    'https://push.example/a', 'https://evil.example/fcm.googleapis.com', 'https://169.254.169.254/latest/meta-data',
+    'https://localhost:6379/', 'https://[::1]/x', 'https://127.0.0.1/x', 'https://2130706433/x',
+    'https://fcm.googleapis.com@evil.example/x', 'https://user:pw@fcm.googleapis.com/x', 'https://evil.example\@fcm.googleapis.com/x',
+    'https://fcm.googleapis.com:8443/x', 'https://fcm.googleapis.com:80/x', 'https://fcm.googleapis.com:/x', 'https://fcm.googleapis.com./x',
+    'https://fcm.googleapis.com.evil.example/x', 'https://evilfcm.googleapis.com/x', 'https://googleapis.com/x',
+    'https://push.apple.com/x', 'https://evilpush.apple.com/x', 'https://a.push.apple.com.evil.example/x', 'https://notify.windows.com/x',
+    'https://fcm.googleapis.com%2eevil.example/x', 'https://fcm.googleapis.com /x', 'HTTPS://fcm.googleapis.com/x', 'https:///x', 'https://',
+    'https://fcm.googleapis.com/' || repeat('a', 1000)]
+  loop
+    perform pg_temp.fails(format('select public.save_push_subscription(%L, ''k'', ''a'')', s), 'Invalid push subscription');
+  end loop;
+  perform pg_temp.fails(E'select public.save_push_subscription(E''https://fcm.googleapis.com/a\nb'', ''k'', ''a'')', 'Invalid push subscription');
   assert pg_temp.sudo_int('select count(*) from public.push_subscriptions') = 0, 'a refused subscription was stored';
-  perform save_push_subscription('https://push.example/shared', 'key-maria', 'auth-maria');
-  perform save_push_subscription('https://push.example/shared', 'key-maria-2', 'auth-maria-2');
+  foreach s in array array[
+    'https://fcm.googleapis.com:443/fcm/send/p1', 'https://FCM.googleapis.com/fcm/send/p2', 'https://updates.push.services.mozilla.com/wpush/v2/p3',
+    'https://web.push.apple.com/p4', 'https://api.sandbox.push.apple.com/p5', 'https://wns2-by3p.notify.windows.com/w/?token=p6',
+    'https://fcm.googleapis.com/' || repeat('a', 973)]
+  loop
+    perform save_push_subscription(s, 'k', 'a');
+    perform delete_push_subscription(s);
+  end loop;
+  assert pg_temp.sudo_int('select count(*) from public.push_subscriptions') = 0;
+  perform save_push_subscription('https://fcm.googleapis.com/fcm/send/shared', 'key-maria', 'auth-maria');
+  perform save_push_subscription('https://fcm.googleapis.com/fcm/send/shared', 'key-maria-2', 'auth-maria-2');
   assert pg_temp.sudo_int(format('select count(*) from public.push_subscriptions where user_id = %L and p256dh = ''key-maria-2'' and auth = ''auth-maria-2''', maria)) = 1
      and pg_temp.sudo_int('select count(*) from public.push_subscriptions') = 1, 'saving the same endpoint again updates it';
   perform pg_temp.as_user(alex);
-  perform delete_push_subscription('https://push.example/shared'); -- not Alex's: nothing happens
+  perform delete_push_subscription('https://fcm.googleapis.com/fcm/send/shared'); -- not Alex's: nothing happens
   assert pg_temp.sudo_int('select count(*) from public.push_subscriptions') = 1, 'a user deleted somebody else''s subscription';
-  perform save_push_subscription('https://push.example/shared', 'key-alex', 'auth-alex'); -- same browser, new sign-in
-  assert pg_temp.sudo_int(format('select count(*) from public.push_subscriptions where user_id = %L and p256dh = ''key-alex''', alex)) = 1
-     and pg_temp.sudo_int('select count(*) from public.push_subscriptions') = 1, 'an endpoint is re-owned by whoever saves it';
+  -- Knowing somebody's endpoint is not enough to take it over or re-key it.
+  perform pg_temp.fails('select public.save_push_subscription(''https://fcm.googleapis.com/fcm/send/shared'', ''key-alex'', ''auth-alex'')', 'Invalid push subscription');
+  perform pg_temp.fails('select public.save_push_subscription(''https://fcm.googleapis.com/fcm/send/shared'', ''key-maria-2'', ''auth-alex'')', 'Invalid push subscription');
+  perform pg_temp.fails('select public.save_push_subscription(''https://fcm.googleapis.com/fcm/send/shared'', ''key-alex'', ''auth-maria-2'')', 'Invalid push subscription');
+  assert pg_temp.sudo_int(format('select count(*) from public.push_subscriptions where user_id = %L and p256dh = ''key-maria-2'' and auth = ''auth-maria-2''', maria)) = 1
+     and pg_temp.sudo_int('select count(*) from public.push_subscriptions') = 1, 'a refused take-over changed the subscription';
+  perform save_push_subscription('https://fcm.googleapis.com/fcm/send/shared', 'key-maria-2', 'auth-maria-2'); -- same browser (same keys), new sign-in
+  assert pg_temp.sudo_int(format('select count(*) from public.push_subscriptions where user_id = %L and p256dh = ''key-maria-2''', alex)) = 1
+     and pg_temp.sudo_int('select count(*) from public.push_subscriptions') = 1, 'the same browser moves its subscription to whoever signs in';
   for n in 1..9 loop
-    perform save_push_subscription('https://push.example/alex-' || n, 'k' || n, 'a' || n);
+    perform save_push_subscription('https://fcm.googleapis.com/fcm/send/alex-' || n, 'k' || n, 'a' || n);
   end loop;
   assert pg_temp.sudo_int(format('select count(*) from public.push_subscriptions where user_id = %L', alex)) = 10, 'ten devices are allowed';
-  perform pg_temp.sudo('update public.push_subscriptions set created_at = now() - interval ''30 days'' where endpoint = ''https://push.example/alex-3''');
-  perform save_push_subscription('https://push.example/alex-2', 'k2b', 'a2b'); -- a known endpoint is not an eleventh device
+  perform pg_temp.sudo('update public.push_subscriptions set created_at = now() - interval ''30 days'' where endpoint = ''https://fcm.googleapis.com/fcm/send/alex-3''');
+  perform save_push_subscription('https://fcm.googleapis.com/fcm/send/alex-2', 'k2b', 'a2b'); -- a known endpoint is not an eleventh device
   assert pg_temp.sudo_int(format('select count(*) from public.push_subscriptions where user_id = %L', alex)) = 10
-     and pg_temp.sudo_int('select count(*) from public.push_subscriptions where endpoint = ''https://push.example/alex-3''') = 1;
-  perform save_push_subscription('https://push.example/alex-11', 'k11', 'a11');
+     and pg_temp.sudo_int('select count(*) from public.push_subscriptions where endpoint = ''https://fcm.googleapis.com/fcm/send/alex-3''') = 1;
+  perform save_push_subscription('https://fcm.googleapis.com/fcm/send/alex-11', 'k11', 'a11');
   assert pg_temp.sudo_int(format('select count(*) from public.push_subscriptions where user_id = %L', alex)) = 10, 'never more than ten devices per person';
-  assert pg_temp.sudo_int('select count(*) from public.push_subscriptions where endpoint = ''https://push.example/alex-3''') = 0
-     and pg_temp.sudo_int('select count(*) from public.push_subscriptions where endpoint = ''https://push.example/alex-11''') = 1, 'the oldest device gives way';
+  assert pg_temp.sudo_int('select count(*) from public.push_subscriptions where endpoint = ''https://fcm.googleapis.com/fcm/send/alex-3''') = 0
+     and pg_temp.sudo_int('select count(*) from public.push_subscriptions where endpoint = ''https://fcm.googleapis.com/fcm/send/alex-11''') = 1, 'the oldest device gives way';
   perform pg_temp.as_user(maria);
-  perform save_push_subscription('https://push.example/maria', 'k', 'a');
+  perform save_push_subscription('https://fcm.googleapis.com/fcm/send/maria', 'k', 'a');
   assert pg_temp.sudo_int('select count(*) from public.push_subscriptions') = 11, 'the limit is per person';
   perform pg_temp.as_user(alex);
-  perform delete_push_subscription('https://push.example/alex-11');
-  perform delete_push_subscription('https://push.example/none');
+  perform delete_push_subscription('https://fcm.googleapis.com/fcm/send/alex-11');
+  perform delete_push_subscription('https://fcm.googleapis.com/fcm/send/none');
   assert pg_temp.sudo_int(format('select count(*) from public.push_subscriptions where user_id = %L', alex)) = 9, 'a user deletes their own subscription';
   perform pg_temp.fails('delete from public.push_subscriptions where true', 'permission denied for table push_subscriptions');
   perform pg_temp.fails('insert into public.push_subscriptions (user_id, endpoint, p256dh, auth) values (auth.uid(), ''https://x.example/1'', ''k'', ''a'')',
@@ -903,8 +1113,8 @@ do $$
 declare t text;
 begin
   perform pg_temp.fails('select public.mark_notifications_read()', 'permission denied for function mark_notifications_read');
-  perform pg_temp.fails('select public.save_push_subscription(''https://push.example/x'', ''k'', ''a'')', 'permission denied for function save_push_subscription');
-  perform pg_temp.fails('select public.delete_push_subscription(''https://push.example/x'')', 'permission denied for function delete_push_subscription');
+  perform pg_temp.fails('select public.save_push_subscription(''https://fcm.googleapis.com/fcm/send/x'', ''k'', ''a'')', 'permission denied for function save_push_subscription');
+  perform pg_temp.fails('select public.delete_push_subscription(''https://fcm.googleapis.com/fcm/send/x'')', 'permission denied for function delete_push_subscription');
   perform pg_temp.fails('select public.release_job(gen_random_uuid())', 'permission denied for function release_job');
   perform pg_temp.fails('select public.set_visit_preference(1::smallint, ''morning'', false)', 'permission denied for function set_visit_preference');
   perform pg_temp.fails('select public.generate_recurring_now()', 'permission denied for function generate_recurring_now');
@@ -938,13 +1148,17 @@ declare
     'public.report_no_show(uuid,text)', 'public.set_owner_note(uuid,text)',
     'public.set_visit_preference(smallint,text,boolean)', 'public.generate_recurring_now()',
     'public.mark_notifications_read(uuid[])', 'public.save_push_subscription(text,text,text)',
-    'public.delete_push_subscription(text)'];
+    'public.delete_push_subscription(text)',
+    'public.respond_scope_adjustment(uuid,boolean)',
+    'public.confirm_clean(uuid,numeric,numeric,numeric,text,text,text,double precision,double precision,integer,integer,numeric,text[],text,timestamptz,timestamptz,text,jsonb,text,text)'];
   internal_fns text[] := array[
     'public.notify(uuid,text,text,text,uuid,text[])', 'public.notify_due()', 'public.generate_recurring_visits()',
     'public.owner_close_job(uuid,boolean,text)', 'public.next_visit_date(date,integer,integer,date)',
     'public.notify_when(timestamptz)', 'public.notify_job_label(text,text)',
     'public.jobs_notify_insert()', 'public.jobs_notify_update()', 'public.scope_notify()', 'public.messages_notify()',
     'public.go_live(text)', 'public.reset_demo_seed()',
+    'public.arrival_window_ok(timestamptz,timestamptz)', 'public.push_endpoint_allowed(text)', 'public.jobs_close_scope_requests()',
+    'public.confirm_clean_base(uuid,numeric,numeric,numeric,text,text,text,double precision,double precision,integer,integer,numeric,text[],text,timestamptz,timestamptz,text,jsonb,text,text)',
     'private.set_notify_config(text,text)', 'private.kick_dispatch()', 'private.notifications_kick()', 'private.flush_notifications()'];
   f text; got text[]; n int; job uuid; v_job uuid; r record;
 begin
@@ -973,6 +1187,18 @@ begin
                where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosecdef
                  and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%') order by 1);
   assert got = '{}', format('security definer functions without a search_path: %s', got);
+
+  -- ---- Chat stays insert-only on three columns; the recurring job runs mid-morning ----
+  assert (select array_agg(column_name::text order by column_name::text) from information_schema.column_privileges
+          where table_schema = 'public' and table_name = 'messages' and grantee = 'authenticated' and privilege_type = 'INSERT')
+         = array['content', 'job_id', 'sender_id'], 'messages insert columns';
+  assert not has_table_privilege('authenticated', 'public.messages', 'update, delete'), 'messages cannot be edited';
+  if to_regclass('cron.job') is not null then -- the local stub has no catalog; a real database does
+    execute 'select count(*) from cron.job where jobname = ''clearsweep-recurring'' and schedule = ''0 15 * * *''' into n;
+    assert n = 1, 'clearsweep-recurring runs once a day at 15:00 UTC';
+    execute 'select count(*) from cron.job where jobname = ''clearsweep-recurring''' into n;
+    assert n = 1, 'the 09:00 UTC job was replaced, not duplicated';
+  end if;
 
   -- ---- Table privileges ------------------------------------------------------
   assert not has_table_privilege('authenticated', 'public.push_subscriptions', 'select, insert, update, delete')
@@ -1133,12 +1359,16 @@ begin
   insert into job_owner_notes (job_id, note) values (v_job, 'written by the demo owner');
   perform public.notify(ess, 'probe', 't', 'b', v_job);
   perform public.notify(casey, 'probe', 't', 'b', null);
-  insert into push_subscriptions (user_id, endpoint, p256dh, auth) values (ess, 'https://push.example/ess', 'k', 'a');
-  assert (select count(*) from notifications) = 2 and (select count(*) from push_subscriptions) >= 10 and (select count(*) from job_owner_notes) >= 1;
+  insert into push_subscriptions (user_id, endpoint, p256dh, auth) values
+    (ess, 'https://fcm.googleapis.com/fcm/send/ess', 'k', 'a'),
+    (boss, 'https://fcm.googleapis.com/fcm/send/boss-phone', 'kb', 'ab'),
+    (boss, 'https://web.push.apple.com/boss-laptop', 'kb2', 'ab2');
+  assert (select count(*) from notifications) = 2 and (select count(*) from push_subscriptions) >= 12 and (select count(*) from job_owner_notes) >= 1;
   perform public.go_live('boss17@example.invalid');
   assert (select live from app_settings where id = 1) and (select role = 'owner' from profiles where id = boss), 'go_live still switches over';
   assert (select count(*) from notifications) = 0, 'go_live must clear notifications';
-  assert (select count(*) from push_subscriptions) = 0, 'go_live must clear push subscriptions';
+  assert (select count(*) = 2 and bool_and(user_id = boss) and bool_and(p256dh in ('kb', 'kb2')) from push_subscriptions),
+    'go_live must clear everybody''s push subscriptions except the new owner''s own';
   assert (select count(*) from job_owner_notes) = 0, 'go_live must clear owner notes';
   assert exists (select 1 from jobs where id = v_job) and (select visit_weekday = 3 and visit_window = 'morning' from profiles where id = ess),
     'go_live keeps real customers'' jobs and visit preferences';

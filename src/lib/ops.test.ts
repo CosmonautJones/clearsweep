@@ -180,10 +180,10 @@ describe("recurring visits wording", () => {
     expect(nextVisit(jobs.slice(1, 4), now)).toBeNull();
   });
   it("words the generate-now result", () => {
-    expect(recurringResult(0)).toBe("Everyone's next visit is already scheduled");
+    expect(recurringResult(0)).toBe("No visits are due in the next 14 days.");
     expect(recurringResult(1)).toBe("1 visit scheduled");
     expect(recurringResult("3")).toBe("3 visits scheduled");
-    expect(recurringResult(null)).toBe("Everyone's next visit is already scheduled");
+    expect(recurringResult(null)).toBe("No visits are due in the next 14 days.");
   });
   it("words the cleaner's workload", () => {
     expect(activeJobsLabel(0)).toBe("No active jobs");

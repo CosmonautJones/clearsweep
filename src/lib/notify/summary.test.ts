@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ABANDON_AFTER_MS, allFailed, decideDelivery, shortError, summarize, type Outcome } from "./summary";
+import { ABANDON_AFTER_MS, allFailed, decideDelivery, isPermanentStatus, shortError, summarize, type Outcome } from "./summary";
 
 const now = new Date("2026-11-30T12:00:00Z");
 const fresh = new Date(now.getTime() - 5 * 60_000).toISOString();
@@ -44,6 +44,23 @@ describe("decideDelivery", () => {
       error: "push: subscription expired",
     });
     expect(decideDelivery(o("expired", "failed", ["push: subscription expired", "email: 500"]), fresh, now).delivered).toBe(false);
+  });
+});
+
+describe("permanent provider errors", () => {
+  it("treats 4xx as final, except 408 and 429", () => {
+    for (const status of [400, 401, 403, 404, 413, 422, 499]) expect(isPermanentStatus(status), String(status)).toBe(true);
+    for (const status of [408, 429, 500, 502, 503, 200, 301, 399, null, undefined]) expect(isPermanentStatus(status), String(status)).toBe(false);
+  });
+  it("marks a refused notification delivered, with the reason, instead of retrying it", () => {
+    expect(allFailed(o("skipped", "rejected"))).toBe(true);
+    expect(decideDelivery(o("skipped", "rejected", ["email: 422"]), fresh, now)).toEqual({ delivered: true, error: "email: 422" });
+    expect(decideDelivery(o("rejected", "rejected", ["push: 403", "email: 401"]), fresh, now)).toEqual({ delivered: true, error: "push: 403; email: 401" });
+    expect(decideDelivery(o("expired", "rejected", ["push: subscription expired", "email: 422"]), fresh, now).delivered).toBe(true);
+    // Anything still worth retrying keeps the row open.
+    expect(decideDelivery(o("failed", "rejected", ["push: 500", "email: 422"]), fresh, now).delivered).toBe(false);
+    expect(decideDelivery(o("rejected", "failed", ["push: 403", "email: 429"]), fresh, now).delivered).toBe(false);
+    expect(decideDelivery(o("sent", "rejected", ["email: 422"]), fresh, now)).toEqual({ delivered: true, error: null });
   });
 });
 

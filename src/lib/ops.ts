@@ -194,7 +194,7 @@ export function nextVisit<T extends Pick<Job, "booking_type" | "status" | "sched
 /** Result line for "Schedule recurring visits now". */
 export function recurringResult(count: unknown): string {
   const n = Math.max(0, Math.floor(Number(count) || 0));
-  if (n === 0) return "Everyone's next visit is already scheduled";
+  if (n === 0) return "No visits are due in the next 14 days.";
   return `${n} visit${n === 1 ? "" : "s"} scheduled`;
 }
 

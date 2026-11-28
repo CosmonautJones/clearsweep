@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
-import { Ban, CalendarClock, CheckCircle2, ChevronRight, DoorClosed, Lock, UserRoundCog, UserRoundPlus, UserRoundX } from "lucide-react";
+import { Ban, CalendarClock, CheckCircle2, ChevronRight, DoorClosed, Lock, MessageCircle, UserRoundCog, UserRoundPlus, UserRoundX } from "lucide-react";
 import { Button, ErrorNote } from "@/components/ui";
 import { ConfirmSheet, Consequence } from "@/components/ops/ConfirmSheet";
 import { opsRpc } from "@/components/ops/rpc";
+import { ChatDrawer } from "@/components/chat/ChatDrawer";
 import { AssignSheet } from "@/components/owner/AssignSheet";
 import { OwnerCancelSheet } from "@/components/owner/OwnerCancelSheet";
 import { RescheduleSheet } from "@/components/schedule/RescheduleSheet";
@@ -14,7 +15,7 @@ import { money, windowLabel } from "@/lib/format";
 import { NOTE_MAX, isNotSetUp, opsErrorMessage, ownerActions } from "@/lib/ops";
 import type { Job } from "@/lib/types";
 
-type Open = null | "assign" | "reschedule" | "cancel" | "crew" | "customer";
+type Open = null | "assign" | "reschedule" | "cancel" | "crew" | "customer" | "chat";
 const person = (name?: string) => (name ?? "").split(" · ")[0].trim();
 
 /**
@@ -51,6 +52,16 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> {notice}
         </p>
       )}
+
+      {/* Always there, whatever the status: a customer may write before anyone is assigned, or after a cancellation. */}
+      <Group>
+        <Row
+          icon={MessageCircle}
+          label="Messages"
+          sub={job.crew_id ? `Chat with ${customerName === "The customer" ? "the customer" : customerName} and ${person(crew) || "the cleaner"}` : `Chat with ${customerName === "The customer" ? "the customer" : customerName}`}
+          onClick={() => setOpen("chat")}
+        />
+      </Group>
 
       {(a.assign || a.reassign || a.reschedule) && (
         <Group>
@@ -94,6 +105,13 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
       <OwnerNote key={noteVersion} jobId={job.id} />
 
       {/* Sheets stay mounted whatever the status, so a result screen survives the job changing underneath it. */}
+      <ChatDrawer
+        asOwner
+        jobId={job.id}
+        otherPartyName={job.crew_id && person(crew) ? `${customerName} & ${person(crew)}` : customerName}
+        open={open === "chat"}
+        onClose={() => setOpen(null)}
+      />
       <AssignSheet job={job} crewName={crew} open={open === "assign"} onClose={() => setOpen(null)} onDone={done} />
       <RescheduleSheet job={job} who="owner" open={open === "reschedule"} onClose={() => setOpen(null)} onDone={onChanged} />
       <OwnerCancelSheet job={job} customer={person(customer) || undefined} open={open === "cancel"} onClose={() => setOpen(null)} onCancelled={onChanged} />

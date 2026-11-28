@@ -34,3 +34,13 @@ All accounts and test payments are shared demo data. Sample photos are included 
 - `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/booking-workflow.sql` tests checkout retries, quote changes, walkthroughs, plan activation, refunds and reset isolation on a migrated disposable database. The test rolls back its changes.
 
 Apply all three November 28 migrations before deploying the v0.3 frontend. They add confirmed booking and cancellation, version-checked rate changes, and the first-time customer account. Publish the frontend immediately after the migrations. Users with an older tab open must refresh before booking, cancelling, or saving rates.
+
+Apply `20261130000017_pilot_operations.sql` and `20261130000018_pilot_operations_fixes.sql` together before deploying the v0.5.1 frontend; `tests/pilot-operations.sql` covers both. Three pg_cron jobs run in the database, all in UTC:
+
+| Job | Schedule (UTC) | What it does |
+|---|---|---|
+| `clearsweep-recurring` | `0 15 * * *` | Books plan members' next visits once a day at 10 AM (EST) or 11 AM (EDT) Detroit time. The owner can also run it from the overview. |
+| `clearsweep-notify-due` | `*/10 * * * *` | Review and visit reminders. |
+| `clearsweep-notify-flush` | `*/5 * * * *` | Retries push and email that are still waiting. |
+
+Web push is only ever sent to Chrome/Android (`fcm.googleapis.com`), Firefox (`updates.push.services.mozilla.com`), Safari (`*.push.apple.com`) and Edge (`*.notify.windows.com`) endpoints.

@@ -15,6 +15,9 @@ Everything here must work on free tiers and degrade gracefully when an optional 
 
 ## Database — migration `20261130000017_pilot_operations.sql`
 
+Review fixes live in `20261130000018_pilot_operations_fixes.sql` (v0.5.1); where it changes a rule
+below, the text here is the current rule.
+
 ### Dispatch (owner assigns, cleaners still claim)
 - `assign_job(p_job_id uuid, p_crew_id uuid) returns void` — owner only. Job must be `open` or
   `accepted`. `p_crew_id` must be an active crew member → `crew_id` set, `status = 'accepted'`,
@@ -28,6 +31,8 @@ Everything here must work on free tiers and degrade gracefully when an optional 
 ### Owner tools
 - `reschedule_job(p_job_id uuid, p_window timestamptz, p_end timestamptz) returns void`
   - Owner: job `open` or `accepted`; window in the future, end after start.
+  - Both callers (and `confirm_clean`): finite timestamps, start at most 120 days ahead, window
+    1 to 8 hours long; otherwise `'Choose a new arrival window'`.
   - Customer (own job, `open`/`accepted`): additionally the *current* window must be at least
     `quote.cancel_free_hours` (fallback 48) away, and the *new* window at least `rate_card.rush_hours`
     away; otherwise `'Too close to the start to change online — message us instead'`.
@@ -36,6 +41,9 @@ Everything here must work on free tiers and degrade gracefully when an optional 
   `{refunded, deposit}` — owner only; any status except `completed`/`cancelled`. Writes a
   `refund` (negative deposit) or `forfeit` payment exactly like `cancel_job`, restores redeemed
   credits, sets `cancelled`, `cancel_reason`.
+- Any path that sets a job `cancelled` (trigger on `jobs`) rejects its pending scope
+  adjustments. `respond_scope_adjustment` raises `'This request is no longer open'` unless the
+  request is pending and the job is in `scope_adjustment_pending`.
 - `report_no_show(p_job_id uuid, p_who text) returns void` — owner only. `'crew'`: job must be
   `accepted` → behaves as unassign (back to `open`) and records the note
   `'Crew no-show: <name>'`. `'customer'`: job `accepted`/`in_progress` → cancelled with the
@@ -54,8 +62,8 @@ Everything here must work on free tiers and degrade gracefully when an optional 
   customer with `subscription_status = 'active'`; validates values.
 - Cadence days by plan: `essential` 28, `plus` 14, `premium` 7 (add `cadence_days int` to
   `subscription_plans`).
-- `generate_recurring_visits() returns integer` — no API grant; pg_cron daily at 09:00 UTC
-  (`clearsweep-recurring`). For each active subscriber with a preference, not paused, with a
+- `generate_recurring_visits() returns integer` — no API grant; pg_cron daily at 15:00 UTC
+  (`clearsweep-recurring`, `0 15 * * *`: 10–11 AM America/Detroit). For each active subscriber with a preference, not paused, with a
   completed baseline job, and no upcoming (`scheduled_window > now()`, not cancelled/completed)
   `subscription_maintenance` job: next date = latest of (last non-cancelled visit or baseline
   date + cadence, today + 3 days), moved forward to the preferred weekday; create it only when
@@ -79,30 +87,38 @@ Everything here must work on free tiers and degrade gracefully when an optional 
   endpoint text not null unique, p256dh text not null, auth text not null, created_at)` —
   no API select at all (service role only).
   `save_push_subscription(p_endpoint text, p_p256dh text, p_auth text) returns void` (upsert by
-  endpoint, re-owned by caller; endpoint must start with `https://`; max 10 per user),
+  endpoint; max 10 per user). The endpoint must be `https://`, at most 1000 characters, with no
+  user info, no port other than 443 and a host of `fcm.googleapis.com`,
+  `updates.push.services.mozilla.com`, `*.push.apple.com` or `*.notify.windows.com`
+  (`push_endpoint_allowed`, mirrored by `src/lib/notify/endpoints.ts`). An endpoint that belongs
+  to somebody else is re-owned only when the supplied `p256dh` and `auth` equal the stored ones;
+  otherwise `'Invalid push subscription'`.
   `delete_push_subscription(p_endpoint text) returns void`.
 - `mark_notifications_read(p_ids uuid[] default null) returns integer` — own rows; null = all.
 - Internal `notify(p_user uuid, p_kind text, p_title text, p_body text, p_job uuid,
   p_channels text[] default '{inapp,push,email}') returns void` — no API grant. Titles ≤ 80
   chars, bodies ≤ 240, never contain entry notes, full street addresses or payout amounts for
-  customers.
+  customers. At most one row per `(user_id, job_id, kind)` in 10 minutes (a repeat refreshes the
+  existing row's wording and puts it back on top, unread, without sending it again), except
+  `review_reminder` / `visit_reminder` (once only), `job_completed`, `job_paid_out`,
+  `job_cancelled`, `review_ready`, `touch_up_requested` and `new_message` (own limit, below).
 - Triggers write notifications for these events (recipient → kind):
 
 | Event | Recipients → kind | Channels |
 |---|---|---|
 | Job created `open` | every active crew → `job_available`; owner → `job_booked` | crew: inapp,push · owner: inapp,push,email |
 | `open → accepted` (claim or assign) | customer → `crew_assigned`; cleaner when owner-assigned → `job_assigned` | all |
-| unassigned / reassigned / released | previous cleaner → `job_unassigned` (not on release); owner on release → `job_released`; customer → `crew_changed` only if a new cleaner is set | all |
+| unassigned / reassigned / released | previous cleaner → `job_unassigned` (not on release); owner on release → `job_released`; customer → `crew_changed` (reassigned: names the new cleaner; back to `open` by unassign, crew no-show or release: "We're assigning a new cleaner to your clean."); back to `open` → every other active crew → `job_available` again | all · `job_available`: inapp,push |
 | `accepted → in_progress` | customer → `job_started` | inapp,push |
 | scope adjustment requested | customer → `scope_requested` | all |
 | scope adjustment answered | cleaner → `scope_answered` | inapp,push |
 | `→ pending_review` | customer → `review_ready` (body names the auto-approve time, America/Detroit) | all |
 | `→ touch_up` | cleaner → `touch_up_requested` | all |
 | `→ completed` | customer → `job_completed`; cleaner → `job_paid_out` | customer all · cleaner inapp,push |
-| `→ cancelled` | assigned cleaner → `job_cancelled`; owner → `job_cancelled` (not when the owner did it); customer when the owner did it | all |
+| `→ cancelled` | assigned cleaner → `job_cancelled`; owner → `job_cancelled` (not when the owner did it; names the customer only when the customer did it, otherwise "This clean was cancelled."); customer unless the customer did it | all |
 | rescheduled | the other parties (customer and/or cleaner; owner when the customer did it) → `job_rescheduled` | all |
 | recurring visit generated | customer → `visit_scheduled` | all |
-| chat message | the other participant → `new_message`, unless they already have an unread `new_message` for that job from the last 10 minutes | inapp,push |
+| chat message | customer's message → assigned cleaner and every owner; cleaner's → customer; owner's → customer and assigned cleaner (as "BrightClean") → `new_message`, unless that recipient already has an unread `new_message` for that job from the last 10 minutes | inapp,push · owner also email while no cleaner is assigned |
 
 - `notify_due() returns integer` — no API grant; pg_cron every 10 minutes
   (`clearsweep-notify-due`): `review_reminder` to the customer once, when `auto_approve_at` is
@@ -116,9 +132,11 @@ Everything here must work on free tiers and degrade gracefully when an optional 
   the config row is set and the `net` schema exists (use dynamic SQL so the migration applies
   without pg_net). Also pg_cron every 5 minutes (`clearsweep-notify-flush`) does the same when
   undelivered rows older than 1 minute exist. In-app notifications never depend on this.
+- Chat: `messages` select / insert policies also admit the owner (`is_owner()`); insert still
+  requires `sender_id = auth.uid()` and the column grant stays `(job_id, sender_id, content)`.
 - `reset_demo` additionally clears notifications, owner notes and visit preferences for demo
   accounts (keep Alex subscribed with weekday 2 / `morning`). `go_live` clears notifications,
-  push subscriptions and owner notes.
+  owner notes and everybody's push subscriptions except the new owner's own.
 
 Tests: `tests/pilot-operations.sql` (`begin; … rollback;`), every rule above with negative cases,
 recipients per event exactly as the table says, idempotency of `generate_recurring_visits` and
@@ -142,18 +160,22 @@ recipients per event exactly as the table says, idempotency of `generate_recurri
   `SUPABASE_SERVICE_ROLE_KEY` is unset). Using the service-role client: take up to 50
   notifications with `delivered_at is null` created in the last 24 h, oldest first; for each,
   push to the user's subscriptions when `'push' = any(channels)`, the profile has `notify_push`
-  and VAPID keys are set (`web-push` package; delete subscriptions that return 404/410); email
+  and VAPID keys are set (`web-push` package, one user's subscriptions in parallel; delete subscriptions that return
+  404/410 or whose endpoint fails the host allowlist, without sending to them); email
   when `'email' = any(channels)`, `notify_email`, and `RESEND_API_KEY` + `NOTIFY_FROM_EMAIL` are
   set (Resend REST API via fetch; recipient = the auth user's email via the admin API; plain,
   mobile-friendly HTML + text with one button to `APP_URL` + path; never to
   `@clearsweep.demo` addresses). Then set `delivered_at` (and `delivery_error` when every
-  attempted channel failed). Never log tokens, emails or bodies. The service-role key must
+  attempted channel failed). A provider 4xx other than 408/429 is permanent: delivered with
+  `delivery_error`, no retry. The request has a 45 s budget: rows it did not reach stay
+  unclaimed and a row still sending is released, so the next run sends them. Never log tokens, emails or bodies. The service-role key must
   never reach the client bundle.
 
 ### Operations UI (agent "ops")
 - Owner → Jobs detail: Assign / Reassign / Unassign (picker from `list_assignable_crew`),
   Reschedule (reuse the wizard's day + window picker), Cancel (refund or keep deposit, reason),
-  No-show (crew / customer), private note. Each destructive action confirms first.
+  No-show (crew / customer), private note, Messages (the job chat; the owner writes as
+  "BrightClean"). Each destructive action confirms first.
   `/owner/jobs?job=<id>` opens that job's sheet.
 - Crew: "Hand back this clean" on an accepted job (confirm).
 - Customer tracker: "Change time" on open/accepted jobs (same picker; shows the server's
@@ -161,7 +183,7 @@ recipients per event exactly as the table says, idempotency of `generate_recurri
   weekday + window, pause/resume, shows the next scheduled visit; uses `set_visit_preference`.
 - Owner overview: "Schedule recurring visits now" button (`generate_recurring_now`) with the
   count created.
-- Version `0.5.0`.
+- Version `0.5.0` (`0.5.1` with the review fixes).
 
 ## Environment variables (all optional; features hide when unset)
 

@@ -9,7 +9,8 @@ import { ErrorNote, Spinner } from "@/components/ui";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg } from "@/lib/format";
-import type { Message } from "@/lib/types";
+import { BUSINESS_NAME, senderLabel } from "@/lib/chat";
+import type { JobPerson, Message } from "@/lib/types";
 
 const seenKey = (jobId: string) => `cs-chat-seen-${jobId}`;
 const markSeen = (jobId: string) => {
@@ -124,28 +125,31 @@ export function ChatButton({
   );
 }
 
-/** Real-time chat bottom sheet for a job. */
+/** Real-time chat bottom sheet for a job. `asOwner`: the business owner's view (writes as BrightClean, sees who said what). */
 export function ChatDrawer({
   jobId,
   otherPartyName,
   open,
   onClose,
+  asOwner,
 }: {
   jobId: string;
   otherPartyName: string;
   open: boolean;
   onClose: () => void;
+  asOwner?: boolean;
 }) {
   if (!open) return null;
-  return <ChatSheet jobId={jobId} otherPartyName={otherPartyName} onClose={onClose} />;
+  return <ChatSheet jobId={jobId} otherPartyName={otherPartyName} onClose={onClose} asOwner={!!asOwner} />;
 }
 
 type Pending = { tempId: string; content: string; created_at: string; failed?: boolean };
 
-function ChatSheet({ jobId, otherPartyName, onClose }: { jobId: string; otherPartyName: string; onClose: () => void }) {
+function ChatSheet({ jobId, otherPartyName, onClose, asOwner }: { jobId: string; otherPartyName: string; onClose: () => void; asOwner: boolean }) {
   const { session } = useAuth();
   const me = session?.user.id;
   const [messages, setMessages] = useState<Message[]>([]);
+  const [people, setPeople] = useState<JobPerson[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -170,6 +174,20 @@ function ChatSheet({ jobId, otherPartyName, onClose }: { jobId: string; otherPar
   useEffect(() => {
     load();
   }, [load]);
+
+  // The job's customer and cleaner, for the sender labels (a new cleaner may be assigned mid-chat).
+  const senders = [...new Set(messages.map((m) => m.sender_id))].sort().join(",");
+  useEffect(() => {
+    let alive = true;
+    supabase()
+      .rpc("job_people", { p_job_id: jobId })
+      .then(({ data }) => {
+        if (alive && Array.isArray(data)) setPeople(data as JobPerson[]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [jobId, senders]);
 
   useRealtime(
     [{ table: "messages", filter: `job_id=eq.${jobId}` }],
@@ -226,18 +244,21 @@ function ChatSheet({ jobId, otherPartyName, onClose }: { jobId: string; otherPar
     inputRef.current?.focus();
   };
 
-  type Row = { key: string; mine: boolean; content: string; created_at: string; state?: "sending" | "failed"; tempId?: string };
+  type Row = { key: string; mine: boolean; from: string; content: string; created_at: string; state?: "sending" | "failed"; tempId?: string };
   const rows: Row[] = [
-    ...messages.map((m) => ({ key: m.id, mine: m.sender_id === me, content: m.content, created_at: m.created_at })),
+    ...messages.map((m) => ({ key: m.id, mine: m.sender_id === me, from: m.sender_id, content: m.content, created_at: m.created_at })),
     ...pending.map((p) => ({
       key: p.tempId,
       mine: true,
+      from: me ?? "",
       content: p.content,
       created_at: p.created_at,
       state: (p.failed ? "failed" : "sending") as Row["state"],
       tempId: p.tempId,
     })),
   ];
+
+  const labelled = new Set(messages.filter((m) => m.sender_id !== me).map((m) => m.sender_id)).size > 1;
 
   return (
     <Sheet
@@ -246,13 +267,13 @@ function ChatSheet({ jobId, otherPartyName, onClose }: { jobId: string; otherPar
       onClose={onClose}
       title={
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-soft text-sm font-bold text-brand-dark">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-sm font-bold text-brand-dark">
             {otherPartyName.trim().charAt(0).toUpperCase() || "?"}
           </span>
-          <div className="leading-tight">
-            <div className="text-base font-bold">{otherPartyName}</div>
+          <div className="min-w-0 leading-tight">
+            <div className="line-clamp-2 text-base font-bold">{otherPartyName}</div>
             <div className="flex items-center gap-1 text-xs font-medium text-ink-3">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand" /> Live chat
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" /> {asOwner ? `You write as ${BUSINESS_NAME}` : "Live chat"}
             </div>
           </div>
         </div>
@@ -264,7 +285,7 @@ function ChatSheet({ jobId, otherPartyName, onClose }: { jobId: string; otherPar
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             maxLength={2000}
-            placeholder={`Message ${otherPartyName.split(" ")[0]}…`}
+            placeholder={asOwner ? `Message as ${BUSINESS_NAME}…` : `Message ${otherPartyName.split(" ")[0]}…`}
             className="h-12 min-w-0 flex-1 rounded-full border border-line bg-surface-2 px-4 text-[15px] outline-none focus:border-brand focus:bg-white"
             enterKeyHint="send"
           />
@@ -289,7 +310,11 @@ function ChatSheet({ jobId, otherPartyName, onClose }: { jobId: string; otherPar
             <MessageCircle className="h-7 w-7" />
           </span>
           <p className="font-semibold">No messages yet</p>
-          <p className="text-sm text-ink-3">Say hi to {otherPartyName} — gate codes, pets, parking, anything useful.</p>
+          <p className="text-sm text-ink-3">
+            {asOwner
+              ? `Anything you send goes to the customer and the assigned cleaner, from ${BUSINESS_NAME}.`
+              : `Say hi to ${otherPartyName} — gate codes, pets, parking, anything useful.`}
+          </p>
           <ErrorNote>{error}</ErrorNote>
         </div>
       ) : (
@@ -298,7 +323,10 @@ function ChatSheet({ jobId, otherPartyName, onClose }: { jobId: string; otherPar
           {rows.map((r, i) => {
             const prev = rows[i - 1];
             const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(r.created_at).toDateString();
-            const grouped = prev && !newDay && prev.mine === r.mine;
+            const grouped = prev && !newDay && prev.from === r.from;
+            // Name the sender whenever it could be unclear: the owner's view, more than one other
+            // person in the thread, or a message from the business.
+            const label = !r.mine && !grouped && (asOwner || labelled || !people.some((p) => p.id === r.from)) ? senderLabel(r.from, people, asOwner) : null;
             return (
               <div key={r.key}>
                 {newDay && (
@@ -307,6 +335,7 @@ function ChatSheet({ jobId, otherPartyName, onClose }: { jobId: string; otherPar
                   </div>
                 )}
                 <div className={clsx("flex flex-col", r.mine ? "items-end" : "items-start", grouped ? "mt-0" : "mt-1.5")}>
+                  {label && <div className="mb-0.5 max-w-[80%] truncate px-1 text-[11px] font-semibold text-ink-3">{label}</div>}
                   <div
                     className={clsx(
                       "max-w-[80%] whitespace-pre-wrap break-words px-3.5 py-2 text-[15px] leading-snug",

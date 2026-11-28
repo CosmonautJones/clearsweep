@@ -3,12 +3,19 @@ import { sendNotification } from "web-push";
 import type { Role } from "@/lib/types";
 import { isDeliverableAddress, selectChannels, type NotificationRow } from "./channels";
 import { emailLink, renderEmail } from "./email";
+import { isAllowedPushEndpoint } from "./endpoints";
 import { notificationPath } from "./paths";
 import { PROVIDER_TIMEOUT_MS, sendEmail } from "./resend";
-import { decideDelivery, summarize, type ChannelResult, type DispatchSummary, type Outcome } from "./summary";
+import { decideDelivery, isPermanentStatus, summarize, type ChannelResult, type DispatchSummary, type Outcome } from "./summary";
 
 export const BATCH_SIZE = 50;
 export const CONCURRENCY = 4;
+/**
+ * How long one request may keep sending. The route's platform limit is 60 s: after this no new
+ * notification is started and the ones in flight are given up on, which leaves time to record
+ * what happened.
+ */
+export const DISPATCH_BUDGET_MS = 45_000;
 const LOOKBACK_MS = 24 * 60 * 60 * 1000;
 const PUSH_TTL_SECONDS = 24 * 60 * 60;
 
@@ -51,18 +58,32 @@ function statusOf(e: unknown): number | null {
   return typeof status === "number" && status >= 100 && status <= 599 ? status : null;
 }
 
-/** Runs `worker` over `items`, at most `limit` at a time, in order. Worker errors are the worker's job. */
-async function pool<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
+/**
+ * Runs `worker` over `items`, at most `limit` at a time, in order, until `stop()` says the time
+ * is up: items not reached are never handed to the worker. Worker errors are the worker's job.
+ */
+async function pool<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>, stop: () => boolean): Promise<R[]> {
+  const results: R[] = [];
   let next = 0;
   const run = async () => {
-    while (next < items.length) {
+    while (next < items.length && !stop()) {
       const i = next++;
       results[i] = await worker(items[i]);
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
-  return results;
+  return results.filter(() => true); // drops the slots of items that were never reached
+}
+
+/** Resolves with `fallback` if `work` has not settled after `ms`. Never rejects. */
+function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), Math.max(0, ms));
+    work.then(
+      (value) => (clearTimeout(timer), resolve(value)),
+      () => (clearTimeout(timer), resolve(fallback)),
+    );
+  });
 }
 
 /**
@@ -71,9 +92,19 @@ async function pool<T, R>(items: T[], limit: number, worker: (item: T) => Promis
  * Each row is claimed first (`delivered_at` set where it is still null) so two overlapping runs —
  * the insert trigger and the cron flush often fire together — never send the same push or email
  * twice. A row whose every attempted channel failed is released again (`delivered_at` back to
- * null, `delivery_error` set) until it is two hours old.
+ * null, `delivery_error` set) until it is two hours old, unless the provider refused it for good.
+ *
+ * The whole run has a time budget. A row the run did not get to is never claimed, and a row
+ * still being sent when the time is up is released, so the next run sends both.
  */
-export async function runDispatch(db: SupabaseClient, config: DispatchConfig, now: Date = new Date()): Promise<DispatchSummary> {
+export async function runDispatch(
+  db: SupabaseClient,
+  config: DispatchConfig,
+  now: Date = new Date(),
+  options: { budgetMs?: number } = {},
+): Promise<DispatchSummary> {
+  const deadline = Date.now() + (options.budgetMs ?? DISPATCH_BUDGET_MS);
+  const outOfTime = () => Date.now() >= deadline;
   const { data: rowData, error: rowError } = await db
     .from("notifications")
     .select("id,user_id,job_id,kind,title,body,channels,created_at")
@@ -101,8 +132,15 @@ export async function runDispatch(db: SupabaseClient, config: DispatchConfig, no
       .select("id,user_id,endpoint,p256dh,auth")
       .in("user_id", userIds);
     if (subError) throw new DispatchError("load subscriptions");
+    // The server only ever calls a known push service. Anything else is not sent to and is removed.
+    const blocked: string[] = [];
     for (const s of (subData as SubscriptionRow[] | null) ?? []) {
-      subscriptions.set(s.user_id, [...(subscriptions.get(s.user_id) ?? []), s]);
+      if (!isAllowedPushEndpoint(s.endpoint)) blocked.push(s.id);
+      else subscriptions.set(s.user_id, [...(subscriptions.get(s.user_id) ?? []), s]);
+    }
+    if (blocked.length) {
+      const { error } = await db.from("push_subscriptions").delete().in("id", blocked);
+      log(error ? "could not remove a push subscription with a disallowed endpoint" : `removed ${blocked.length} push subscription(s) with a disallowed endpoint`);
     }
   }
 
@@ -111,10 +149,11 @@ export async function runDispatch(db: SupabaseClient, config: DispatchConfig, no
   const addressFor = (userId: string) => {
     let hit = addresses.get(userId);
     if (!hit) {
-      hit = db.auth.admin
-        .getUserById(userId)
-        .then(({ data, error }) => (error ? undefined : (data?.user?.email ?? null)))
-        .catch(() => undefined);
+      hit = within(
+        db.auth.admin.getUserById(userId).then(({ data, error }) => (error ? undefined : (data?.user?.email ?? null))),
+        PROVIDER_TIMEOUT_MS,
+        undefined,
+      );
       addresses.set(userId, hit);
     }
     return hit;
@@ -130,32 +169,34 @@ export async function runDispatch(db: SupabaseClient, config: DispatchConfig, no
       url: notificationPath(role, row.job_id),
       tag: row.id,
     });
-    let sent = 0;
-    let failed = 0;
-    for (const sub of subs) {
-      try {
-        await sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, {
-          vapidDetails: vapid,
-          TTL: PUSH_TTL_SECONDS,
-          timeout: PROVIDER_TIMEOUT_MS,
-        });
-        sent++;
-      } catch (e) {
-        const status = statusOf(e);
-        if (status === 404 || status === 410) {
-          // The browser dropped this subscription: forget it so it isn't tried again.
-          subscriptions.set(row.user_id, (subscriptions.get(row.user_id) ?? []).filter((s) => s.id !== sub.id));
-          const { error } = await db.from("push_subscriptions").delete().eq("id", sub.id);
-          if (error) log("could not remove an expired push subscription");
-        } else {
-          failed++;
+    // One person's devices are independent of each other: send to all of them at once.
+    const results = await Promise.all(
+      subs.map(async (sub): Promise<"sent" | "gone" | "rejected" | "failed"> => {
+        try {
+          await sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, {
+            vapidDetails: vapid,
+            TTL: PUSH_TTL_SECONDS,
+            timeout: PROVIDER_TIMEOUT_MS,
+          });
+          return "sent";
+        } catch (e) {
+          const status = statusOf(e);
+          if (status === 404 || status === 410) {
+            // The browser dropped this subscription: forget it so it isn't tried again.
+            subscriptions.set(row.user_id, (subscriptions.get(row.user_id) ?? []).filter((s) => s.id !== sub.id));
+            const { error } = await db.from("push_subscriptions").delete().eq("id", sub.id);
+            if (error) log("could not remove an expired push subscription");
+            return "gone";
+          }
           reasons.push(`push: ${status ?? "error"}`);
           log(`push failed (${status ?? "no status"})`);
+          return isPermanentStatus(status) ? "rejected" : "failed";
         }
-      }
-    }
-    if (sent) return "sent";
-    if (failed) return "failed";
+      }),
+    );
+    if (results.includes("sent")) return "sent";
+    if (results.includes("failed")) return "failed";
+    if (results.includes("rejected")) return "rejected";
     reasons.push("push: subscription expired");
     return "expired";
   };
@@ -185,10 +226,12 @@ export async function runDispatch(db: SupabaseClient, config: DispatchConfig, no
     if (result.ok) return "sent";
     reasons.push(`email: ${result.reason}`);
     log(`email failed (${result.reason})`);
-    return "failed";
+    // A refused request (bad address, unverified sender, wrong key) fails the same way every time.
+    return isPermanentStatus(/^\d{3}$/.test(result.reason) ? Number(result.reason) : null) ? "rejected" : "failed";
   };
 
   const deliver = async (row: NotificationRow): Promise<Outcome | null> => {
+    if (outOfTime()) return null; // not claimed: the next run takes it
     const claimedAt = new Date().toISOString();
     const { data: claimed, error: claimError } = await db
       .from("notifications")
@@ -202,20 +245,40 @@ export async function runDispatch(db: SupabaseClient, config: DispatchConfig, no
     }
     if (!claimed?.length) return null; // another run already has it
 
-    const outcome: Outcome = { push: "skipped", email: "skipped", reasons: [] };
-    try {
-      const profile = profiles.get(row.user_id);
-      const want = selectChannels(row, profile, channelConfig);
-      const role = profile?.role ?? "customer";
-      if (want.push) outcome.push = await pushTo(row, role, outcome.reasons!);
-      if (want.email) outcome.email = await emailTo(row, role, outcome.reasons!);
-    } catch {
-      // Whatever went wrong, this row must not take the rest of the batch down with it.
-      if (outcome.push !== "sent" && outcome.email !== "sent") {
-        outcome.push = outcome.push === "skipped" ? "failed" : outcome.push;
-        outcome.reasons!.push("internal error");
+    const profile = profiles.get(row.user_id);
+    const want = selectChannels(row, profile, channelConfig);
+    const role = profile?.role ?? "customer";
+    // Written by the sends as they finish; copied when the row is settled, so a send that
+    // answers after the time is up cannot change what was recorded.
+    const live = { push: "skipped" as ChannelResult, email: "skipped" as ChannelResult, reasons: [] as string[], pushDone: !want.push, emailDone: !want.email };
+    const sends = (async () => {
+      if (want.push) {
+        live.push = await pushTo(row, role, live.reasons);
+        live.pushDone = true;
       }
-      log("a notification could not be processed");
+      if (want.email && !outOfTime()) {
+        live.email = await emailTo(row, role, live.reasons);
+        live.emailDone = true;
+      }
+    })().then(
+      () => "done" as const,
+      () => "error" as const,
+    );
+    const end = await within<"done" | "error" | "time">(sends, deadline - Date.now(), "time");
+    const outcome: Outcome = { push: live.push, email: live.email, reasons: [...live.reasons] };
+    if (end !== "done" || !live.pushDone || !live.emailDone) {
+      // Out of time, or something unexpected: a channel that was wanted and did not finish counts
+      // as failed, so the row is released for the next run unless something already got through.
+      const why = end === "error" ? "internal error" : "out of time";
+      if (!live.pushDone) {
+        outcome.push = "failed";
+        outcome.reasons!.push(`push: ${why}`);
+      }
+      if (!live.emailDone) {
+        outcome.email = "failed";
+        outcome.reasons!.push(`email: ${why}`);
+      }
+      log(end === "error" ? "a notification could not be processed" : "ran out of time while sending a notification");
     }
 
     const decision = decideDelivery(outcome, row.created_at, now);
@@ -229,11 +292,15 @@ export async function runDispatch(db: SupabaseClient, config: DispatchConfig, no
     return outcome;
   };
 
-  const outcomes = await pool(rows, CONCURRENCY, (row) =>
-    deliver(row).catch((): Outcome => {
-      log("a notification could not be processed");
-      return { push: "failed", email: "skipped", reasons: ["internal error"] };
-    }),
+  const outcomes = await pool(
+    rows,
+    CONCURRENCY,
+    (row) =>
+      deliver(row).catch((): Outcome => {
+        log("a notification could not be processed");
+        return { push: "failed", email: "skipped", reasons: ["internal error"] };
+      }),
+    outOfTime,
   );
   return summarize(outcomes.filter((o): o is Outcome => o !== null));
 }

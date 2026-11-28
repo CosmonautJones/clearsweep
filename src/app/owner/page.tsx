@@ -174,7 +174,7 @@ export default function OwnerOverview() {
   );
 }
 
-/** Runs the recurring-visit scheduler on demand (it also runs by itself every morning). */
+/** Runs the recurring-visit scheduler on demand (it also runs by itself every day, mid-morning Detroit time). */
 function RecurringNow() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);

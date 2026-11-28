@@ -14,6 +14,7 @@ import {
   Crown,
   Gem,
   MapPin,
+  MessageCircle,
   Radar,
   ShieldCheck,
   StickyNote,
@@ -304,12 +305,19 @@ export default function JobTrackerPage() {
               <span className="absolute inset-0 animate-ping rounded-full bg-amber-200 opacity-60" />
               <Radar className="relative h-5 w-5" />
             </span>
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="font-extrabold">Finding a crew near you</p>
               <p className="text-sm text-ink-2">Nearby crews can see your room photos and their payout right now.</p>
             </div>
+            {/* Nobody is assigned yet: messages go to the office, which answers as BrightClean. */}
+            <ChatButton inline jobId={job.id} otherPartyName="BrightClean" />
           </Card>
         ))}
+      {cancelled && (
+        <Button variant="secondary" full className="whitespace-nowrap px-3" onClick={() => setChatOpen(true)}>
+          <MessageCircle className="h-4 w-4 shrink-0" /> Message BrightClean
+        </Button>
+      )}
 
       {/* Summary */}
       <Card className="divide-y divide-line">
