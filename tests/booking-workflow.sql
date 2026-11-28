@@ -52,6 +52,13 @@ begin
     'Test location',42.25,-83.6,1200,2,1,'{}','moderate',slot,slot+interval '3 hours',null,room,'plus');
   assert job = again and (select count(*) from payments where job_id = job) = 1, 'retry duplicated checkout';
 
+  begin
+    perform confirm_clean(token,(quote->>'total')::numeric,(quote->>'deposit')::numeric,cutoff,'baseline_deep','deep',
+      'Changed address',42.25,-83.6,1200,2,1,'{}','moderate',slot,slot+interval '3 hours',null,room,'plus');
+    raise exception 'Expected an edited retry to report the original booking';
+  exception when sqlstate 'CS004' then null; end;
+  assert not has_function_privilege('authenticated','public.update_rate_card(jsonb)','execute'),
+    'old clients can overwrite a versioned rate card';
   perform pg_temp.as_user(crew);
   perform accept_job(job);
   perform start_job(job);
@@ -70,8 +77,10 @@ begin
   assert (select sum(amount) from payments where job_id = job) = (quote->>'total')::numeric, 'receipt differs from quote';
 
   perform pg_temp.as_user(alex);
-  job := book_clean('one_time','standard','Test location',42.25,-83.6,1200,2,1,'{}','moderate',
-    now()+make_interval(hours => cutoff+1),now()+make_interval(hours => cutoff+4),null,room);
+  slot := now() + make_interval(hours => cutoff+1);
+  quote := quote_job('one_time','standard',1200,2,1,'{}','moderate',42.25,-83.6,slot);
+  job := confirm_clean(gen_random_uuid(),(quote->>'total')::numeric,(quote->>'deposit')::numeric,cutoff,
+    'one_time','standard','Test location',42.25,-83.6,1200,2,1,'{}','moderate',slot,slot+interval '3 hours',null,room);
   perform pg_temp.as_user(owner_id);
   perform save_rate_card(jsonb_build_object('cancel_free_hours',cutoff+5),(select updated_at from rate_card where id=1));
   begin
@@ -87,5 +96,17 @@ begin
   result := confirm_cancellation(job,null,true);
   assert (result->>'refunded')::boolean and (result->>'cancel_free_hours')::int = cutoff, 'lost original terms';
   assert (select sum(amount) from payments where job_id = job) = 0, 'refund did not offset deposit';
+end $$;
+reset role;
+do $$
+declare
+  active_id uuid := 'aaaaaaaa-0000-4000-8000-000000000002';
+begin
+  update jobs set status = 'pending_review', auto_approve_at = now() - interval '1 second' where id = active_id;
+  perform auto_approve_due();
+  perform auto_approve_due();
+  assert (select status = 'completed' from jobs where id = active_id), 'expired review was not approved';
+  assert (select count(*) from payments where job_id = active_id and kind = 'balance') = 1,
+    'scheduled approval must record the balance exactly once';
 end $$;
 rollback;

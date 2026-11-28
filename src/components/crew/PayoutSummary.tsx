@@ -89,7 +89,7 @@ export function SubmitSheet({
     >
       {data && (
         <div className="space-y-3 pb-2">
-          <PayoutBreakdown data={data} label="Pending payout" note="Released when the customer approves" />
+          <PayoutBreakdown data={data} label="Pending payout" note="Released on walk-through approval" />
           <div className="flex gap-2 rounded-xl bg-violet-50 px-3 py-2.5 text-sm text-violet-900">
             <Hourglass className="mt-0.5 h-4 w-4 shrink-0" />
             <p>

@@ -17,12 +17,13 @@ Apply the SQL files in `migrations/` in timestamp order to a dedicated demo proj
 | `20261127000011_touchup_requires_new_after.sql` | Require a fresh after photo for flagged rooms |
 | `20261128000012_booking_integrity.sql` | Retry-safe checkout, quoted cancellation terms, serialized review decisions, version-checked owner pricing |
 | `20261128000013_demo_accounts.sql` | First-time customer account and demo-scoped reset |
+| `20261128000014_checkout_replay_and_rate_grants.sql` | Bind checkout retries to the submitted details and require versioned owner edits |
 
 ## Core tables
 
 | Table | Purpose |
 | --- | --- |
-| `rate_card` | Single-row (`id = 1`) BrightClean pricing config: base rates, flooring / condition multipliers, travel, deposit, cancellation, rush, cleaner pay, auto-approve window. Owners edit it via `update_rate_card()`. |
+| `rate_card` | Single-row (`id = 1`) BrightClean pricing config: base rates, flooring / condition multipliers, travel, deposit, cancellation, rush, cleaner pay, auto-approve window. Owners edit it via `save_rate_card(p, p_expected_updated_at)`. |
 | `hubs` | Crew dispatch hubs; the nearest active hub sets the travel fee. Owners edit via `upsert_hub()`. |
 | `subscription_plans` | Essential / Plus / Premium plans (maintenance discount, deep-clean credits, rush discount). |
 | `job_photos` | Per-room, per-checkpoint photos (`customer`, `before`, `after` stages). |
@@ -36,7 +37,7 @@ supabase link --project-ref <your-project-ref>
 supabase db push
 ```
 
-**Or in the dashboard:** open the SQL Editor and run each file in timestamp order through `20261128000013`.
+**Or in the dashboard:** open the SQL Editor and run each file in timestamp order through `20261128000014`.
 
 `20261127000008` enables `pg_cron` and schedules `public.auto_approve_due()` every 10 minutes (job `clearsweep-auto-approve`, `*/10 * * * *`). It finalizes jobs left in `pending_review` past their `auto_approve_at`.
 

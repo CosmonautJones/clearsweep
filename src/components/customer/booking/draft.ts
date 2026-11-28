@@ -28,6 +28,24 @@ const schema = z.object({
 });
 export type BookingDraft = z.infer<typeof schema>;
 
+export const draftPrefix = "clearsweep:booking:v1:";
+
+export function clearDemoDrafts() {
+  // UUIDs of customer personas reset by reset_demo(). Other accounts keep their drafts.
+  const ids = [
+    "11111111-1111-4111-8111-111111111111", "33333333-3333-4333-8333-333333333333",
+    "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555",
+    "77777777-7777-4777-8777-777777777777",
+  ];
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (ids.some(id => key.startsWith(`${draftPrefix}${id}:`))) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // A restricted browser may have no accessible session storage.
+  }
+}
+
 export function readDraft(key: string): BookingDraft | null {
   try {
     const result = schema.safeParse(JSON.parse(sessionStorage.getItem(key) ?? "null"));

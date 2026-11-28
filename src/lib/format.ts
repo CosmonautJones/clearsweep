@@ -57,7 +57,8 @@ export const BOOKING_LABEL: Record<BookingType, string> = {
 
 export const CONDITION_LABEL = { light: "Light", moderate: "Moderate", heavy: "Heavy" } as const;
 export const FLOORING_LABEL = { hardwood: "Hardwood", vinyl: "Vinyl / LVP", carpet: "Carpet", tile: "Tile & grout", stone: "Stone / marble" } as const;
-export const pct = (n: number) => `${Math.round(n * 100)}%`;
+const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+export const pct = (n: number) => percent.format(n);
 
 export const TIER_LABEL: Record<ServiceTier, string> = {
   standard: "Standard",

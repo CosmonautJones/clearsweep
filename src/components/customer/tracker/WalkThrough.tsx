@@ -171,7 +171,7 @@ export function WalkThrough({
       <ActionBar
         hint={
           flagged.length
-            ? "Your crew comes back to fix the flagged rooms. The balance waits until you approve."
+            ? "Your crew comes back to fix the flagged rooms. A new review window starts after the crew resubmits."
             : balance > 0
               ? `Deposit ${money(job.deposit_amount)} already paid`
               : "Nothing left to pay"

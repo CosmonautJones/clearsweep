@@ -9,6 +9,7 @@ import { Button, ErrorNote } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { ROLE_INFO, supabase } from "@/lib/supabase";
 import { ROLE_ICON, ROLES, useRoleSwitch } from "./useRoleSwitch";
+import { clearDemoDrafts } from "@/components/customer/booking/draft";
 import { APP_VERSION } from "@/lib/version";
 import { errMsg } from "@/lib/format";
 import { useTheme } from "@/lib/themes";
@@ -37,6 +38,7 @@ export function DemoMenu() {
     try {
       const { error: e } = await supabase().rpc("reset_demo");
       if (e) throw e;
+      clearDemoDrafts();
       window.location.reload();
     } catch (e) {
       setError(errMsg(e));

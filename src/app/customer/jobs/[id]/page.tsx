@@ -276,7 +276,7 @@ export default function JobTrackerPage() {
             <p className="text-sm text-ink-2">
               {touchUpSent != null ? "Sent! " : ""}Your crew is re-doing {flaggedRooms || touchUpSent || "the flagged"} room
               {(flaggedRooms || touchUpSent) === 1 ? "" : "s"} and will post fresh After photos. You&apos;ll get a new
-              walk-through when they&apos;re done. The balance isn&apos;t charged until you approve.
+              walk-through when they&apos;re done. Approve or request a touch-up before the review deadline. The clean is approved automatically if the window expires.
             </p>
           </div>
         </Card>

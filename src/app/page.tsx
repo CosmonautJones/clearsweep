@@ -83,8 +83,7 @@ export default function Landing() {
           get clean.
         </h1>
         <p className="relative mt-3 max-w-xs text-[15px] text-white/90">
-          Ten years of BrightClean know-how, now on your phone: photo-verified cleans you sign off before you pay the
-          balance.
+          Ten years of BrightClean know-how, now on your phone: review room-by-room photos and request touch-ups before the review window ends.
         </p>
       </section>
 

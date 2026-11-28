@@ -209,8 +209,7 @@ export function PolicyBox({ quote }: { quote: Quote }) {
           <li className="flex items-start gap-2">
             <Step n={2} />
             <span>
-              <span className="font-bold">Balance {money(quote.balance)}</span> is charged after you approve the
-              walk-through
+              <span className="font-bold">Balance {money(quote.balance)}</span> is charged when you approve the walk-through or when its review window expires without a touch-up request
             </span>
           </li>
           <li className="flex items-start gap-2">

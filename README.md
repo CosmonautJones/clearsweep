@@ -33,4 +33,4 @@ All accounts and test payments are shared demo data. Sample photos are included 
 - `npm run build` type-checks and builds the production app.
 - `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/booking-workflow.sql` tests checkout retries, quote changes, walkthroughs, plan activation, refunds and reset isolation on a migrated disposable database. The test rolls back its changes.
 
-Apply the two November 28 migrations before deploying the v0.3 frontend. They add the confirmed-booking and cancellation RPCs and the first-time customer account.
+Apply all three November 28 migrations before deploying the v0.3 frontend. They add confirmed booking and cancellation, version-checked rate changes, and the first-time customer account. Publish the frontend immediately after the migrations. Users with an older tab open must refresh before booking, cancelling, or saving rates.

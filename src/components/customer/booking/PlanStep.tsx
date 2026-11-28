@@ -24,8 +24,8 @@ export function PlanStep({
       <div>
         <h2 className="text-xl font-extrabold">Keep it clean after the baseline?</h2>
         <p className="text-sm text-ink-2">
-          Pick a plan now and it starts the moment you approve your baseline walk-through. Nothing extra is charged
-          today.
+          Your plan starts when you approve the baseline walk-through or its review window expires.
+          Choosing a plan adds nothing to today’s charge.
         </p>
       </div>
 

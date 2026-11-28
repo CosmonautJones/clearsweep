@@ -28,7 +28,7 @@ import {
   type WindowKey,
 } from "@/lib/schedule";
 import { TimeEstimateStep } from "./TimeEstimateStep";
-import { readDraft, saveDraft, type BookingDraft } from "./draft";
+import { draftPrefix, readDraft, saveDraft, type BookingDraft } from "./draft";
 import { useQuote, type QuoteInput } from "./useQuote";
 
 type StepId = "home" | "plan" | "rooms" | "time";
@@ -57,11 +57,13 @@ export function BookWizard() {
 
   const requested = params.get("type") as BookingType | null;
   // AppShell mounts the wizard after the authenticated customer and profile are available.
-  const draftKey = `clearsweep:booking:v1:${session?.user.id}:${params.toString()}`;
-  const [saved] = useState(() => {
-    const draft = readDraft(draftKey);
-    return draft && available.includes(draft.type) ? draft : null;
-  });
+  const draftKey = `${draftPrefix}${session?.user.id}:${params.toString()}`;
+  const [stored] = useState(() => readDraft(draftKey));
+  const [saved] = useState(() => stored && available.includes(stored.type) ? stored : null);
+  const [recovering, setRecovering] = useState(!!stored?.request);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  const [earlierBooking, setEarlierBooking] = useState<string | null>(null);
   const [bookingType, setBookingType] = useState<BookingType>(() =>
     saved?.type ?? (requested && available.includes(requested) ? requested : available[0]),
   );
@@ -127,23 +129,33 @@ export function BookWizard() {
     request: checkoutKey.current,
   }), [bookingType, tier, plan, home, rooms, layoutNotes, day, win, stepIdx]);
   useEffect(() => {
-    if (!leaving.current) saveDraft(draftKey, draft);
-  }, [draftKey, draft]);
+    if (!leaving.current && !recovering) saveDraft(draftKey, draft);
+  }, [draftKey, draft, recovering]);
 
   // A checkout may have committed just before a reload or a lost response.
   useEffect(() => {
-    if (!saved?.request || !session?.user.id) return;
+    if (!stored?.request || !session?.user.id) return;
     let alive = true;
-    supabase().from("jobs").select("id").eq("customer_id", session.user.id)
-      .eq("booking_request_id", saved.request).maybeSingle().then(({ data }) => {
-        if (alive && data) {
+    const recover = async () => {
+      try {
+        const { data, error } = await supabase().from("jobs").select("id")
+          .eq("customer_id", session.user.id).eq("booking_request_id", stored.request).maybeSingle();
+        if (!alive) return;
+        if (error) throw error;
+        if (data) {
           leaving.current = true;
           saveDraft(draftKey, null);
           router.replace(`/customer/jobs/${data.id}`);
+        } else {
+          setRecovering(false);
         }
-      });
+      } catch (error) {
+        if (alive) setRecoveryError(errMsg(error));
+      }
+    };
+    void recover();
     return () => { alive = false; };
-  }, [draftKey, router, saved, session?.user.id]);
+  }, [draftKey, router, stored, session?.user.id, recoveryAttempt]);
 
   const steps: StepId[] = bookingType === "baseline_deep" ? ["home", "plan", "rooms", "time"] : ["home", "rooms", "time"];
   const step = steps[Math.min(stepIdx, steps.length - 1)];
@@ -303,6 +315,12 @@ export function BookWizard() {
       p_card_last4: cardLast4,
     });
     if (rpcError || !data) {
+      if (rpcError?.code === "CS004" && rpcError.details) {
+        leaving.current = true;
+        saveDraft(draftKey, null);
+        setCheckoutOpen(false);
+        setEarlierBooking(rpcError.details);
+      }
       if (rpcError?.code === "CS001") {
         setCheckoutOpen(false);
         refreshQuote();
@@ -326,7 +344,26 @@ export function BookWizard() {
     else setCheckoutOpen(false);
   };
 
-  if (!profile || openBaseline === undefined) return <PageLoader />;
+  if (recovering && recoveryError) {
+    return (
+      <Card className="space-y-3 p-5">
+        <h1 className="text-xl font-bold">Check your last booking</h1>
+        <p>We couldn’t verify whether checkout finished.</p>
+        <ErrorNote>{recoveryError}</ErrorNote>
+        <Button onClick={() => { setRecoveryError(null); setRecoveryAttempt(n => n + 1); }}>Check again</Button>
+      </Card>
+    );
+  }
+  if (recovering || !profile || openBaseline === undefined) return <PageLoader />;
+  if (earlierBooking) {
+    return (
+      <Card className="space-y-3 p-5">
+        <h1 className="text-xl font-bold">Your earlier booking is confirmed</h1>
+        <p>The changes you just made weren’t charged. Open your booking to see its address, time and receipt.</p>
+        <Link href={`/customer/jobs/${earlierBooking}`} className="font-bold text-brand underline">View booking</Link>
+      </Card>
+    );
+  }
 
   if (openBaseline) {
     return (
@@ -336,7 +373,7 @@ export function BookWizard() {
         </span>
         <p className="text-xl font-extrabold">Your Baseline Deep Clean is booked</p>
         <p className="text-sm text-ink-2">
-          Once you approve its walk-through, your baseline is locked and you can book maintenance and one-time cleans.
+          After walk-through approval, your baseline is locked and you can book maintenance and one-time cleans.
         </p>
         <Link
           href={`/customer/jobs/${openBaseline}`}
@@ -353,7 +390,7 @@ export function BookWizard() {
         ...quote.lines,
         { label: "Clean total", amount: quote.total, muted: true },
         { label: `Due today (${pct(quote.deposit_pct)} deposit)`, amount: quote.deposit },
-        { label: "Balance after you approve the walk-through", amount: quote.balance, muted: true },
+        { label: "Balance on approval or when the review window expires", amount: quote.balance, muted: true },
       ]
     : [];
 

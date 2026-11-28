@@ -103,8 +103,8 @@ export function SimulatedCheckout({
           <p className="text-xl font-extrabold">{free ? "Booking confirmed" : "Deposit paid"}</p>
           <p className="max-w-xs text-sm text-ink-3">
             {free
-              ? "Nothing due today. Any balance is charged after you approve the walk-through."
-              : "Deposit paid — balance is charged after you approve the walk-through."}
+              ? "Nothing due today. Any balance is charged on approval or when the review window expires."
+              : "Your balance is charged on approval or when the review window expires."}
           </p>
           {!free && (
             <p className="rounded-full bg-surface-2 px-3 py-1 text-xs font-semibold text-ink-2">
