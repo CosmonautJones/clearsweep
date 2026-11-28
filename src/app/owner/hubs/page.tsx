@@ -10,7 +10,9 @@ import { NumField, Panel, TextField, Toggle } from "@/components/owner/OwnerUI";
 import { hubRadius, useHubs, useRateCard } from "@/components/owner/data";
 import { supabase } from "@/lib/supabase";
 import { errMsg } from "@/lib/format";
-import { DEFAULT_CENTER, demoGeocode } from "@/lib/geo";
+import { AddressInput } from "@/components/AddressInput";
+import { DEFAULT_CENTER } from "@/lib/geo";
+import { IS_DEMO } from "@/lib/mode";
 import type { Hub } from "@/lib/types";
 
 interface Draft {
@@ -80,8 +82,8 @@ export default function OwnerHubs() {
       setFormErr("Give the hub a name");
       return;
     }
-    if (!draft.coords && !draft.address.trim()) {
-      setFormErr("Enter an address");
+    if (!draft.coords) {
+      setFormErr(draft.address.trim() ? "Choose the hub's address from the suggestions" : "Enter an address");
       return;
     }
     const r = draft.radius.trim() === "" ? null : parseFloat(draft.radius);
@@ -89,7 +91,7 @@ export default function OwnerHubs() {
       setFormErr("Free radius must be a positive number (or blank for the default)");
       return;
     }
-    const [lat, lng] = draft.coords ?? demoGeocode(draft.address);
+    const [lat, lng] = draft.coords;
     setSaving(true);
     setFormErr(null);
     try {
@@ -249,15 +251,18 @@ export default function OwnerHubs() {
               placeholder="Who runs it (e.g. BrightClean or a partner crew)"
               onChange={(v) => setDraft({ ...draft, operator: v })}
             />
-            <TextField
+            <AddressInput
               label="Address"
               value={draft.address}
+              resolved={!!draft.coords}
               placeholder="Street, city"
-              onChange={(v) => setDraft({ ...draft, address: v, coords: null })}
+              onChange={(address, place) => setDraft((d) => (d ? { ...d, address, coords: place ? [place.lat, place.lng] : null } : d))}
               hint={
                 draft.coords
                   ? `Pinned at ${draft.coords[0].toFixed(4)}, ${draft.coords[1].toFixed(4)} — edit the address to re-locate`
-                  : "Located with the demo geocoder when you save"
+                  : IS_DEMO
+                    ? "Located with the demo geocoder as you type"
+                    : "Start typing, then choose the address from the list"
               }
             />
             <NumField

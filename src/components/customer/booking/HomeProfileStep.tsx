@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import clsx from "clsx";
-import { Check, ChevronDown, Gem, Lock, MapPin, Repeat, ShieldCheck, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Gem, Lock, Repeat, ShieldCheck, Sparkles } from "lucide-react";
+import { AddressInput } from "@/components/AddressInput";
 import { Card } from "@/components/ui";
 import { CONDITION_LABEL, FLOORING_LABEL } from "@/lib/format";
+import { ENTRY_NOTES_MAX } from "@/lib/jobAccess";
 import { TIER_INFO } from "@/lib/pricing";
 import type { BookingType, Condition, Flooring, ServiceTier } from "@/lib/types";
 import { Chip, FieldLabel, Notice, NumberStepper, RadioDot } from "./Controls";
@@ -26,6 +28,9 @@ export function tiersFor(t: BookingType): ServiceTier[] {
 
 export interface HomeForm {
   address: string;
+  /** Coordinates of `address` once it is located (picked from the suggestions; typed, in the demo). Null until then. */
+  lat?: number | null;
+  lng?: number | null;
   sqft: number;
   bedrooms: number;
   bathrooms: number;
@@ -48,6 +53,9 @@ export function HomeProfileStep({
   onHome,
   tier,
   onTier,
+  entryNotes,
+  onEntryNotes,
+  outOfArea,
 }: {
   bookingType: BookingType;
   availableTypes: BookingType[];
@@ -57,6 +65,10 @@ export function HomeProfileStep({
   onHome: (patch: Partial<HomeForm>) => void;
   tier: ServiceTier;
   onTier: (t: ServiceTier) => void;
+  entryNotes: string;
+  onEntryNotes: (v: string) => void;
+  /** Set when the address is outside the service area: shown under the address field. */
+  outOfArea?: string | null;
 }) {
   const tiers = tiersFor(bookingType);
   const toggleFloor = (f: Flooring) =>
@@ -118,17 +130,36 @@ export function HomeProfileStep({
 
       <div>
         <FieldLabel>Service address</FieldLabel>
-        <div className="flex items-center gap-2 rounded-2xl border-2 border-line bg-white px-3 focus-within:border-brand">
-          <MapPin className="h-5 w-5 shrink-0 text-brand" />
-          <input
-            value={home.address}
-            onChange={(e) => onHome({ address: e.target.value })}
-            placeholder="Street address, city"
-            autoComplete="street-address"
-            aria-label="Service address"
-            className="w-full bg-transparent py-3.5 text-[15px] font-semibold outline-none placeholder:font-normal placeholder:text-ink-3"
-          />
-        </div>
+        <AddressInput
+          variant="hero"
+          label="Service address"
+          value={home.address}
+          resolved={home.lat != null && home.lng != null}
+          onChange={(address, place) => onHome({ address, lat: place?.lat ?? null, lng: place?.lng ?? null })}
+        />
+        {outOfArea && (
+          <p role="alert" className="mt-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-900">
+            {outOfArea}
+          </p>
+        )}
+      </div>
+
+      <div>
+        <FieldLabel hint={`${entryNotes.length}/${ENTRY_NOTES_MAX}`}>Entry instructions (door code, lockbox, pets)</FieldLabel>
+        <textarea
+          value={entryNotes}
+          onChange={(e) => onEntryNotes(e.target.value.slice(0, ENTRY_NOTES_MAX))}
+          placeholder="e.g. Side door code 4821. Lockbox on the railing. Friendly dog, keep the gate closed."
+          aria-label="Entry instructions (door code, lockbox, pets)"
+          aria-describedby="entry-notes-help"
+          rows={3}
+          maxLength={ENTRY_NOTES_MAX}
+          autoComplete="off"
+          className="w-full resize-none rounded-2xl border border-line bg-white px-3 py-2.5 text-sm outline-none focus:border-brand"
+        />
+        <p id="entry-notes-help" className="mt-1 flex items-center gap-1.5 text-xs text-ink-3">
+          <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> Only you and your assigned cleaner can see this
+        </p>
       </div>
 
       <div>

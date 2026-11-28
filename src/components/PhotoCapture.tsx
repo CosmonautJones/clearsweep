@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { uploadPhoto } from "@/lib/photos";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { errMsg } from "@/lib/format";
+import { PhotoImg } from "@/components/ui/PhotoImg";
 
 /**
  * Tap to take/choose a photo → compressed client-side → uploaded to Supabase Storage.
@@ -61,8 +62,7 @@ export function PhotoCapture({
       >
         {value ? (
           <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={value} alt={label} className="h-full w-full object-cover" />
+            <PhotoImg src={value} alt={label} className="h-full w-full object-cover" />
             {!disabled && (
               <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white">
                 <RefreshCw className="h-3 w-3" /> Retake

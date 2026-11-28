@@ -6,6 +6,7 @@ import { CalendarDays, ChevronRight, ImageIcon, LayoutGrid, Wallet } from "lucid
 import { Card, Pill, StatusBadge } from "@/components/ui";
 import { BOOKING_LABEL, TIER_LABEL, money, windowLabel } from "@/lib/format";
 import { jobThumb, roomProgress, type JobWithRooms } from "./data";
+import { PhotoImg } from "@/components/ui/PhotoImg";
 
 /** Compact job row for My Cleans. */
 export function JobCard({ job }: { job: JobWithRooms }) {
@@ -24,8 +25,7 @@ export function JobCard({ job }: { job: JobWithRooms }) {
       >
         <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-surface-2 max-[379px]:h-16 max-[379px]:w-16">
           {thumb ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
+            <PhotoImg src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-ink-3">
               <ImageIcon className="h-6 w-6" />

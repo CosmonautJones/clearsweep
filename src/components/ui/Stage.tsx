@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import clsx from "clsx";
 import { MoveHorizontal } from "lucide-react";
+import { PhotoImg } from "./PhotoImg";
 
 /** Photo-stage color badges (Gemini mockup style): who took it and when. */
 export type PhotoStage = "customer" | "before" | "after" | "baseline";
@@ -43,8 +44,7 @@ export function StagedPhoto({ src, stage, alt, className, onClick }: { src: stri
       className={clsx("relative aspect-[4/3] overflow-hidden rounded-xl bg-surface-2", onClick && "cursor-pointer", className)}
     >
       {src ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={alt} className="h-full w-full object-cover" loading="lazy" />
+        <PhotoImg src={src} alt={alt} className="h-full w-full object-cover" loading="lazy" />
       ) : (
         // pt-6 keeps the placeholder clear of the stage badge pinned top-left, even on small 3-up tiles.
         <div className="flex h-full items-center justify-center px-1 pt-6 text-[11px] leading-tight text-ink-3">Waiting…</div>
@@ -105,11 +105,9 @@ export function CompareSlider({
         drag.current = null;
       }}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={right} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />
+      <PhotoImg src={right} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />
       <div className="absolute inset-0" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={left} alt="" className="h-full w-full object-cover" draggable={false} />
+        <PhotoImg src={left} alt="" className="h-full w-full object-cover" draggable={false} />
       </div>
       <div className="absolute inset-y-0 w-0.5 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.15)]" style={{ left: `${pos}%` }}>
         <span className="absolute top-1/2 left-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink shadow-lg">

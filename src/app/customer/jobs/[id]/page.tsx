@@ -35,6 +35,7 @@ import { RoomFeed } from "@/components/customer/tracker/RoomFeed";
 import { WalkThrough } from "@/components/customer/tracker/WalkThrough";
 import { ActionBarSpacer } from "@/components/customer/booking/ActionBar";
 import { CancelSheet, cancelOutcome } from "@/components/customer/tracker/CancelSheet";
+import { EntryNotesCard } from "@/components/customer/tracker/EntryNotesCard";
 
 const FLASH_MS = 3500;
 
@@ -357,6 +358,8 @@ export default function JobTrackerPage() {
           )}
         </div>
       </Card>
+
+      {!cancelled && <EntryNotesCard jobId={job.id} status={job.status} />}
 
       {/* Room feed (the walk-through panel covers it while reviewing) */}
       {!review && (
