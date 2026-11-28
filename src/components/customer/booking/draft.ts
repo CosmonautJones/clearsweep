@@ -6,6 +6,9 @@ const schema = z.object({
   plan: z.nullable(z.enum(["essential", "plus", "premium"])),
   home: z.object({
     address: z.string(),
+    // Coordinates of the address once located; absent or null while it still has to be picked.
+    lat: z.optional(z.nullable(z.number().check(z.gte(-90), z.lte(90)))),
+    lng: z.optional(z.nullable(z.number().check(z.gte(-180), z.lte(180)))),
     sqft: z.number().check(z.positive()),
     bedrooms: z.number().check(z.nonnegative()),
     bathrooms: z.number().check(z.nonnegative()),
@@ -21,6 +24,8 @@ const schema = z.object({
     details: z.record(z.string(), z.string()),
   })).check(z.maxLength(20)),
   notes: z.string(),
+  // Entry instructions (door code, lockbox, pets). Optional so drafts saved before v0.4 still load.
+  entry: z.optional(z.string().check(z.maxLength(1000))),
   day: z.nullable(z.string()),
   win: z.nullable(z.enum(["morning", "midday", "afternoon", "evening"])),
   step: z.int().check(z.minimum(0), z.maximum(3)),

@@ -191,6 +191,9 @@ export interface Quote {
   plan_id: PlanId | null;
   cancel_free_hours: number;
   rush_hours: number;
+  /** False when the address is beyond the service area. Absent on databases without the rule: treat as true. */
+  serviceable?: boolean;
+  max_service_miles?: number;
 }
 
 export interface RateCard {
@@ -216,6 +219,8 @@ export interface RateCard {
   cleaner_pay_pct: number;
   auto_approve_hours: number;
   updated_at: string;
+  /** Farthest a home may be from the nearest active hub. Absent until the pilot migration is applied. */
+  max_service_miles?: number;
 }
 
 export interface Hub {
@@ -264,4 +269,11 @@ export interface FinalizeSummary {
 export function num(v: unknown): number {
   const n = typeof v === "string" ? parseFloat(v) : (v as number);
   return Number.isFinite(n) ? n : 0;
+}
+
+/** Entry instructions for a job (job_access table): readable by its customer, assigned crew and the owner only. */
+export interface JobAccess {
+  job_id: string;
+  notes: string;
+  updated_at: string;
 }

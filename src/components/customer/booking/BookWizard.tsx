@@ -9,6 +9,8 @@ import { Button, Card, ErrorNote, PageLoader } from "@/components/ui";
 import { SimulatedCheckout, type CheckoutLine } from "@/components/checkout/SimulatedCheckout";
 import { supabase } from "@/lib/supabase";
 import { demoGeocode } from "@/lib/geo";
+import { saveEntryNotesAfterBooking } from "@/lib/jobAccess";
+import { IS_DEMO } from "@/lib/mode";
 import { errMsg, money, pct } from "@/lib/format";
 import { num, type BookingType, type Condition, type Flooring, type PlanId, type RoomType, type ServiceTier } from "@/lib/types";
 import { useSubscriptionPlans } from "../data";
@@ -32,6 +34,12 @@ import { draftPrefix, readDraft, saveDraft, type BookingDraft } from "./draft";
 import { useQuote, type QuoteInput } from "./useQuote";
 
 type StepId = "home" | "plan" | "rooms" | "time";
+
+function outOfAreaMessage(maxMiles: number | undefined) {
+  return maxMiles != null && maxMiles > 0
+    ? `We don't serve this address yet — we cover up to ${maxMiles} miles from our hub.`
+    : "We don't serve this address yet.";
+}
 const STEP_LABEL: Record<StepId, string> = { home: "Your home", plan: "Plan", rooms: "Room photos", time: "Time & price" };
 const BOOKING_TYPES: BookingType[] = ["baseline_deep", "one_time", "subscription_maintenance", "credit_deep"];
 const PLAN_IDS: PlanId[] = ["essential", "plus", "premium"];
@@ -88,6 +96,9 @@ export function BookWizard() {
 
   const [home, setHome] = useState<HomeForm>(() => saved?.home ?? ({
     address: profile?.address ?? "",
+    // The address on file was located when it was first booked, so it doesn't need picking again.
+    lat: profile?.address && profile.lat != null && profile.lng != null ? num(profile.lat) : null,
+    lng: profile?.address && profile.lat != null && profile.lng != null ? num(profile.lng) : null,
     sqft: profile?.home_sqft ? num(profile.home_sqft) : 1200,
     bedrooms: profile?.home_bedrooms != null ? num(profile.home_bedrooms) : 2,
     bathrooms: profile?.home_bathrooms != null ? num(profile.home_bathrooms) : 1,
@@ -96,6 +107,7 @@ export function BookWizard() {
   }));
   const [rooms, setRooms] = useState<RoomForm[]>(saved?.rooms ?? []);
   const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? "");
+  const [entryNotes, setEntryNotes] = useState(saved?.entry ?? "");
   const [prefilled, setPrefilled] = useState(false);
   const days = useMemo(() => nextDays(14), []);
   // Default to the first window a full day out, so the first estimate isn't a rush price.
@@ -125,9 +137,9 @@ export function BookWizard() {
 
   const leaving = useRef(false);
   const draft: BookingDraft = useMemo(() => ({
-    type: bookingType, tier, plan, home, rooms, notes: layoutNotes, day: day ? dayKey(day) : null, win, step: stepIdx,
+    type: bookingType, tier, plan, home, rooms, notes: layoutNotes, entry: entryNotes, day: day ? dayKey(day) : null, win, step: stepIdx,
     request: checkoutKey.current,
-  }), [bookingType, tier, plan, home, rooms, layoutNotes, day, win, stepIdx]);
+  }), [bookingType, tier, plan, home, rooms, layoutNotes, entryNotes, day, win, stepIdx]);
   useEffect(() => {
     if (!leaving.current && !recovering) saveDraft(draftKey, draft);
   }, [draftKey, draft, recovering]);
@@ -144,6 +156,9 @@ export function BookWizard() {
         if (error) throw error;
         if (data) {
           leaving.current = true;
+          // The booking went through but the page never heard back: its entry instructions still need saving.
+          await saveEntryNotesAfterBooking(data.id, stored.entry ?? "");
+          if (!alive) return;
           saveDraft(draftKey, null);
           router.replace(`/customer/jobs/${data.id}`);
         } else {
@@ -208,10 +223,12 @@ export function BookWizard() {
   const addr = home.address.trim();
   const coords = useMemo<[number, number] | null>(() => {
     if (addr.length < 5) return null;
-    if (profile?.address && profile.address.trim() === addr && profile.lat != null && profile.lng != null)
+    if (IS_DEMO && profile?.address && profile.address.trim() === addr && profile.lat != null && profile.lng != null)
       return [num(profile.lat), num(profile.lng)];
-    return demoGeocode(addr);
-  }, [addr, profile?.address, profile?.lat, profile?.lng]);
+    if (home.lat != null && home.lng != null) return [home.lat, home.lng];
+    // Live: an address only counts once it has been picked from the suggestions.
+    return IS_DEMO ? demoGeocode(addr) : null;
+  }, [addr, home.lat, home.lng, profile?.address, profile?.lat, profile?.lng]);
 
   const winDef = TIME_WINDOWS.find((w) => w.key === win);
   const timeOk = !!day && !!winDef && windowAvailable(day, winDef);
@@ -238,15 +255,21 @@ export function BookWizard() {
   // ---- validation ----
   const missingPhotos = rooms.filter((r) => !r.customer_photo_url).length;
   const unnamed = rooms.some((r) => !r.room_name.trim());
+  // `serviceable` is absent on databases without the service-area rule: treat that as inside the area.
+  const outOfArea = quote?.serviceable === false ? outOfAreaMessage(quote.max_service_miles) : null;
   const ok: Record<StepId, boolean> = {
-    home: !!coords,
-    plan: true,
-    rooms: rooms.length > 0 && missingPhotos === 0 && !unnamed,
-    time: timeOk && !!quote && !quoteLoading && !quoteError,
+    home: !!coords && !outOfArea,
+    plan: !outOfArea,
+    rooms: rooms.length > 0 && missingPhotos === 0 && !unnamed && !outOfArea,
+    time: timeOk && !!quote && !quoteLoading && !quoteError && !outOfArea,
   };
   const hint =
     step === "home" && !coords
-      ? "Enter the address to clean"
+      ? IS_DEMO || !addr
+        ? "Enter the address to clean"
+        : "Choose your address from the suggestions"
+      : outOfArea
+        ? outOfArea
       : step === "rooms" && rooms.length === 0
         ? "Add at least one room"
         : step === "rooms" && missingPhotos > 0
@@ -317,21 +340,24 @@ export function BookWizard() {
     if (rpcError || !data) {
       if (rpcError?.code === "CS004" && rpcError.details) {
         leaving.current = true;
+        await saveEntryNotesAfterBooking(rpcError.details, entryNotes);
         saveDraft(draftKey, null);
         setCheckoutOpen(false);
         setEarlierBooking(rpcError.details);
       }
-      if (rpcError?.code === "CS001") {
+      if (rpcError?.code === "CS001" || rpcError?.code === "CS005") {
         setCheckoutOpen(false);
         refreshQuote();
       }
-      const msg = errMsg(rpcError ?? "Booking failed");
+      const msg = rpcError?.code === "CS005" ? outOfAreaMessage(quote.max_service_miles) : errMsg(rpcError ?? "Booking failed");
       setError(msg);
       throw new Error(msg);
     }
     leaving.current = true;
-    saveDraft(draftKey, null);
     bookedId.current = String(data);
+    // The clean is booked whatever happens here. If this fails, the clean's page offers the text again.
+    await saveEntryNotesAfterBooking(bookedId.current, entryNotes);
+    saveDraft(draftKey, null);
     void refreshProfile();
     // Let the success animation play, then jump to the live tracker.
     setTimeout(() => {
@@ -428,6 +454,9 @@ export function BookWizard() {
           onHome={(patch) => setHome((h) => ({ ...h, ...patch }))}
           tier={tier}
           onTier={setTier}
+          entryNotes={entryNotes}
+          onEntryNotes={setEntryNotes}
+          outOfArea={outOfArea}
         />
       )}
       {step === "plan" && <PlanStep plans={plans} error={plansError} plan={plan} onPlan={setPlan} />}

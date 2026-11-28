@@ -4,6 +4,7 @@ import clsx from "clsx";
 import { Loader2 } from "lucide-react";
 import type { JobStatus } from "@/lib/types";
 import { STATUS_LABEL } from "@/lib/format";
+import { PhotoImg } from "./PhotoImg";
 
 // ---------- Button ----------
 type BtnVariant = "primary" | "secondary" | "ghost" | "danger" | "dark";
@@ -140,8 +141,7 @@ export function Photo({
       )}
     >
       {src ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={alt} className="h-full w-full object-cover" loading="lazy" />
+        <PhotoImg src={src} alt={alt} className="h-full w-full object-cover" loading="lazy" />
       ) : (
         <div className="flex h-full w-full items-center justify-center pt-5 text-xs text-ink-3">No photo yet</div>
       )}

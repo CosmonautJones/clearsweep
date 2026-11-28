@@ -45,6 +45,8 @@ export function normalizeQuote(q: Quote): Quote {
     business_take: n(q.business_take),
     cancel_free_hours: q.cancel_free_hours == null ? 48 : n(q.cancel_free_hours),
     rush_hours: q.rush_hours == null ? 24 : n(q.rush_hours),
+    ...(typeof q.serviceable === "boolean" ? { serviceable: q.serviceable } : {}),
+    ...(q.max_service_miles == null ? {} : { max_service_miles: n(q.max_service_miles) }),
   };
 }
 

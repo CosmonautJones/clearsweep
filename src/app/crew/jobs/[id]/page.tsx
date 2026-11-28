@@ -11,6 +11,7 @@ import { StagedPhoto } from "@/components/ui/Stage";
 import { ChatButton } from "@/components/chat/ChatDrawer";
 import { ScopeAdjustmentButton } from "@/components/scope/Scope";
 import { ActiveJobHeader } from "@/components/crew/ActiveJobHeader";
+import { EntryNotes } from "@/components/crew/EntryNotes";
 import { RoomTaskCard, type RoomPatch } from "@/components/crew/RoomTaskCard";
 import { CompletedPayout, PendingReviewCard, SubmitSheet, type PayoutData } from "@/components/crew/PayoutSummary";
 import { BottomBar, BottomBarSpacer, Toast } from "@/components/crew/CrewUI";
@@ -286,6 +287,7 @@ export default function CrewJobPage() {
       </Link>
 
       <ActiveJobHeader job={job} customerName={customerName} roomCount={rooms.length} />
+      <EntryNotes jobId={job.id} status={job.status} />
 
       {pending && (
         <div className="mt-3 flex gap-3 rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 text-orange-900">
