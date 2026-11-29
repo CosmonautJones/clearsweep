@@ -68,8 +68,10 @@ with the migration.
     count (simulated rows from before the switch are not money); in the demo all rows count.
   - `unpaid_balances` (dollars) and `unpaid`: array of `{job_id, customer_id, kind, amount,
     status: 'due' | 'failed' | 'checking', attempts, outcome_unknown, next_attempt_at, last_error}`.
-  - `unpaid_detached`: array of `{task_id, kind, amount, status, outcome_unknown, last_error,
-    created_at}` — unpaid amounts whose clean no longer exists (account deleted). Only action:
+  - `unpaid_detached`: array of `{task_id, kind, amount, status: 'processing' | 'failed',
+    can_write_off, outcome_unknown, last_error, created_at}` — charges whose clean no longer
+    exists (account deleted). `can_write_off` is false while the charge is still with Stripe
+    (`processing`): show it, offer nothing. Otherwise the only action is
     `owner_write_off_payment(task_id)`.
   - `uncollected_forfeits`: array of `{job_id, customer_id, amount, cancelled_at,
     cancel_reason}` (last 60 days) — late cancellations / no-shows on plan visits whose
@@ -121,7 +123,11 @@ or, when this request id already produced a booking, `{ "status": "booked", "job
 Read-only; what `/api/checkout/complete` needs to find the intent. **Null** when the request
 id is unknown **or belongs to another user** (answer 404 for both), else
 `{ "status": "open|paid|booked|expired|failed", "job_id": "… or null",
-"stripe_payment_intent_id": "pi_…/seti_… or null", "deposit_cents": 4500 }`.
+"stripe_payment_intent_id": "pi_…/seti_… or null", "deposit_cents": 4500,
+"superseded_intent_ids": ["pi_…"] }`. `superseded_intent_ids` (always present, possibly `[]`)
+are this session's earlier intents; when the session is open with no current intent, check
+them in Stripe — one that was paid is finalized with its own id and gets `amount_mismatch` +
+refund.
 (`paid` is reserved and never written today.)
 
 ### `pay_attach_checkout_intent(p_request_id uuid, p_user uuid, p_intent_id text, p_stripe_customer_id text) returns void`
@@ -142,11 +148,18 @@ id can never be attached again (`This payment belongs to another checkout`).
 **New — please call it** (complete route and webhook) as soon as Stripe says the intent
 `succeeded`, as its own call, immediately before `pay_finalize_checkout` with the same
 arguments. It sets the session to `paid` (only for the session's current intent, only while
-it is `open` / `expired`; otherwise a no-op, and it is safe to repeat). That is what lets the
+it is `open` / `expired`; otherwise a no-op, and it is safe to repeat). **`p_amount_cents` is
+what Stripe still holds** (`amount_received − amount_refunded`): calling it again on a `paid`
+session with a **lower** amount (somebody refunded in Stripe) replaces the stored figure; a
+higher one is ignored. That is what lets the
 database notice money that was taken but never booked: the 5-minute cron finalizes any
 session that has been `paid` for more than 15 minutes with the recorded values — **booked**
-if the booking is still valid, otherwise closed with the **refund queued** — and notifies the
-owner once if it ended in a refund or cannot be finalized at all (it keeps trying). Without
+if the booking is still valid and the amount held is the deposit, otherwise closed with the
+**refund of what is held queued** — and notifies the owner once if it ended in a refund or
+cannot be finalized at all (it keeps trying; the alert says not to refund in Stripe by hand).
+A session still `paid` **24 hours** after payment is no longer booked by anyone: the sweep
+closes it (`quote_changed`, "Not booked within 24 hours of payment"), queues the refund of
+what is held and tells the owner. Without
 this call nothing changes from before: the database cannot see a payment nobody told it
 about. A `paid` session answers `pay_checkout` with `status: 'paid'` (finalize it), refuses
 `pay_prepare_checkout` (`CS006`) and `pay_attach_checkout_intent`.
@@ -165,7 +178,11 @@ Returns `{ "job_id": "… or null", "status": "booked" | "quote_changed" | "amou
 - `quote_changed`: the booking could not be made at the price paid (price moved, slot passed,
   no longer serviceable, …; `reason` holds the message). No job. Return 409 `{code:'CS001'}`.
 - `amount_mismatch`: the amount paid is not the session's deposit, or the intent is not the
-  session's current intent. No job.
+  session's current intent. No job. **Refund protocol:** when the route sees the intent partly
+  or fully refunded in Stripe, it passes `p_amount_cents` = what Stripe **still holds**
+  (possibly 0). That is never the deposit, so the answer is `amount_mismatch`, the session is
+  closed, and a refund task is queued only for a positive remainder (`refund_task_id` null
+  for 0). It never books.
 - **Refunds for the last two are queued by the database** in the same transaction (a `refund`
   payment task for that intent, `refund_task_id`). Do **not** call `refunds.create` yourself
   in the complete route; drain tasks (same code as `/api/payments/run`) or let the kick do it.
@@ -300,7 +317,11 @@ It is listed in `owner_overview().unpaid` with `outcome_unknown: true`. From the
 - `owner_retry_payment(p_job_id uuid) returns void` — re-queues a failed balance / visit deposit
   (`Nothing to retry` otherwise; refused for a parked task, see "Unknown outcomes").
 - `owner_write_off_payment(p_task_id uuid) returns void` — closes an entry of
-  `owner_overview().unpaid_detached` (`Nothing to write off` otherwise).
+  `owner_overview().unpaid_detached`. Errors: `This charge is still with Stripe. It can be
+  written off once its result is known.` (a `processing` entry), `Nothing to write off`.
+- `owner_payment_notes(p_job_id uuid) returns table (payment_id uuid, note text, created_at
+  timestamptz)` — the owner's own "paid offline" notes for a clean, oldest first (empty when
+  there are none; `Owners only` for anybody else). Join to the payment rows by `payment_id`.
 - `owner_resolve_unknown_payment(p_job_id uuid, p_charged boolean, p_stripe_id text default null)
   returns void` — see "Unknown outcomes". Errors: `Nothing to resolve on this clean`,
   `Say whether Stripe shows the payment`, `Enter the payment id from Stripe (it starts with pi_ or re_)`.
@@ -324,7 +345,8 @@ Handled before any cascade runs (so it does not depend on trigger order):
   refund is queued (a clean already under way keeps its deposit);
 - a checkout that was marked `paid` but never booked → refund queued;
 - a refund not yet sent → kept and still sent;
-- a charge that is with Stripe at that moment → kept; if it succeeded it is refunded in full;
+- a charge that is with Stripe at that moment, **or whose outcome is unknown** (parked) → kept,
+  whatever the state of the clean; if it succeeded it is recorded and refunded in full;
 - an unpaid balance / visit deposit of a **completed** clean → kept as `failed` on
   `owner_overview().unpaid_detached`, owner notified once; it can only be written off (there
   is no card or customer left to charge);
@@ -353,12 +375,23 @@ select private.clear_stripe_state('CLEAR TEST DATA');
 select private.set_payments_mode('stripe');
 ```
 
+It also refuses (without the confirmation) while a checkout is `paid` and not yet booked.
 It deletes every stored Stripe customer id, card brand / last four / consent, webhook id and
 every checkout session that is not booked, and returns the counts. With `'CLEAR TEST DATA'`
 it also cancels every waiting payment task (their intents cannot be charged or refunded with
 live keys), marks their pending payments cancelled and clears `due / failed / checking` on
 the jobs. Jobs and payment rows are never deleted. Customers then re-enter a card at their
 next checkout or under "Update card"; plan visits wait (`card_needed`) until they do.
+
+## Amounts sent to Stripe are never rewritten
+
+A task that is `processing` or parked (`outcome_unknown`) keeps the amount Stripe was asked
+for, whatever happens to the price meanwhile. When it is resolved as charged (late success, or
+`owner_resolve_unknown_payment(job, true, 'pi_…')`) that amount is recorded and anything
+above what the finished clean owes is refunded automatically. A waiting charge that is
+certainly not with Stripe (queued, or failed after a decline) is lowered to what is still
+owed when the clean is approved and again just before each new attempt is handed out, so a
+retry never asks for more than the price.
 
 ## Small amounts
 
@@ -431,3 +464,8 @@ to `anon` / `authenticated`), `private.stripe_customers`, `private.payments_conf
 22. **New owner RPC `owner_write_off_payment(task_id)`** and overview keys `unpaid_detached`,
     `uncollected_forfeits`.
 23. **Customer retries are capped** at 3 per clean per 24 h.
+24. **`pay_checkout` returns `superseded_intent_ids`**; **`pay_mark_checkout_paid` /
+    `pay_finalize_checkout` take the amount Stripe still holds**; a `paid` session older than
+    24 h is refunded by the sweep, not booked.
+25. **`unpaid_detached[].can_write_off`**, and the owner read function
+    `owner_payment_notes(job_id)`.

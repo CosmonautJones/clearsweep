@@ -140,7 +140,11 @@ insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data) value
   ('9b000000-0000-4000-8000-00000000000d', 'jon@example.invalid', now(), '{"full_name":"Jon Visit"}'),
   ('9b000000-0000-4000-8000-00000000000e', 'kim@example.invalid', now(), '{"full_name":"Kim Visit"}'),
   ('9b000000-0000-4000-8000-00000000000f', 'lee@example.invalid', now(), '{"full_name":"Lee Late"}'),
-  ('9b000000-0000-4000-8000-000000000010', 'mia@example.invalid', now(), '{"full_name":"Mia Moved"}');
+  ('9b000000-0000-4000-8000-000000000010', 'mia@example.invalid', now(), '{"full_name":"Mia Moved"}'),
+  ('9b000000-0000-4000-8000-000000000011', 'ned@example.invalid', now(), '{"full_name":"Ned Unknown"}'),
+  ('9b000000-0000-4000-8000-000000000012', 'oda@example.invalid', now(), '{"full_name":"Oda Unknown"}'),
+  ('9b000000-0000-4000-8000-000000000013', 'pam@example.invalid', now(), '{"full_name":"Pam Declined"}'),
+  ('9b000000-0000-4000-8000-000000000014', 'quin@example.invalid', now(), '{"full_name":"Quin Gone"}');
 insert into storage.objects (bucket_id, name)
 select 'job-photos', u.id || '/rooms/k.jpg' from auth.users u where u.id::text like '9b000000-%';
 update hubs set active = false where id <> 'bbbbbbbb-0000-4000-8000-000000000001';
@@ -441,6 +445,13 @@ begin
   update profiles set card_brand = 'visa', card_last4 = '4242', card_consent_at = now() where id = cara;
   insert into checkout_sessions (id, customer_id, payload) values (gen_random_uuid(), cara, '{}');
   insert into stripe_events (id, type) values ('evt_test', 'x');
+  -- A checkout that is paid and not booked yet is a customer's money: that alone refuses the clear.
+  insert into checkout_sessions (id, customer_id, payload, status, stripe_payment_intent_id, paid_at, paid_amount_cents)
+  values ('9c000000-0000-4000-8000-0000000000aa', cara, '{}', 'paid', 'pi_test_paid', now(), 4500);
+  perform pg_temp.fails('select private.clear_stripe_state()',
+    'There are 0 card payment(s), 0 waiting payment task(s) and 1 paid checkout(s) not yet booked on record. If they are all test-mode data, run private.clear_stripe_state(''CLEAR TEST DATA'').');
+  assert (select count(*) from private.stripe_customers) = 1;
+  delete from checkout_sessions where id = '9c000000-0000-4000-8000-0000000000aa';
   assert private.clear_stripe_state() = '{"stripe_customers": 1, "cards": 1, "checkout_sessions": 1, "tasks_cancelled": 0}'::jsonb;
   assert (select count(*) from private.stripe_customers) = 0 and (select count(*) from checkout_sessions) = 0
      and (select count(*) from stripe_events) = 0
@@ -497,7 +508,8 @@ begin
   assert auth.uid() is null, 'no user is left signed in';
   -- What the complete route reads: the session for its owner, nothing for anybody else.
   assert public.pay_checkout(cara, req) = jsonb_build_object('status', 'open', 'job_id', null,
-           'stripe_payment_intent_id', null, 'deposit_cents', (r ->> 'deposit_cents')::int), public.pay_checkout(cara, req)::text;
+           'stripe_payment_intent_id', null, 'deposit_cents', (r ->> 'deposit_cents')::int,
+           'superseded_intent_ids', '[]'::jsonb), public.pay_checkout(cara, req)::text;
   assert public.pay_checkout(dan, req) is null, 'another user''s request id reads as unknown';
   assert public.pay_checkout(cara, gen_random_uuid()) is null and public.pay_checkout(null, req) is null
      and public.pay_checkout(cara, null) is null;
@@ -637,7 +649,7 @@ begin
   r2 := public.pay_prepare_checkout(cara, req3, p);
   assert r2 ->> 'status' = 'booked' and (r2 ->> 'job_id')::uuid = j, 'a resumed checkout is told it is booked';
   assert public.pay_checkout(cara, req3) = jsonb_build_object('status', 'booked', 'job_id', j,
-           'stripe_payment_intent_id', 'pi_2', 'deposit_cents', (r ->> 'deposit_cents')::int);
+           'stripe_payment_intent_id', 'pi_2', 'deposit_cents', (r ->> 'deposit_cents')::int, 'superseded_intent_ids', '[]'::jsonb);
   assert public.pay_checkout(dan, req3) is null;
   assert (public.pay_payment_by_intent('pi_2')) ->> 'type' = 'checkout' and ((public.pay_payment_by_intent('pi_2')) ->> 'job_id')::uuid = j
      and (public.pay_payment_by_intent('pi_2')) ->> 'superseded' = 'false' and public.pay_payment_by_intent('pi_nope') is null
@@ -691,6 +703,9 @@ begin
   assert (r2 ->> 'deposit_cents')::int > (r ->> 'deposit_cents')::int;
   assert r2 ->> 'superseded_intent_id' = 'pi_d2' and r2 -> 'stripe_payment_intent_id' = 'null'::jsonb,
     'an intent for another amount is never handed back for reuse';
+  -- The session is open with no current intent: the complete route still learns which intent might have been paid.
+  assert public.pay_checkout(dan, req2) = jsonb_build_object('status', 'open', 'job_id', null, 'stripe_payment_intent_id', null,
+           'deposit_cents', (r2 ->> 'deposit_cents')::int, 'superseded_intent_ids', '["pi_d2"]'::jsonb), public.pay_checkout(dan, req2)::text;
   perform pg_temp.fails(format('select public.pay_attach_checkout_intent(%L, %L, ''pi_d2'', ''cus_dan'')', req2, dan),
     'This payment belongs to another checkout');
   perform public.pay_attach_checkout_intent(req2, dan, 'pi_d3', 'cus_dan');
@@ -763,7 +778,8 @@ begin
   assert (select stripe_payment_intent_id = 'pi_e2' and superseded_intents = array['pi_e1'] and status = 'open' from checkout_sessions where id = req),
     'the replaced intent is remembered';
   r2 := public.pay_prepare_checkout(eve, req, pg_temp.payload(eve, 'one_time', 'standard', slot));
-  assert r2 ->> 'stripe_payment_intent_id' = 'pi_e2' and (public.pay_checkout(eve, req)) ->> 'stripe_payment_intent_id' = 'pi_e2';
+  assert r2 ->> 'stripe_payment_intent_id' = 'pi_e2' and (public.pay_checkout(eve, req)) ->> 'stripe_payment_intent_id' = 'pi_e2'
+     and (public.pay_checkout(eve, req)) -> 'superseded_intent_ids' = '["pi_e1"]'::jsonb;
   -- A replaced intent cannot be attached again (here or to any other checkout).
   perform pg_temp.fails(format('select public.pay_attach_checkout_intent(%L, %L, ''pi_e1'', ''cus_eve'')', req, eve),
     'This payment belongs to another checkout');
@@ -1247,6 +1263,15 @@ begin
   perform pg_temp.as_user(boss);
   assert (select count(*) from payments where job_id = j) = n_all;
   assert (select count(*) from payment_owner_notes n join payments p on p.id = n.payment_id where p.job_id = j) = 1, 'the owner reads the note';
+  assert (select count(*) = 1 and bool_and(n.note = 'Paid cash on the day' and n.created_at is not null
+                 and n.payment_id = (select id from payments where job_id = j and kind = 'adjustment'))
+          from public.owner_payment_notes(j) n), 'owner_payment_notes returns the owner''s note for the clean';
+  assert (select count(*) from public.owner_payment_notes(js)) = 0;
+  perform pg_temp.as_user(dan);
+  perform pg_temp.fails(format('select * from public.owner_payment_notes(%L)', j), 'Owners only');
+  perform pg_temp.as_user(cleo);
+  perform pg_temp.fails(format('select * from public.owner_payment_notes(%L)', j), 'Owners only');
+  perform pg_temp.as_user(boss);
   perform pg_temp.denied('insert into public.payment_owner_notes (payment_id, note) select id, ''x'' from public.payments limit 1');
   perform pg_temp.denied('update public.payment_owner_notes set note = ''x'' where true');
   reset role;
@@ -1883,6 +1908,16 @@ begin
   update payment_tasks set claimed_at = now() - interval '11 minutes' where id = t1;
   assert (select count(*) from public.pay_claim_payment_tasks(20) x where (x ->> 'task_id')::uuid in (t1, t2)) = 0,
     'a charge with nobody left to charge is never attempted again';
+  -- While it is with Stripe it is shown, but it cannot be written off.
+  perform pg_temp.as_user(boss);
+  o := public.owner_overview();
+  assert (select count(*) = 1 and bool_and(x ->> 'status' = 'processing' and (x ->> 'can_write_off')::boolean is false)
+          from jsonb_array_elements(o -> 'unpaid_detached') x where (x ->> 'task_id')::uuid = t1), (o -> 'unpaid_detached')::text;
+  assert (select bool_and((x ->> 'can_write_off')::boolean) from jsonb_array_elements(o -> 'unpaid_detached') x where (x ->> 'task_id')::uuid = t2);
+  perform pg_temp.fails(format('select public.owner_write_off_payment(%L)', t1),
+    'This charge is still with Stripe. It can be written off once its result is known.');
+  perform pg_temp.as_nobody();
+  assert (select status = 'processing' from payment_tasks where id = t1);
   -- Its late success is recorded and refunded in full — not "Payment task not found".
   perform public.pay_complete_payment_task(t1, true, 'pi_h1_bal_late', null, false);
   perform public.pay_complete_payment_task(t1, true, 'pi_h1_bal_late', null, false);
@@ -2162,8 +2197,8 @@ begin
   assert (select count(*) = 1 and bool_and(status in ('queued', 'processing') and round(amount * 100) = (r ->> 'deposit_cents')::int)
           from payment_tasks where kind = 'refund' and stripe_intent_id = 'pi_p2'), 'the refund is queued by the sweep';
   assert (select count(*) from jobs where booking_request_id = req2) = 0;
-  assert (select count(*) = 1 and bool_and(body like '%could no longer be booked. The refund is on its way.')
-          from notifications where user_id = boss and title = 'A paid checkout was not booked'), 'the owner is told once';
+  assert (select count(*) = 1 and bool_and(body like '%could no longer be booked. Do not refund it in Stripe yourself: the app is refunding it.')
+          from notifications where user_id = boss and title = 'A paid checkout was not booked'), 'the owner is told once, and told not to refund by hand';
 
   -- ---- paid, and finalizing keeps failing for a reason nobody planned for: told once, tried again ---
   delete from notifications where true;
@@ -2175,7 +2210,7 @@ begin
   perform private.flush_payments();
   assert (select status = 'paid' and alerted_at is not null from checkout_sessions where id = req3), 'still paid: nothing is lost or refunded on an unexpected error';
   assert (select count(*) from payment_tasks where stripe_intent_id = 'pi_p3') = 0 and (select count(*) from jobs where booking_request_id = req3) = 0;
-  assert (select count(*) = 1 and bool_and(body like '%has not gone through. Look up the payment in Stripe.')
+  assert (select count(*) = 1 and bool_and(body like '%has not gone through yet. Do not refund it in Stripe yourself: the app refunds it if it cannot be booked within 24 hours.')
           from notifications where user_id = boss and title = 'A paid checkout was not booked'), 'one alert, however many sweeps';
   -- Once whatever was wrong is put right, the next sweep books it.
   update checkout_sessions set payload = payload || '{"p_sqft": 1200}' where id = req3;
@@ -2198,6 +2233,188 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- 17b. Money that went back in Stripe never books; a day-old paid checkout is refunded, not booked
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  dan uuid := '9b000000-0000-4000-8000-000000000002';
+  boss uuid := '9b000000-0000-4000-8000-000000000007';
+  slot timestamptz := date_trunc('hour', now()) + interval '26 days';
+  ra uuid := gen_random_uuid(); rb uuid := gen_random_uuid(); rc uuid := gen_random_uuid(); rd uuid := gen_random_uuid(); re uuid := gen_random_uuid();
+  r jsonb; f jsonb; f2 jsonb; v_cents int;
+begin
+  perform pg_temp.as_nobody();
+  delete from notifications where true;
+  -- ---- the owner refunded the whole payment in Stripe: the route reports that Stripe holds 0 ----
+  r := public.pay_prepare_checkout(dan, ra, pg_temp.payload(dan, 'one_time', 'standard', slot));
+  v_cents := (r ->> 'deposit_cents')::int;
+  perform public.pay_attach_checkout_intent(ra, dan, 'pi_g1r', 'cus_dan');
+  perform public.pay_mark_checkout_paid(ra, 'pi_g1r', v_cents, 'visa', '4242');
+  f := public.pay_finalize_checkout(ra, 'pi_g1r', 0, 'visa', '4242');
+  f2 := public.pay_finalize_checkout(ra, 'pi_g1r', v_cents, 'visa', '4242'); -- a stale caller with the old figure
+  assert f ->> 'status' = 'amount_mismatch' and f -> 'job_id' = 'null'::jsonb and f -> 'refund_task_id' = 'null'::jsonb, f::text;
+  assert f2 ->> 'status' = 'amount_mismatch' and f2 -> 'job_id' = 'null'::jsonb;
+  assert (select status = 'failed' from checkout_sessions where id = ra) and (select count(*) from jobs where booking_request_id = ra) = 0,
+    'a payment that was refunded in Stripe must never book';
+  assert (select count(*) from payment_tasks where stripe_intent_id = 'pi_g1r') = 0, 'nothing is left to refund, so nothing is queued';
+
+  -- ---- part of it went back: the rest is refunded, nothing is booked ------------------------------
+  r := public.pay_prepare_checkout(dan, rb, pg_temp.payload(dan, 'one_time', 'standard', slot + interval '1 day'));
+  perform public.pay_attach_checkout_intent(rb, dan, 'pi_g2r', 'cus_dan');
+  perform public.pay_mark_checkout_paid(rb, 'pi_g2r', v_cents, 'visa', '4242');
+  f := public.pay_finalize_checkout(rb, 'pi_g2r', v_cents - 1000, 'visa', '4242');
+  assert f ->> 'status' = 'amount_mismatch' and (select count(*) from jobs where booking_request_id = rb) = 0;
+  assert (select count(*) = 1 and bool_and(round(amount * 100) = v_cents - 1000 and status = 'queued')
+          from payment_tasks where kind = 'refund' and stripe_intent_id = 'pi_g2r'), 'only what Stripe still holds is refunded';
+
+  -- ---- the same, when the only thing that reaches the database is the mark (finalize never arrives) ----
+  r := public.pay_prepare_checkout(dan, rc, pg_temp.payload(dan, 'one_time', 'standard', slot + interval '2 days'));
+  perform public.pay_attach_checkout_intent(rc, dan, 'pi_g3r', 'cus_dan');
+  perform public.pay_mark_checkout_paid(rc, 'pi_g3r', v_cents, 'visa', '4242');
+  perform public.pay_mark_checkout_paid(rc, 'pi_g3r', v_cents + 500, 'visa', '4242'); -- never raised
+  assert (select paid_amount_cents = v_cents from checkout_sessions where id = rc);
+  perform public.pay_mark_checkout_paid(rc, 'pi_g3r', 0, 'visa', '4242');             -- refunded in Stripe since
+  assert (select status = 'paid' and paid_amount_cents = 0 from checkout_sessions where id = rc), 'a later, lower amount replaces the stored one';
+  update checkout_sessions set paid_at = now() - interval '16 minutes' where id = rc;
+  perform private.flush_payments();
+  assert (select status = 'failed' and fail_status = 'amount_mismatch' from checkout_sessions where id = rc)
+     and (select count(*) from jobs where booking_request_id = rc) = 0 and (select count(*) from payment_tasks where stripe_intent_id = 'pi_g3r') = 0,
+    'the sweep must not book a checkout whose payment went back';
+
+  -- ---- paid a day ago and still not booked: refunded by the sweep, never booked, even though it could be ----
+  delete from notifications where true;
+  r := public.pay_prepare_checkout(dan, rd, pg_temp.payload(dan, 'one_time', 'standard', slot + interval '3 days'));
+  perform public.pay_attach_checkout_intent(rd, dan, 'pi_g4r', 'cus_dan');
+  perform public.pay_mark_checkout_paid(rd, 'pi_g4r', v_cents, 'visa', '4242');
+  update checkout_sessions set paid_at = now() - interval '24 hours 1 minute' where id = rd;
+  perform private.flush_payments();
+  perform private.flush_payments();
+  assert (select status = 'failed' and fail_status = 'quote_changed' and fail_reason = 'Not booked within 24 hours of payment' and refund_task_id is not null
+          from checkout_sessions where id = rd);
+  assert (select count(*) from jobs where booking_request_id = rd) = 0, 'after 24 hours the sweep refunds, it does not book';
+  assert (select count(*) = 1 and bool_and(round(amount * 100) = v_cents and status = 'queued')
+          from payment_tasks where kind = 'refund' and stripe_intent_id = 'pi_g4r');
+  assert (select count(*) = 1 and bool_and(body like '%The app is refunding it now. Do not refund it in Stripe yourself.')
+          from notifications where user_id = boss and title = 'A paid checkout was not booked');
+  -- The route turning up afterwards gets the same closed answer, and no second refund.
+  f := public.pay_finalize_checkout(rd, 'pi_g4r', v_cents, 'visa', '4242');
+  assert f ->> 'status' = 'quote_changed' and (select count(*) from payment_tasks where stripe_intent_id = 'pi_g4r') = 1
+     and (select count(*) from jobs where booking_request_id = rd) = 0;
+  -- Stuck for a day (finalize kept failing), with part already refunded by hand: only the rest goes back.
+  r := public.pay_prepare_checkout(dan, re, pg_temp.payload(dan, 'one_time', 'standard', slot + interval '4 days'));
+  perform public.pay_attach_checkout_intent(re, dan, 'pi_g5r', 'cus_dan');
+  perform public.pay_mark_checkout_paid(re, 'pi_g5r', v_cents, 'visa', '4242');
+  perform public.pay_mark_checkout_paid(re, 'pi_g5r', 700, 'visa', '4242');
+  update checkout_sessions set paid_at = now() - interval '25 hours', payload = payload || '{"p_sqft": "lots"}' where id = re;
+  perform private.flush_payments();
+  assert (select status = 'failed' from checkout_sessions where id = re)
+     and (select count(*) = 1 and bool_and(amount = 7) from payment_tasks where kind = 'refund' and stripe_intent_id = 'pi_g5r');
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 17c. A charge that may have reached Stripe is never rewritten and never deleted
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  ned uuid := '9b000000-0000-4000-8000-000000000011';
+  oda uuid := '9b000000-0000-4000-8000-000000000012';
+  pam uuid := '9b000000-0000-4000-8000-000000000013';
+  quin uuid := '9b000000-0000-4000-8000-000000000014';
+  boss uuid := '9b000000-0000-4000-8000-000000000007';
+  u uuid; jn uuid; jo uuid; jp uuid; jq uuid; t payment_tasks%rowtype; c jsonb; o jsonb; v_dep numeric; v_price numeric; tq uuid;
+begin
+  perform pg_temp.as_nobody();
+  foreach u in array array[ned, oda, pam, quin] loop
+    perform pg_temp.mk_subscriber(u, 40);
+    perform public.pay_set_customer(u, 'cus_' || left(u::text, 8) || right(u::text, 2));
+    perform public.pay_set_card(u, 'visa', '4242', true);
+  end loop;
+  perform public.generate_recurring_visits();
+  select id, deposit_amount into jn, v_dep from jobs where customer_id = ned and auto_generated;
+  select id into jo from jobs where customer_id = oda and auto_generated;
+  select id into jp from jobs where customer_id = pam and auto_generated;
+  select id into jq from jobs where customer_id = quin and auto_generated;
+  assert jn is not null and jo is not null and jp is not null and jq is not null and v_dep > 25;
+  v_price := v_dep - 20;
+
+  -- ---- Ned: outcome unknown, then the price is approved below the deposit, then "Stripe shows it charged" ----
+  t := pg_temp.task(jn, 'deposit_visit'); c := pg_temp.claim(jn, 'deposit_visit');
+  update payment_tasks set attempt_started_at = now() - interval '24 hours', claimed_at = now() - interval '24 hours' where id = t.id;
+  perform private.park_unknown_tasks();
+  assert (select status = 'failed' and outcome_unknown and amount = v_dep from payment_tasks where id = t.id)
+     and (select deposit_status = 'checking' from jobs where id = jn);
+  update jobs set estimated_price = v_price where id = jn;
+  perform pg_temp.to_review(jn);
+  perform pg_temp.as_user(ned); perform public.review_job(jn, true); perform pg_temp.as_nobody();
+  assert (select amount = v_dep and status = 'failed' and outcome_unknown from payment_tasks where id = t.id),
+    'the amount Stripe was asked for is never rewritten while the outcome is unknown';
+  assert (select amount = v_dep from payments where job_id = jn and kind = 'deposit')
+     and (select deposit_status = 'checking' and balance_status = 'paid' from jobs where id = jn);
+  perform pg_temp.as_user(boss);
+  perform public.owner_resolve_unknown_payment(jn, true, 'pi_ned_dep');
+  perform pg_temp.as_nobody();
+  assert (select status = 'succeeded' and amount = v_dep and stripe_payment_intent_id = 'pi_ned_dep' from payments where job_id = jn and kind = 'deposit'),
+    'what Stripe actually charged is what is recorded';
+  assert (select count(*) = 1 and bool_and(amount = 20 and stripe_intent_id = 'pi_ned_dep' and status = 'queued')
+          from payment_tasks where job_id = jn and kind = 'refund'), 'and the excess over the price goes back';
+  assert (select count(*) = 1 and bool_and(amount = -20 and status = 'pending') from payments where job_id = jn and kind = 'refund');
+  assert private.job_owed(jn) = 0 and (select deposit_status = 'paid' from jobs where id = jn);
+
+  -- ---- Oda: the same, but the owner finds no charge: the new attempt asks for the price, not the deposit ----
+  t := pg_temp.task(jo, 'deposit_visit'); c := pg_temp.claim(jo, 'deposit_visit');
+  update payment_tasks set attempt_started_at = now() - interval '24 hours', claimed_at = now() - interval '24 hours' where id = t.id;
+  perform private.park_unknown_tasks();
+  update jobs set estimated_price = v_price where id = jo;
+  perform pg_temp.to_review(jo);
+  perform public.finalize_job(jo);
+  assert (select amount = v_dep and outcome_unknown from payment_tasks where id = t.id);
+  perform pg_temp.as_user(boss);
+  perform public.owner_resolve_unknown_payment(jo, false);
+  perform pg_temp.as_nobody();
+  c := pg_temp.claim(jo, 'deposit_visit');
+  assert (c ->> 'amount_cents')::int = round(v_price * 100) and (c ->> 'attempt')::int = 2 and c ->> 'idempotency_key' = 'task:' || t.id || ':2',
+    format('a fresh attempt on a finished clean asks only for what is owed: %s', c);
+  assert (select amount = v_price from payments where job_id = jo and kind = 'deposit');
+  perform public.pay_complete_payment_task(t.id, true, 'pi_oda_dep', null, false);
+  assert private.job_owed(jo) = 0 and (select count(*) from payment_tasks where job_id = jo and kind = 'refund') = 0;
+  -- The first attempt had gone through after all: that whole charge goes back.
+  perform public.pay_complete_payment_task(t.id, true, 'pi_oda_dep_first', null, false);
+  assert (select count(*) = 1 and bool_and(amount = v_price) from payment_tasks where kind = 'refund' and stripe_intent_id = 'pi_oda_dep_first');
+
+  -- ---- Pam: with Stripe when the price is approved, then declined: the retry asks for the price ----
+  t := pg_temp.task(jp, 'deposit_visit'); c := pg_temp.claim(jp, 'deposit_visit');
+  update jobs set estimated_price = v_price where id = jp;
+  perform pg_temp.to_review(jp);
+  perform public.finalize_job(jp);
+  assert (select amount = v_dep and status = 'processing' from payment_tasks where id = t.id);
+  perform public.pay_complete_payment_task(t.id, false, null, 'Your card was declined.', true);
+  update payment_tasks set next_attempt_at = now() where id = t.id;
+  c := pg_temp.claim(jp, 'deposit_visit');
+  assert (c ->> 'amount_cents')::int = round(v_price * 100) and (c ->> 'attempt')::int = 2;
+  perform public.pay_complete_payment_task(t.id, true, 'pi_pam_dep', null, false);
+  assert private.job_owed(jp) = 0 and (select count(*) from payment_tasks where job_id = jp and kind = 'refund') = 0;
+
+  -- ---- Quin: outcome unknown on a visit that has not happened, then the account is deleted ----
+  t := pg_temp.task(jq, 'deposit_visit'); c := pg_temp.claim(jq, 'deposit_visit');
+  update payment_tasks set attempt_started_at = now() - interval '24 hours', claimed_at = now() - interval '24 hours' where id = t.id;
+  perform private.park_unknown_tasks();
+  tq := t.id;
+  delete from auth.users where id = quin;
+  assert (select status = 'failed' and outcome_unknown and job_id is null and customer_id is null and amount = v_dep
+                 and last_error = 'Outcome unknown — check Stripe before retrying' from payment_tasks where id = tq),
+    'a charge that may have reached Stripe must survive the deletion of its job and account';
+  perform pg_temp.as_user(boss);
+  o := public.owner_overview();
+  perform pg_temp.as_nobody();
+  assert (select count(*) = 1 and bool_and((x ->> 'outcome_unknown')::boolean and (x ->> 'can_write_off')::boolean)
+          from jsonb_array_elements(o -> 'unpaid_detached') x where (x ->> 'task_id')::uuid = tq);
+  -- The webhook says it did charge: recorded and refunded in full, not "Payment task not found".
+  perform public.pay_complete_payment_task(tq, true, 'pi_quin_late', null, false);
+  assert (select status = 'done' and stripe_intent_id = 'pi_quin_late' and not outcome_unknown from payment_tasks where id = tq);
+  assert (select count(*) = 1 and bool_and(amount = v_dep and status = 'queued') from payment_tasks where kind = 'refund' and stripe_intent_id = 'pi_quin_late');
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- 18. Across everything this suite did: no finished card clean kept more than its price
 -- ---------------------------------------------------------------------------
 do $$
@@ -2214,6 +2431,17 @@ begin
     -- paid offline *and* by a late card charge: the card charge's refund is its own task (checked in part 12)
     and not exists (select 1 from payments p where p.job_id = j.id and p.kind = 'adjustment' and p.status = 'succeeded');
   assert bad is null, 'a finished clean kept more than its price: ' || bad;
+  -- The same through the database's own figure, with no exception for parked tasks: every
+  -- clean whose charges have all been resolved owes nothing and is owed nothing back.
+  select string_agg(format('%s owes %s', j.id, private.job_owed(j.id)), '; ') into bad
+  from jobs j
+  where j.payments_mode = 'stripe' and j.status = 'completed' and private.job_owed(j.id) < 0
+    and not exists (select 1 from payments p where p.job_id = j.id and p.kind = 'adjustment' and p.status = 'succeeded');
+  assert bad is null, 'more was kept than the price: ' || bad;
+  -- A parked (outcome unknown) or in-flight task always shows the amount of its payment row:
+  -- the amount Stripe was asked for.
+  assert not exists (select 1 from payment_tasks t join payments p on p.id = t.payment_id
+                     where (t.outcome_unknown or t.status = 'processing') and t.kind <> 'refund' and t.amount <> p.amount);
   assert (select count(*) from jobs where payments_mode = 'stripe' and status = 'completed') >= 10, 'the check must have something to check';
   -- And nothing cancelled is still waiting to be charged.
   assert not exists (select 1 from payment_tasks t join jobs j on j.id = t.job_id
@@ -2263,7 +2491,7 @@ begin
     perform private.clear_stripe_state();
     raise exception 'cleared without confirmation';
   exception when others then
-    assert sqlerrm like 'There are % card payment(s) and % waiting payment task(s) on record.%', sqlerrm;
+    assert sqlerrm like 'There are % card payment(s), % waiting payment task(s) and % paid checkout(s) not yet booked on record.%', sqlerrm;
   end;
   begin
     perform private.clear_stripe_state('yes');
