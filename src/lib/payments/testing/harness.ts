@@ -46,7 +46,7 @@ export class FakeStripe implements StripeApi {
   offSession: (params: Row) => string = () => "succeeded";
   /** Errors to throw from the next calls of an operation, in order. */
   failures: Record<string, unknown[]> = {};
-  private idem = new Map<string, { params: string; result: unknown }>();
+  private idem = new Map<string, { params: string; result: unknown; error?: unknown }>();
   private n = 0;
   /** The real SDK's signature check, so webhook tests verify real signatures. */
   real!: { constructEvent: StripeApi["webhooks"]["constructEvent"]; generateTestHeaderString(o: { payload: string; secret: string }): string };
@@ -70,12 +70,19 @@ export class FakeStripe implements StripeApi {
     const hit = this.idem.get(key);
     const sent = JSON.stringify(params);
     if (hit) {
-      if (hit.params !== sent) throw stripeError("StripeIdempotencyError", "idempotency_error");
+      if (hit.params !== sent) throw stripeError("StripeIdempotencyError", "", "Keys for idempotent requests can only be used with the same parameters", { statusCode: 400 });
+      if (hit.error) throw hit.error; // Stripe replays the first answer, errors included
       return clone(hit.result as T); // the stored first answer, however stale
     }
-    const result = make();
-    this.idem.set(key, { params: sent, result: clone(result) });
-    return clone(result);
+    try {
+      const result = make();
+      this.idem.set(key, { params: sent, result: clone(result) });
+      return clone(result);
+    } catch (e) {
+      // A card error means the endpoint ran: that answer is stored under the key too.
+      if ((e as { type?: string }).type === "StripeCardError") this.idem.set(key, { params: sent, result: null, error: e });
+      throw e;
+    }
   }
   count = (op: string) => this.calls.filter((c) => c.op === op).length;
   last = (op: string) => this.calls.filter((c) => c.op === op).at(-1);
@@ -116,13 +123,26 @@ export class FakeStripe implements StripeApi {
           payment_method: (params.payment_method as string) ?? null,
         };
         if (params.confirm) {
-          const status = this.offSession(params); // may throw a card error
-          pi.status = status;
-          if (status === "succeeded") pi.amount_received = pi.amount;
+          try {
+            const status = this.offSession(params); // may throw a card error
+            pi.status = status;
+            if (status === "succeeded") pi.amount_received = pi.amount;
+          } catch (e) {
+            // As in Stripe: the failed attempt leaves a PaymentIntent behind, named on the error.
+            const err = e as { code?: string; message?: string; payment_intent?: { id: string } };
+            pi.last_payment_error = { code: err.code ?? null, message: err.message ?? null };
+            this.intents.set(id, pi);
+            if (err.payment_intent === undefined) err.payment_intent = { id };
+            throw e;
+          }
         }
         this.intents.set(id, pi);
         return pi;
       }),
+    list: (params: { customer: string; limit: number }, opts?: RequestOpts) =>
+      this.run("paymentIntents.list", params, opts, () => ({
+        data: [...this.intents.values()].filter((pi) => pi.customer === params.customer).reverse().slice(0, params.limit),
+      })),
     retrieve: (id: string, params?: { expand: string[] }, opts?: RequestOpts) =>
       this.run("paymentIntents.retrieve", id, opts, () => {
         const pi = this.intents.get(id);
@@ -222,6 +242,8 @@ export class FakeStripe implements StripeApi {
 }
 
 interface Session {
+  /** As stored when a finalize closed the session (replayed to later callers). */
+  fail?: { status: string; reason: string; refund_task_id: string | null };
   user: string;
   status: "open" | "paid" | "booked" | "expired" | "failed";
   depositCents: number;
@@ -260,6 +282,10 @@ export class FakeDb {
   finalizeRaises: string | null = null;
   /** What `pay_queue_balance_retry` refuses with, when set. */
   retryRefusal: string | null = null;
+  /** Whether `pay_checkout` already returns `superseded_intent_ids` (the database is adding it). */
+  reportsSuperseded = true;
+  /** What the booking is refused with at finalize when `priceMoved` (the database's `sqlerrm`). */
+  refusal = "Your quote changed. Review the updated estimate before confirming.";
   /** True: the price has moved since the customer paid. */
   priceMoved = false;
   sessions = new Map<string, Session>();
@@ -311,25 +337,31 @@ export class FakeDb {
   };
 
   private fns = {
+    // The four checkout functions below follow supabase/migrations/20261201000019_pilot_payments.sql
+    // branch for branch; a difference between this fake and that SQL is a bug in the fake.
     pay_prepare_checkout: (a: Row) => {
       const rid = a.p_request_id as string;
       const payload = a.p_payload as Row;
       const s = this.sessions.get(rid);
       if (s && s.user !== a.p_user) return raise("Checkout not found");
-      if (s?.status === "booked") return { data: { status: "booked", job_id: s.jobId }, error: null };
-      if (s?.status === "failed" || s?.status === "paid") return raise("This checkout has ended. Start again.", "CS006");
+      if (s?.status === "booked" && s.jobId) return { data: { status: "booked", request_id: rid, job_id: s.jobId }, error: null };
+      if (s && (s.status === "failed" || s.status === "booked" || s.status === "paid"))
+        return raise("This checkout has ended. Review your booking and try again.", "CS006");
       if (payload.consent !== true) return raise("Please authorise the card to continue");
+      // The dry-run booking: a moved price is CS001, and nothing (not even a new session row) is kept.
       if (Math.round((payload.p_expected_deposit as number) * 100) !== this.depositCents)
         return raise("Your quote changed. Review the updated estimate before confirming.", "CS001");
-      let superseded: string | null = null;
       const next: Session = s ?? { user: a.p_user as string, status: "open", depositCents: this.depositCents, intentId: null, superseded: [], jobId: null, payload };
-      if (s && s.depositCents !== this.depositCents && s.intentId) {
-        superseded = s.intentId;
-        next.superseded.push(s.intentId);
+      // An intent made for a different amount is never reused.
+      let superseded: string | null = null;
+      if (next.intentId && next.depositCents !== this.depositCents) {
+        superseded = next.intentId;
+        next.superseded.push(next.intentId);
         next.intentId = null;
       }
       next.depositCents = this.depositCents;
       next.payload = payload;
+      next.status = "open"; // also re-opens an expired session
       this.sessions.set(rid, next);
       return {
         data: {
@@ -340,7 +372,7 @@ export class FakeDb {
           deposit: this.depositCents / 100,
           total_cents: this.totalCents,
           deposit_cents: this.depositCents,
-          intent_type: this.depositCents === 0 ? "setup" : "payment",
+          intent_type: this.depositCents > 0 ? "payment" : "setup",
           stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null,
           stripe_payment_intent_id: next.intentId,
           superseded_intent_id: superseded,
@@ -354,16 +386,29 @@ export class FakeDb {
       const s = this.sessions.get(a.p_request_id as string);
       if (!s || s.user !== a.p_user || s.status !== "open") return raise("Checkout not found");
       const stored = this.stripeCustomers.get(s.user);
-      if (stored && stored !== a.p_stripe_customer_id) return raise("Try again", "CS007");
+      if (stored && stored !== a.p_stripe_customer_id) return raise("Your payment details changed. Please try again.", "CS007");
       this.stripeCustomers.set(s.user, a.p_stripe_customer_id as string);
-      if (s.intentId && s.intentId !== a.p_intent_id) s.superseded.push(s.intentId);
-      s.intentId = a.p_intent_id as string;
+      if (s.intentId !== a.p_intent_id) {
+        const elsewhere = [...this.sessions.values()].some((o) => o.intentId === a.p_intent_id) || this.payments.has(a.p_intent_id as string);
+        if (s.superseded.includes(a.p_intent_id as string) || elsewhere) return raise("This payment belongs to another checkout");
+        if (s.intentId) s.superseded.push(s.intentId);
+        s.intentId = a.p_intent_id as string;
+      }
       return { data: null, error: null };
     },
     pay_checkout: (a: Row) => {
       const s = this.sessions.get(a.p_request_id as string);
       if (!s || s.user !== a.p_user) return { data: null, error: null };
-      return { data: { status: s.status, job_id: s.jobId, stripe_payment_intent_id: s.intentId, deposit_cents: s.depositCents }, error: null };
+      return {
+        data: {
+          status: s.status,
+          job_id: s.jobId,
+          stripe_payment_intent_id: s.intentId,
+          deposit_cents: s.depositCents,
+          ...(this.reportsSuperseded ? { superseded_intent_ids: s.superseded } : {}),
+        },
+        error: null,
+      };
     },
     pay_mark_checkout_paid: (a: Row) => {
       const s = this.sessions.get(a.p_request_id as string);
@@ -375,23 +420,35 @@ export class FakeDb {
       const s = this.sessions.get(a.p_request_id as string);
       if (this.finalizeRaises) return raise(this.finalizeRaises);
       if (!s) return raise("Checkout not found");
-      if (s.status === "booked" && !s.jobId) return raise("Checkout not found"); // its job was deleted
-      if (s.status === "booked") return { data: { status: "booked", job_id: s.jobId, refund_task_id: null }, error: null };
-      if (s.status === "failed") return { data: { status: "quote_changed", job_id: null, refund_task_id: null }, error: null };
       const amount = a.p_amount_cents as number;
-      const wrong = a.p_intent_id !== s.intentId || amount !== s.depositCents;
-      if (wrong || this.priceMoved) {
+      const intent = a.p_intent_id as string;
+      // private.refund_unbooked: nothing for a zero amount; one refund task per intent, ever.
+      const refundUnbooked = (): string | null => {
+        if (amount <= 0) return null;
+        const existing = this.tasks.find((t) => t.kind === "refund" && t.job_id === null && t.payment_intent_id === intent);
+        return (existing ?? this.queue({ kind: "refund", job_id: null, amount_cents: amount, payment_intent_id: intent, idempotency_key: `refund:checkout:${intent}` })).task_id;
+      };
+      if (s.intentId !== intent) {
+        // An earlier intent of this checkout that was paid anyway: refund it and leave the session
+        // (and its current intent) exactly as it is. Anything else is not this checkout's to touch.
+        if (!s.superseded.includes(intent)) return raise("This payment does not belong to this checkout");
+        return { data: { job_id: null, status: "amount_mismatch", reason: "This payment was replaced by a newer one", refund_task_id: refundUnbooked() }, error: null };
+      }
+      if (s.status === "booked" && s.jobId) return { data: { job_id: s.jobId, status: "booked", reason: null, refund_task_id: null }, error: null };
+      if (s.status === "failed") return { data: { job_id: null, ...(s.fail ?? { status: "quote_changed", reason: null, refund_task_id: null }) }, error: null };
+      if (s.status === "booked") return raise("Checkout not found"); // its job was deleted
+      let fail: { status: string; reason: string } | null = null;
+      if (amount !== s.depositCents) fail = { status: "amount_mismatch", reason: "The amount paid does not match the deposit" };
+      else if (this.priceMoved) fail = { status: "quote_changed", reason: this.refusal };
+      if (fail) {
         s.status = "failed";
-        const task =
-          amount > 0
-            ? this.queue({ kind: "refund", job_id: null, amount_cents: amount, payment_intent_id: a.p_intent_id as string, idempotency_key: `refund:checkout:${a.p_intent_id}` })
-            : null;
-        return { data: { status: wrong ? "amount_mismatch" : "quote_changed", job_id: null, reason: "price moved", refund_task_id: task?.task_id ?? null }, error: null };
+        s.fail = { ...fail, refund_task_id: refundUnbooked() };
+        return { data: { job_id: null, ...s.fail }, error: null };
       }
       s.status = "booked";
       s.jobId = this.uuid();
-      this.jobs.push({ id: s.jobId, request: a.p_request_id as string, amountCents: amount, intent: a.p_intent_id as string, brand: a.p_card_brand, last4: a.p_card_last4 });
-      return { data: { status: "booked", job_id: s.jobId, refund_task_id: null }, error: null };
+      this.jobs.push({ id: s.jobId, request: a.p_request_id as string, amountCents: amount, intent, brand: a.p_card_brand, last4: a.p_card_last4 });
+      return { data: { job_id: s.jobId, status: "booked", reason: null, refund_task_id: null }, error: null };
     },
     pay_claim_payment_tasks: (a: Row) => {
       const due = this.tasks.filter((t) => t.status === "queued").slice(0, a.p_limit as number);

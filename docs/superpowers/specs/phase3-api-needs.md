@@ -63,3 +63,15 @@ the routes make lives in `src/lib/payments/db.ts`; names and shapes can be chang
   `private.refund_unbooked(s.id, s.customer_id, p_intent_id, p_amount_cents)` — the amount the route
   passed (what Stripe still holds), not the session deposit. Ask 1 above is satisfied.
 - No `pay_record_dispute` / `pay_refund_failed`: those events stay logged + 200.
+
+## After the verifier's pass (58692c2)
+- **`pay_checkout` → `superseded_intent_ids` (text[])**: read defensively (absent → empty). Until it
+  exists, a customer who paid an intent that was then replaced still hears `payment_incomplete` from
+  `/api/checkout/complete` (the refund itself is still queued by start / the webhook).
+- **Finalize is now always called for a succeeded intent, with what Stripe still holds — possibly
+  0** (fully refunded outside the app). Expected: `amount_mismatch`, no refund task for 0, session
+  closed, never a booking. `pay_mark_checkout_paid` gets the same figure first.
+- `reason` from `pay_finalize_checkout` is forwarded to the customer (409 body `reason`) unless it
+  starts with "Your quote changed": keep these sentences customer-safe.
+- Task PaymentIntent metadata is now `{task_id, kind, attempt: <idempotency_key>, job?}`; nothing
+  in the request depends on configuration or time.

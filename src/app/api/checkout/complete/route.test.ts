@@ -223,8 +223,109 @@ describe("POST /api/checkout/complete", () => {
     await world.stripe.refunds.create({ payment_intent: intent, amount: 4500 }); // by hand, in the dashboard
     const res = await complete();
     expect([res.status, res.json.code, res.json.refunded]).toEqual([409, "CS001", true]);
-    expect(world.db.count("pay_finalize_checkout")).toBe(0);
+    // The database is told, with what Stripe still holds (nothing): it closes the checkout itself.
+    expect(world.db.last("pay_mark_checkout_paid")).toMatchObject({ p_intent_id: intent, p_amount_cents: 0 });
+    expect(world.db.last("pay_finalize_checkout")).toMatchObject({ p_intent_id: intent, p_amount_cents: 0 });
+    expect(world.db.sessions.get(REQUEST)!.status).toBe("failed");
+    expect(world.db.tasks).toHaveLength(0); // nothing left to refund
     expect(world.db.jobs).toHaveLength(0);
+    expect((await complete()).json).toMatchObject({ code: "CS001", refunded: true });
+  });
+
+  describe("an earlier intent of the same checkout was paid (two tabs)", () => {
+    /** Tab A pays pi_1; tab B calls start with another deposit. Returns pi_1. */
+    async function twoTabs(status = "succeeded") {
+      const first = await started();
+      world.stripe.confirm(first, status);
+      world.db.depositCents = 5000;
+      const tabB = await post(START, startBody({}, { expected_deposit: 50 }));
+      return { first, tabB };
+    }
+
+    it("tells tab A its payment was refunded — never 'not completed' — and leaves the checkout usable", async () => {
+      const { first, tabB } = await twoTabs();
+      expect(tabB.json).toMatchObject({ code: "CS001", refunded: true, reason: "This payment was replaced by a newer one" });
+      // As in the SQL: the session stays open, without a current intent.
+      expect(world.db.sessions.get(REQUEST)).toMatchObject({ status: "open", intentId: null, superseded: [first] });
+
+      const tabA = await complete();
+      expect(tabA.status).toBe(409);
+      expect(tabA.json).toMatchObject({ code: "CS001", refunded: true, reason: "This payment was replaced by a newer one" });
+      expect((await complete()).json).toMatchObject({ code: "CS001", refunded: true });
+      expect(world.db.tasks).toHaveLength(1); // one refund, however often anyone asks
+      expect(world.stripe.made).toHaveLength(1);
+      expect(world.db.jobs).toHaveLength(0);
+
+      // Tab B carries on: a new intent for the new deposit, paid and booked once.
+      const again = await post(START, startBody({}, { expected_deposit: 50 }));
+      expect(again.status).toBe(200);
+      world.stripe.confirm(world.db.sessions.get(REQUEST)!.intentId!);
+      const booked = await complete();
+      expect([booked.status, booked.json]).toEqual([200, { job_id: world.db.jobs[0].id }]);
+      expect(world.db.jobs[0].amountCents).toBe(5000);
+      expect(world.stripe.made).toHaveLength(1);
+    });
+
+    it("says the refund is on its way when it could not be sent yet", async () => {
+      world.stripe.failures["refunds.create"] = [stripeError("StripeConnectionError", "", "down")];
+      const { tabB } = await twoTabs();
+      expect(tabB.json).toMatchObject({ code: "CS001", refunded: false });
+      world.db.tasks[0].status = "queued"; // still to be sent
+      world.stripe.failures["refunds.create"] = [stripeError("StripeConnectionError", "", "down")];
+      expect((await complete()).json).toMatchObject({ code: "CS001", refunded: false });
+      expect(world.db.tasks).toHaveLength(1);
+    });
+
+    it("answers 202 while the earlier payment is still with the bank, then CS001 once it lands", async () => {
+      const { first, tabB } = await twoTabs("processing");
+      expect(tabB.status).toBe(202);
+      const waiting = await complete();
+      expect(waiting.status).toBe(202);
+      expect(waiting.json).toEqual({ status: "processing", retry_after_ms: expect.any(Number) });
+      world.stripe.confirm(first);
+      const landed = await complete();
+      expect([landed.status, landed.json.code, landed.json.refunded]).toEqual([409, "CS001", true]);
+      expect(world.db.tasks[0]).toMatchObject({ kind: "refund", payment_intent_id: first, amount_cents: 4500 });
+    });
+
+    it("still looks at earlier intents when the current one exists but is unpaid", async () => {
+      const { first } = await twoTabs();
+      await post(START, startBody({}, { expected_deposit: 50 })); // tab B now has an unpaid pi_2
+      expect(world.db.sessions.get(REQUEST)!.intentId).not.toBe(first);
+      const tabA = await complete();
+      expect(tabA.json).toMatchObject({ code: "CS001", refunded: true });
+    });
+
+    it("answers payment_incomplete when no earlier intent holds money", async () => {
+      await started();
+      world.db.depositCents = 5000;
+      await post(START, startBody({}, { expected_deposit: 50 })); // first intent cancelled unpaid, second unpaid
+      const res = await complete();
+      expect([res.status, res.json.code]).toEqual([409, "payment_incomplete"]);
+      expect(world.db.count("pay_finalize_checkout")).toBe(0);
+    });
+
+    it("copes with a database that does not report earlier intents yet", async () => {
+      world.db.reportsSuperseded = false;
+      await twoTabs();
+      const res = await complete();
+      expect([res.status, res.json.code]).toEqual([409, "payment_incomplete"]);
+    });
+  });
+
+  it("passes on the database's reason when the refusal is not a price change, and only then", async () => {
+    world.stripe.confirm(await started());
+    world.db.priceMoved = true;
+    world.db.refusal = "That time has already passed. Pick a later time.";
+    const res = await complete();
+    expect(res.json).toMatchObject({ code: "CS001", refunded: true, reason: "That time has already passed. Pick a later time." });
+    expect((await complete()).json.reason).toBe("That time has already passed. Pick a later time."); // replayed from the closed session
+  });
+
+  it("sends no reason for a plain price change", async () => {
+    world.stripe.confirm(await started());
+    world.db.priceMoved = true;
+    expect((await complete()).json).not.toHaveProperty("reason");
   });
 
   it("does not call a partial refund a refund: the rest is queued through the database", async () => {

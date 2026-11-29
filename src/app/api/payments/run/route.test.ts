@@ -55,24 +55,98 @@ describe("POST /api/payments/run", () => {
       confirm: true,
       allowed_payment_method_types: ["card"],
       payment_method_options: { card: { stored_credential_usage: "unscheduled" } },
-      metadata: { task_id: task.task_id, kind: "balance", job: task.job_id },
+      metadata: { task_id: task.task_id, kind: "balance", attempt: task.idempotency_key, job: task.job_id },
     });
     expect(charge.opts).toMatchObject({ idempotencyKey: task.idempotency_key, maxNetworkRetries: 0 });
     expect(task).toMatchObject({ status: "done", result: { ok: true, reference: expect.stringMatching(/^pi_/), error: null } });
   });
 
-  it("adds a return_url only from the site's own https APP_URL, never from the request", async () => {
+  it("builds the request from the claimed task row alone: no env, no clock, no request input", async () => {
     world.stripe.customerWithCard();
-    const urls: unknown[] = [];
-    for (const [appUrl, header] of [["https://app.brightclean.example/", "https://evil.example"], ["http://insecure.example", ""], ["javascript:alert(1)", ""], ["https://a.example/path?x=1", ""], ["", "https://evil.example"]]) {
+    const task = world.db.queue({ kind: "deposit_visit" });
+    const sent: string[] = [];
+    vi.useFakeTimers();
+    for (const [appUrl, at] of [["https://a.example.com", "2026-12-01T00:00:00Z"], ["https://b.example.com", "2026-12-01T09:00:00Z"], ["", "2026-12-01T22:00:00Z"]]) {
+      vi.setSystemTime(new Date(at));
       vi.stubEnv("APP_URL", appUrl);
-      world.db.queue({ kind: "deposit_visit" });
-      await POST(new Request("http://localhost/api/payments/run", { method: "POST", headers: { "x-payments-secret": SECRETS.payments, origin: header, "x-forwarded-host": "evil.example" }, body: JSON.stringify({ return_url: "https://evil.example" }) }));
-      const sent = world.stripe.last("paymentIntents.create")!.params as Record<string, unknown>;
-      urls.push(sent.return_url);
-      expect(sent.payment_method_options).toEqual({ card: { stored_credential_usage: "unscheduled" } });
+      vi.stubEnv("NEXT_PUBLIC_APP_MODE", appUrl ? "live" : "demo");
+      task.status = "queued";
+      task.result = undefined;
+      await POST(new Request("http://localhost/api/payments/run", { method: "POST", headers: { "x-payments-secret": SECRETS.payments, origin: "https://evil.example", "x-forwarded-host": "evil.example" }, body: JSON.stringify({ return_url: "https://evil.example", amount: 1 }) }));
+      const call = world.stripe.last("paymentIntents.create")!;
+      sent.push(JSON.stringify([call.params, call.opts?.idempotencyKey]));
+      expect(call.params).not.toHaveProperty("return_url");
     }
-    expect(urls).toEqual(["https://app.brightclean.example/customer", undefined, undefined, undefined, undefined]);
+    vi.useRealTimers();
+    expect(new Set(sent).size).toBe(1);
+    // …so every re-send was a clean replay of the one charge.
+    expect(world.stripe.intents.size).toBe(1);
+    expect(task.status).toBe("done");
+  });
+
+  it("replays cleanly after the database missed the result, whatever changed in the environment meanwhile", async () => {
+    world.stripe.customerWithCard();
+    const task = world.db.queue({ kind: "balance" });
+    world.db.broken.add("pay_complete_payment_task");
+    vi.stubEnv("APP_URL", "https://a.example.com");
+    expect((await run()).json).toMatchObject({ pending: 1 });
+    world.db.broken.clear();
+    task.status = "queued";
+    vi.stubEnv("APP_URL", "https://b.example.com");
+    expect((await run()).json).toMatchObject({ succeeded: 1 });
+    expect(world.stripe.intents.size).toBe(1);
+  });
+
+  describe("when Stripe will not replay an attempt (the saved card changed in between)", () => {
+    /** First attempt runs, the database never hears, the customer changes card, the task is re-claimed. */
+    async function conflicted(first: () => string) {
+      const { customer } = world.stripe.customerWithCard();
+      const task = world.db.queue({ kind: "balance" });
+      world.stripe.offSession = first;
+      world.db.broken.add("pay_complete_payment_task");
+      await run();
+      world.db.broken.clear();
+      world.stripe.customerWithCard(customer); // a new default card
+      world.stripe.offSession = () => "succeeded";
+      task.status = "queued";
+      return { task, customer };
+    }
+
+    it("finds the first attempt by its key and records that it succeeded — no second charge", async () => {
+      const { task, customer } = await conflicted(() => "succeeded");
+      expect((await run()).json).toEqual({ processed: 1, succeeded: 1, failed: 0, pending: 0 });
+      expect(world.stripe.last("paymentIntents.list")!.params).toEqual({ customer, limit: 100 });
+      const [only] = [...world.stripe.intents.values()];
+      expect(world.stripe.intents.size).toBe(1);
+      expect(only.metadata).toMatchObject({ task_id: task.task_id, attempt: task.idempotency_key });
+      expect(task).toMatchObject({ status: "done", result: { ok: true, reference: only.id } });
+    });
+
+    it("records the first attempt's decline as a decline", async () => {
+      const { task } = await conflicted(() => {
+        throw cardError("card_declined", "Your card has insufficient funds.");
+      });
+      expect((await run()).json).toEqual({ processed: 1, succeeded: 0, failed: 1, pending: 0 });
+      expect(task.result).toMatchObject({ ok: false, error: "Your card has insufficient funds.", retryable: true });
+      expect(world.stripe.intents.size).toBe(1);
+    });
+
+    it("ignores other attempts and other tasks of the same customer, and stays unknown when the attempt is not there", async () => {
+      const { task, customer } = await conflicted(() => "succeeded");
+      const mine = [...world.stripe.intents.values()][0];
+      mine.metadata = { ...mine.metadata, attempt: "task:someone-else:1" };
+      await world.stripe.paymentIntents.create({ amount: 13500, currency: "usd", customer, metadata: { task_id: "other-task", attempt: task.idempotency_key } });
+      expect((await run()).json).toEqual({ processed: 1, succeeded: 0, failed: 0, pending: 1 });
+      expect(world.db.count("pay_complete_payment_task")).toBe(1); // only the broken first call
+      expect(task.status).toBe("processing");
+    });
+
+    it("stays unknown when the list cannot be read", async () => {
+      const { task } = await conflicted(() => "succeeded");
+      world.stripe.failures["paymentIntents.list"] = [stripeError("StripeConnectionError", "", "down")];
+      expect((await run()).json).toMatchObject({ pending: 1 });
+      expect(task.status).toBe("processing");
+    });
   });
 
   it("records a decline with Stripe's message, for the database to retry on its schedule", async () => {

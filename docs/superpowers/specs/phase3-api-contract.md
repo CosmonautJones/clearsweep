@@ -12,6 +12,16 @@ is always safe to show. 503 `not_configured` = "Online booking is being set up".
 | `false` | Card was charged; the refund is queued and will arrive | "…your payment is being refunded." |
 | absent | Card was **never** charged (any refusal before payment, `CS006`, a $0 checkout) | "…your card was not charged." |
 
+`reason` (optional string, ≤ 300 chars, 409 `CS001` only): the database's own sentence for why it
+would not book, present **only when the refusal is not a price change** (time passed, address no
+longer served, "This payment was replaced by a newer one"). Show it in place of the stock
+"quote changed" sentence, followed by the money line from `refunded`. `error` is unchanged (stock
+sentence + money) so older clients keep working.
+
+`complete` never answers `payment_incomplete` while an earlier intent of the same checkout holds or
+may hold money (two tabs): it answers 202 while that payment is settling and 409 `CS001` with
+`refunded` once it has landed (it is refunded, the checkout itself stays usable).
+
 Do not infer it from the route: `start` can answer `true`/`false` (the request was already paid in
 another tab and could not be booked) and `complete` can answer with it absent ($0 checkout).
 A partial refund is never reported as `true`.

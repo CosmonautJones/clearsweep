@@ -6,8 +6,10 @@ import {
   cancelIntent,
   classifyStripeError,
   fromPaymentIntent,
+  isIdempotencyMismatch,
   isStripeId,
   savedPaymentMethod,
+  type Intent,
   type RequestOpts,
   type StripeApi,
 } from "./stripe";
@@ -26,8 +28,6 @@ const TASK_TIMEOUT_MS = 6_000;
 export interface Deps {
   stripe: StripeApi;
   db: PaymentsDb;
-  /** The site's own origin (APP_URL), when configured as https: the only source of a Stripe `return_url`. */
-  appUrl?: string | null;
 }
 export interface RunSummary {
   processed: number;
@@ -93,7 +93,7 @@ type Verdict =
 async function settle(deps: Deps, task: PaymentTask): Promise<TaskOutcome["result"]> {
   let verdict: Verdict;
   try {
-    verdict = task.kind === "refund" ? await refund(deps.stripe, task) : await charge(deps.stripe, task, deps.appUrl ?? null);
+    verdict = task.kind === "refund" ? await refund(deps.stripe, task) : await charge(deps.stripe, task);
   } catch {
     logPayments(`run: ${task.kind} task threw`);
     verdict = null;
@@ -117,7 +117,9 @@ const NO_CARD = "No card on file";
 const NOT_PROCESSED = "Payment could not be processed";
 
 /** Off-session charge of the saved card for a balance or a scheduled visit's deposit. */
-async function charge(stripe: StripeApi, task: PaymentTask, appUrl: string | null): Promise<Verdict> {
+async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
+  // Every request parameter except the saved card comes straight from the claimed task row and
+  // nothing comes from configuration or the clock, so a re-sent attempt is the same request.
   // The amount is the database's, in whole cents, and so is the idempotency key — this code never
   // makes one up. A re-claimed task re-sends the identical request and Stripe returns the first
   // result instead of charging again; a task that arrives without a key is failed, not sent.
@@ -141,24 +143,18 @@ async function charge(stripe: StripeApi, task: PaymentTask, appUrl: string | nul
         // visit is generated; visits move, skip and vary in price) are "unscheduled", not a
         // fixed-date "recurring" billing.
         payment_method_options: { card: { stored_credential_usage: "unscheduled" } },
-        // Stripe's off-session examples pass one; no customer is ever sent there (cards only, nobody present).
-        ...(appUrl ? { return_url: `${appUrl}/customer` } : {}),
-        metadata: { task_id: task.taskId, kind: task.kind, ...(task.jobId ? { job: task.jobId } : {}) },
+        // `attempt` is the database's idempotency key: it names this one attempt, so its result can
+        // be found again even when Stripe will not replay it (see `recover`).
+        metadata: { task_id: task.taskId, kind: task.kind, attempt: task.idempotencyKey, ...(task.jobId ? { job: task.jobId } : {}) },
       },
       { ...opts, idempotencyKey: task.idempotencyKey },
     );
     let intent = fromPaymentIntent(created);
     // A replayed response can be older than the truth, so anything not final is read again.
     if (intent.status !== "succeeded") intent = fromPaymentIntent(await stripe.paymentIntents.retrieve(intent.id, undefined, opts));
-    if (intent.status === "succeeded") return { ok: true, reference: intent.id };
-    if (intent.status === "processing") return null; // the webhook records the result
-    if (intent.status === "requires_action" || intent.status === "requires_confirmation") {
-      // Nobody is there to pass a bank challenge: release the hold and ask for a card that works.
-      await cancelIntent(stripe, intent.id);
-      return { ok: false, reference: intent.id, error: AUTH_REQUIRED_MESSAGE, retryable: true };
-    }
-    return { ok: false, reference: intent.id, error: intent.lastError?.slice(0, 300) || "Your card was declined.", retryable: true };
+    return verdictOf(stripe, intent);
   } catch (e) {
+    if (isIdempotencyMismatch(e)) return recover(stripe, task, opts);
     const failure = classifyStripeError(e);
     if (failure.kind === "card") return { ok: false, reference: failure.intentId, error: failure.message, retryable: true };
     if (failure.kind === "invalid") {
@@ -174,6 +170,42 @@ async function charge(stripe: StripeApi, task: PaymentTask, appUrl: string | nul
  * A refund needs only the intent, the amount and the key: it is sent even when the job or the
  * customer's account no longer exists (their ids are then null on the task).
  */
+/** What a charge attempt's PaymentIntent, read fresh, means for the task. */
+async function verdictOf(stripe: StripeApi, intent: Intent): Promise<Verdict> {
+  if (intent.status === "succeeded") return { ok: true, reference: intent.id };
+  if (intent.status === "processing") return null; // the webhook records the result
+  if (intent.status === "requires_action" || intent.status === "requires_confirmation") {
+    // Nobody is there to pass a bank challenge: release the hold and ask for a card that works.
+    await cancelIntent(stripe, intent.id);
+    return { ok: false, reference: intent.id, error: AUTH_REQUIRED_MESSAGE, retryable: true };
+  }
+  return { ok: false, reference: intent.id, error: intent.lastError?.slice(0, 300) || "Your card was declined.", retryable: true };
+}
+
+/**
+ * Stripe refused to replay this attempt because the request differs from the one first sent with
+ * its key (the only input not on the task row is the customer's saved card, which they may have
+ * changed in between). The first request did run, so its PaymentIntent exists: it is found among
+ * the customer's recent intents by the attempt key in its metadata and its real outcome recorded.
+ * Not found (or the list could not be read) → still unknown; nothing is recorded and nothing new
+ * is charged.
+ */
+async function recover(stripe: StripeApi, task: PaymentTask, opts: RequestOpts): Promise<Verdict> {
+  try {
+    if (!isStripeId(task.stripeCustomerId, "cus_")) return null;
+    const recent = await stripe.paymentIntents.list({ customer: task.stripeCustomerId, limit: 100 }, opts);
+    const first = recent.data.find((pi) => pi.metadata?.attempt === task.idempotencyKey && pi.metadata?.task_id === task.taskId);
+    if (!first) {
+      logPayments(`run: ${task.kind} attempt not found after an idempotency conflict`);
+      return null;
+    }
+    return await verdictOf(stripe, fromPaymentIntent(first));
+  } catch (e) {
+    logPayments(`run: ${task.kind} outcome unknown`, classifyStripeError(e).code);
+    return null;
+  }
+}
+
 async function refund(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
   if (task.amountCents <= 0 || !task.idempotencyKey || !isStripeId(task.paymentIntentId, "pi_")) return final("Nothing to refund");
   const opts: RequestOpts = { timeout: TASK_TIMEOUT_MS, maxNetworkRetries: 0 };

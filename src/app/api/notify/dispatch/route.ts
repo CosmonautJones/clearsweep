@@ -4,6 +4,7 @@ import { secretMatches } from "@/lib/notify/auth";
 import { dispatchConfigFromEnv } from "@/lib/notify/config";
 import { DispatchError, runDispatch } from "@/lib/notify/dispatch";
 import type { DispatchSummary } from "@/lib/notify/summary";
+import { serverEnv } from "@/lib/server/env";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,9 +20,9 @@ function json(body: DispatchSummary | { error: string }, status = 200) {
  * The service-role key, VAPID private key and Resend key are read here only, on the server.
  */
 export async function POST(request: Request) {
-  const secret = process.env.NOTIFY_SECRET;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const secret = serverEnv("NOTIFY_SECRET");
+  const serviceKey = serverEnv("SUPABASE_SERVICE_ROLE_KEY");
+  const url = serverEnv("NEXT_PUBLIC_SUPABASE_URL");
   if (!secret || !serviceKey || !url) return json({ error: "Notification delivery is not configured" }, 503);
   if (!secretMatches(request.headers.get("x-notify-secret"), secret)) return json({ error: "Unauthorized" }, 401);
 

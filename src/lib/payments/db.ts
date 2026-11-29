@@ -52,11 +52,15 @@ export interface CheckoutState {
   status: string;
   jobId: string | null;
   intentId: string | null;
+  /** Earlier intents of this checkout that were replaced, oldest first. Empty when the database does not say. */
+  supersededIntentIds: string[];
 }
 export interface FinalizeResult {
   status: "booked" | "quote_changed" | "amount_mismatch";
   jobId: string | null;
   refundTaskId: string | null;
+  /** The database's own sentence for a refusal (written for the customer). */
+  reason: string | null;
 }
 export interface PaymentTask {
   taskId: string;
@@ -152,7 +156,8 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
       const d = await call(fn, { p_user: userId, p_request_id: requestId });
       if (d === null || d === undefined) return null;
       if (!isRow(d) || typeof d.status !== "string") throw bad(fn);
-      return { status: d.status, jobId: str(d.job_id), intentId: str(d.stripe_payment_intent_id) };
+      const superseded = Array.isArray(d.superseded_intent_ids) ? d.superseded_intent_ids.filter((v): v is string => str(v, 255) !== null) : [];
+      return { status: d.status, jobId: str(d.job_id), intentId: str(d.stripe_payment_intent_id), supersededIntentIds: superseded };
     },
     async markCheckoutPaid(requestId, intentId, amountCents, brand, last4) {
       await call("pay_mark_checkout_paid", {
@@ -177,7 +182,7 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
       if (status !== "booked" && status !== "quote_changed" && status !== "amount_mismatch") throw bad(fn);
       const jobId = str(d.job_id);
       if (status === "booked" && !jobId) throw bad(fn);
-      return { status, jobId, refundTaskId: str(d.refund_task_id) };
+      return { status, jobId, refundTaskId: str(d.refund_task_id), reason: str(d.reason, 300) };
     },
     async claimTasks(limit) {
       const fn = "pay_claim_payment_tasks";

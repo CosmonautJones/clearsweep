@@ -81,13 +81,13 @@ export interface StripeApi {
         confirm?: true;
         /** Card-network "credential on file" declaration for a charge on a saved card. */
         payment_method_options?: { card: { stored_credential_usage: "unscheduled" | "recurring" } };
-        /** Only ever built from the site's own configured origin. */
-        return_url?: string;
       },
       opts?: RequestOpts,
     ): Promise<ApiPaymentIntent>;
     retrieve(id: string, params?: { expand: string[] }, opts?: RequestOpts): Promise<ApiPaymentIntent>;
     cancel(id: string, params?: Record<string, never>, opts?: RequestOpts): Promise<ApiPaymentIntent>;
+    /** Newest first, at most 100; there is no metadata filter, so callers match metadata themselves. */
+    list(params: { customer: string; limit: number }, opts?: RequestOpts): Promise<{ data: ApiPaymentIntent[] }>;
   };
   setupIntents: {
     create(
@@ -212,8 +212,10 @@ export async function retrieveIntent(stripe: StripeApi, id: string): Promise<Int
  * and `allowed_payment_method_types` is MUTUALLY EXCLUSIVE with `automatic_payment_methods`,
  * `excluded_payment_method_types` and `payment_method_configuration` — so it is sent alone, and
  * `StripeApi` has no field for the others. The browser's Elements must say the same
- * (`allowedPaymentMethodTypes: ["card"]`). With cards only there is no redirect-based method, and
- * an off-session confirmation needs no `return_url`.
+ * (`allowedPaymentMethodTypes: ["card"]`). No `return_url` is ever sent: the browser confirms
+ * checkout intents itself, and the only server-side confirmation is the off-session charge, where
+ * nobody is present to be redirected (and a URL taken from configuration would make a re-sent
+ * request differ from the original, which Stripe refuses under the same idempotency key).
  */
 export const CARD_ONLY: ["card"] = ["card"];
 
@@ -248,6 +250,16 @@ export type StripeFailure =
   | { kind: "invalid"; code: string }
   /** Nobody knows whether it happened: timeouts, 5xx, rate limits, key problems, idempotency conflicts. */
   | { kind: "unknown"; code: string };
+
+/**
+ * Stripe's refusal to replay a request because its parameters differ from the first one sent with
+ * the same idempotency key. The first request DID run — its result exists and can be looked up.
+ */
+export function isIdempotencyMismatch(e: unknown): boolean {
+  const err = (typeof e === "object" && e !== null ? e : {}) as { type?: unknown; code?: unknown; statusCode?: unknown };
+  // `idempotency_key_in_use` (409) is a different thing: the first request is still running.
+  return (err.type === "StripeIdempotencyError" || err.type === "idempotency_error") && err.code !== "idempotency_key_in_use";
+}
 
 const CARD_MESSAGE = "Your card was declined.";
 export const AUTH_REQUIRED_MESSAGE = "Your bank needs you to approve this payment. Update your card to continue.";

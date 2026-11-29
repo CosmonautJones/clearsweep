@@ -83,6 +83,13 @@ describe("GET /api/geocode", () => {
     expect(demo.results[0]).not.toHaveProperty("token");
   });
 
+  it("sends the provider key trimmed", async () => {
+    vi.stubEnv("GEOAPIFY_API_KEY", ` ${KEY}\n`);
+    fetchMock.mockResolvedValue(Response.json({ results: [] }));
+    await call(await load("live"), "410 E Cross St");
+    expect(new URL(fetchMock.mock.calls[0][0] as string).searchParams.get("apiKey")).toBe(KEY);
+  });
+
   it("hides provider errors and logs neither the key nor the address", async () => {
     fetchMock.mockResolvedValue(Response.json({ statusCode: 401, error: "Unauthorized", message: `Invalid apiKey ${KEY}` }, { status: 401 }));
     const GET = await load("live");
