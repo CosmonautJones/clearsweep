@@ -2,20 +2,24 @@
 
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
-import { Ban, CalendarClock, CheckCircle2, ChevronRight, DoorClosed, Lock, MessageCircle, UserRoundCog, UserRoundPlus, UserRoundX } from "lucide-react";
+import { Ban, CalendarClock, CheckCircle2, ChevronRight, DoorClosed, HandCoins, Lock, MessageCircle, RefreshCcw, SearchCheck, UserRoundCog, UserRoundPlus, UserRoundX } from "lucide-react";
 import { Button, ErrorNote } from "@/components/ui";
 import { ConfirmSheet, Consequence } from "@/components/ops/ConfirmSheet";
 import { opsRpc } from "@/components/ops/rpc";
 import { ChatDrawer } from "@/components/chat/ChatDrawer";
 import { AssignSheet } from "@/components/owner/AssignSheet";
 import { OwnerCancelSheet } from "@/components/owner/OwnerCancelSheet";
+import { PaidOfflineSheet } from "@/components/owner/PaidOfflineSheet";
+import { ResolveUnknownSheet } from "@/components/owner/ResolveUnknownSheet";
+import { useOutcomeUnknown } from "@/components/owner/data";
+import { owedOnJob } from "@/lib/payments/receipt";
 import { RescheduleSheet } from "@/components/schedule/RescheduleSheet";
 import { supabase } from "@/lib/supabase";
 import { money, windowLabel } from "@/lib/format";
 import { NOTE_MAX, isNotSetUp, opsErrorMessage, ownerActions } from "@/lib/ops";
 import type { Job } from "@/lib/types";
 
-type Open = null | "assign" | "reschedule" | "cancel" | "crew" | "customer" | "chat";
+type Open = null | "assign" | "reschedule" | "cancel" | "crew" | "customer" | "chat" | "retry" | "offline" | "resolve";
 const person = (name?: string) => (name ?? "").split(" · ")[0].trim();
 
 /**
@@ -28,6 +32,13 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
   // Bumped after each action so the private note is re-read (a crew no-show writes to it).
   const [noteVersion, setNoteVersion] = useState(0);
   const a = ownerActions(job);
+  // Real payments only: a balance (or plan-visit deposit) the card on file hasn't paid yet.
+  const owed = owedOnJob(job);
+  const owedWhat = owed?.kind === "deposit" ? "deposit" : "balance";
+  // A failed charge whose result never came back must be checked in Stripe, not retried blind.
+  // The job row says so itself (`checking`); on a database without that value, the overview does.
+  const looked = useOutcomeUnknown(job.id, owed?.status === "failed", noteVersion);
+  const unknown = owed?.status === "checking" ? true : looked;
   const crewFirst = person(crew) || "The cleaner";
   const customerName = person(customer) || "The customer";
 
@@ -84,6 +95,31 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
         </Group>
       )}
 
+      {owed && (
+        <div>
+          <p className="mb-1.5 text-xs font-semibold text-ink-3">
+            {unknown
+              ? `We don't know if the ${money(owed.amount)} ${owedWhat} was charged`
+              : owed.status === "failed"
+                ? `The card was declined for the ${money(owed.amount)} ${owedWhat}`
+                : `${money(owed.amount)} ${owedWhat} is due`}
+          </p>
+          <Group>
+            {unknown ? (
+              <Row icon={SearchCheck} label="Check in Stripe" sub="Say whether it was charged before anything is retried" onClick={() => setOpen("resolve")} />
+            ) : unknown === false ? (
+              <Row
+                icon={RefreshCcw}
+                label="Retry payment"
+                sub={owed.status === "failed" ? "Charge the card on file again now" : "Run the charge again now"}
+                onClick={() => setOpen("retry")}
+              />
+            ) : null}
+            <Row icon={HandCoins} label="Mark paid offline" sub="They paid you another way: cash, cheque, transfer" onClick={() => setOpen("offline")} />
+          </Group>
+        </div>
+      )}
+
       {(a.crewNoShow || a.customerNoShow || a.cancel) && (
         <div>
           <p className="mb-1.5 text-xs font-semibold text-ink-3">If something went wrong</p>
@@ -120,6 +156,41 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
       <AssignSheet job={job} crewName={crew} open={open === "assign"} onClose={() => setOpen(null)} onDone={done} />
       <RescheduleSheet job={job} who="owner" open={open === "reschedule"} onClose={() => setOpen(null)} onDone={onChanged} />
       <OwnerCancelSheet job={job} customer={person(customer) || undefined} open={open === "cancel"} onClose={() => setOpen(null)} onCancelled={onChanged} />
+      <ConfirmSheet
+        open={open === "retry"}
+        onClose={() => setOpen(null)}
+        title="Retry this payment?"
+        confirmLabel="Yes, charge the card"
+        run={async () => (await opsRpc("owner_retry_payment", { p_job_id: job.id })).error}
+        onDone={() => done("Payment queued. You'll get a notification when it goes through or fails.")}
+      >
+        <p>
+          Retrying will:
+        </p>
+        <ul className="space-y-1.5">
+          <Consequence>
+            Charge <b className="text-ink">{customerName === "The customer" ? "the customer" : customerName}</b>&apos;s card on file
+            {owed ? (
+              <>
+                {" "}
+                <b className="text-ink">{money(owed.amount)}</b> for the {owedWhat}
+              </>
+            ) : null}
+            , within a few minutes.
+          </Consequence>
+          <Consequence>Notify you and the customer with the result.</Consequence>
+          <Consequence>Leave the clean and its receipt as they are until the bank answers.</Consequence>
+        </ul>
+      </ConfirmSheet>
+      <ResolveUnknownSheet jobId={job.id} owed={owed} open={open === "resolve"} onClose={() => setOpen(null)} onDone={done} />
+      <PaidOfflineSheet
+        jobId={job.id}
+        owed={owed}
+        customer={customerName === "The customer" ? "the customer" : customerName}
+        open={open === "offline"}
+        onClose={() => setOpen(null)}
+        onDone={done}
+      />
       <ConfirmSheet
         open={open === "crew"}
         onClose={() => setOpen(null)}

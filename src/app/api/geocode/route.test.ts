@@ -67,6 +67,29 @@ describe("GET /api/geocode", () => {
     expect(url.searchParams.get("apiKey")).toBe(KEY);
   });
 
+  it("signs each suggestion when the signing secret is set, and never the demo fallback", async () => {
+    vi.stubEnv("GEOCODE_SIGNING_SECRET", "signing-secret-1");
+    fetchMock.mockResolvedValue(
+      Response.json({ results: [{ formatted: "410 East Cross Street, Ypsilanti, MI 48198", lat: 42.245912345, lon: -83.608712345, result_type: "building", rank: { confidence: 1 } }] }),
+    );
+    const { verifyLocation } = await import("@/lib/geocode/token");
+    const live = await (await call(await load("live"), "410 E Cross")).text();
+    expect(live).not.toContain("signing-secret-1");
+    const [result] = (JSON.parse(live) as { results: { label: string; token: string }[] }).results;
+    expect(verifyLocation(result.token, "signing-secret-1")).toEqual({ label: result.label, lat: 42.24591, lng: -83.60871 });
+
+    vi.stubEnv("GEOAPIFY_API_KEY", "");
+    const demo = await (await call(await load("demo"), "215 N Huron St, Ypsilanti, MI")).json();
+    expect(demo.results[0]).not.toHaveProperty("token");
+  });
+
+  it("sends the provider key trimmed", async () => {
+    vi.stubEnv("GEOAPIFY_API_KEY", ` ${KEY}\n`);
+    fetchMock.mockResolvedValue(Response.json({ results: [] }));
+    await call(await load("live"), "410 E Cross St");
+    expect(new URL(fetchMock.mock.calls[0][0] as string).searchParams.get("apiKey")).toBe(KEY);
+  });
+
   it("hides provider errors and logs neither the key nor the address", async () => {
     fetchMock.mockResolvedValue(Response.json({ statusCode: 401, error: "Unauthorized", message: `Invalid apiKey ${KEY}` }, { status: 401 }));
     const GET = await load("live");

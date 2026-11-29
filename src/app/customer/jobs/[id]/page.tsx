@@ -27,7 +27,9 @@ import { ChatButton, ChatDrawer } from "@/components/chat/ChatDrawer";
 import { RescheduleSheet } from "@/components/schedule/RescheduleSheet";
 import { canChangeTime } from "@/lib/ops";
 import { ScopeAdjustmentPrompt } from "@/components/scope/Scope";
-import { PaymentHistory } from "@/components/checkout/SimulatedCheckout";
+import { PaymentHistory } from "@/components/checkout/Receipt";
+import { BalanceNotice } from "@/components/customer/tracker/BalanceNotice";
+import { balanceStatus } from "@/lib/payments/receipt";
 import { supabase } from "@/lib/supabase";
 import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
 import { BOOKING_LABEL, TIER_LABEL, duration, errMsg, money, windowLabel } from "@/lib/format";
@@ -249,10 +251,12 @@ export default function JobTrackerPage() {
 
       <ErrorNote>{error}</ErrorNote>
 
-      {finalized ? <ApprovedBanner s={finalized} /> : completed && <CompletedBanner job={job} />}
+      {finalized ? <ApprovedBanner s={finalized} card={job.payments_mode === "stripe" || balanceStatus(job) !== null} /> : completed && <CompletedBanner job={job} />}
       {cancelled && <CancelledBanner job={job} />}
 
       <StatusBar job={job} />
+
+      <BalanceNotice job={job} />
 
       <ScopeAdjustmentPrompt job={job} />
 
@@ -331,7 +335,7 @@ export default function JobTrackerPage() {
             <p className="whitespace-nowrap text-xl font-extrabold tabular-nums max-[379px]:text-[17px]">{money(job.deposit_amount)}</p>
           </div>
           <div className="text-right">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">{completed ? "Balance paid" : "Balance"}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">{!completed ? "Balance" : balanceStatus(job) !== null && balanceStatus(job) !== "paid" ? "Balance due" : "Balance paid"}</p>
             <p className="whitespace-nowrap text-xl font-extrabold tabular-nums max-[379px]:text-[17px]">{cancelled ? "—" : money(balance)}</p>
           </div>
         </div>
@@ -511,10 +515,15 @@ function CrewCard({ name, status }: { name: string | null; status: Job["status"]
   );
 }
 
-function ApprovedBanner({ s }: { s: FinalizeSummary }) {
+/** `card`: a card-paid job, where `balance_charged` is the amount now due and charged in the background. */
+function ApprovedBanner({ s, card }: { s: FinalizeSummary; card: boolean }) {
   return (
     <Banner icon={<CircleCheckBig className="h-6 w-6" />} title="Approved. Thanks!">
-      {s.balance_charged > 0 ? `Balance of ${money(s.balance_charged)} charged.` : "Nothing more to pay."}
+      {s.balance_charged <= 0
+        ? "Nothing more to pay."
+        : card
+          ? `We're charging the ${money(s.balance_charged)} balance to your card on file. You'll get a receipt when it's paid.`
+          : `Balance of ${money(s.balance_charged)} charged.`}
       {s.baseline_locked && " Your baseline is locked: these After photos are the standard every future clean is checked against."}
       {s.plan_activated && (
         <span className="mt-1 flex items-center gap-1 font-bold">

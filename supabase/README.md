@@ -1,4 +1,4 @@
-# ClearSweep database (v0.5.0)
+# ClearSweep database (v0.6.0)
 
 Apply the SQL files in `migrations/` in timestamp order. The demo and production run the same
 migrations in separate Supabase projects; a production database is then finalised with
@@ -23,6 +23,8 @@ migrations in separate Supabase projects; a production database is then finalise
 | `20261129000015_pilot_foundation.sql` | Pilot foundation: sign-ups are always customers, invite-only crew, own-or-owner profile reads, entry notes, private photos, service area, `go_live()`, no anonymous function access |
 | `20261129000016_pilot_hardening.sql` | Review fixes: photo references must be real own uploads, entry notes close when the job ends, rate-card validation, tables writable only through functions, `lock_demo_accounts()`, stricter `go_live()` |
 | `20261130000017_pilot_operations.sql` | Pilot operations: owner dispatch (`assign_job`, `release_job`), reschedule / owner cancel / no-show / private owner notes, recurring visits (`set_visit_preference`, `generate_recurring_visits`), notifications (table, triggers, reminders, push subscriptions, delivery hand-off), three cron jobs |
+| `20261130000018_pilot_operations_fixes.sql` | Review fixes for pilot operations: cancelled jobs close their scope requests, notification flood limit, owner in chat, arrival-window limits, push endpoint allowlist, `go_live` keeps the owner's devices |
+| `20261201000019_pilot_payments.sql` | Real payments: `app_settings.payments_mode`, Stripe checkout sessions (`pay_prepare_checkout` / `pay_finalize_checkout`), payment tasks for balances, refunds and plan-visit deposits, payment statuses, card on file, owner retry / paid-offline, hand-off to `/api/payments/run`, one cron job |
 
 ## Core tables
 
@@ -49,7 +51,7 @@ supabase link --project-ref <your-project-ref>
 supabase db push
 ```
 
-**Or in the dashboard:** open the SQL Editor and run each file in timestamp order through `20261130000017`.
+**Or in the dashboard:** open the SQL Editor and run each file in timestamp order through `20261201000019`.
 
 ## Cron jobs (pg_cron)
 
@@ -58,9 +60,10 @@ supabase db push
 | Job | Schedule | Runs | Purpose |
 | --- | --- | --- | --- |
 | `clearsweep-auto-approve` | `*/10 * * * *` | `public.auto_approve_due()` | Finalizes jobs left in `pending_review` past their `auto_approve_at`. |
-| `clearsweep-recurring` | `0 9 * * *` | `public.generate_recurring_visits()` | Books the next maintenance visit for active subscribers with a visit preference (see below). |
+| `clearsweep-recurring` | `0 15 * * *` | `public.generate_recurring_visits()` | Books the next maintenance visit for active subscribers with a visit preference (see below). |
 | `clearsweep-notify-due` | `*/10 * * * *` | `public.notify_due()` | `review_reminder` (auto-approval ≤ 4 h away) and `visit_reminder` (accepted clean ≤ 24 h away), once each. |
 | `clearsweep-notify-flush` | `*/5 * * * *` | `private.flush_notifications()` | Re-pokes the dispatch route while notifications from the last 24 h have been undelivered for over a minute. |
+| `clearsweep-payments-flush` | `*/5 * * * *` | `private.flush_payments()` | Expires unpaid checkout sessions, forgets webhook ids older than 90 days, and pokes `/api/payments/run` while a payment task is due or stuck. |
 
 Check them with `select jobname, schedule, command, active from cron.job;`.
 
@@ -84,6 +87,60 @@ In-app notifications are just rows in `notifications`; they need no configuratio
    The URL must be `https://` and the secret at least 16 characters. The request is `net.http_post(url, headers => {"x-notify-secret": <secret>}, body => '{}')`. To switch the hand-off off: `select private.set_notify_config(null, null);`. The function and the `private.notify_config` table cannot be reached through the API; the secret is stored there in plain text, so treat database access accordingly and rotate it by calling the function again.
 
 Notification text never contains entry notes, street addresses or chat text; a payout figure appears only in the cleaner's own `job_paid_out`.
+
+## Payments
+
+Contract for the server routes: `docs/superpowers/specs/phase3-db-interface.md`.
+
+**Modes.** `app_settings.payments_mode` is `simulated` (the default, and the only value a demo database can hold) or `stripe`.
+
+- `simulated` — every RPC behaves as it did before `20261201000019`: `confirm_clean` books and writes a paid deposit, approval writes the balance, cancellation writes the refund or forfeit row. No Stripe key is needed.
+- `stripe` — the browser's `confirm_clean` raises `Online payment is required to book`. A booking is created only by `pay_finalize_checkout`, which the server calls after Stripe has confirmed the deposit; approval queues the balance, a refund is queued against the deposit's PaymentIntent, and plan visits are scheduled only for customers with a card on file and recorded consent (others get one `card_needed` notification).
+- Each job remembers the mode it was booked in (`jobs.payments_mode`) and is finished that way, so switching modes never strands a job.
+
+**Switching.** From the SQL Editor, after `go_live()` and after the Stripe keys are in the app's environment:
+
+```sql
+select private.set_payments_mode('stripe');     -- refused unless app_settings.live
+select private.set_payments_mode('simulated');  -- back again
+```
+
+`go_live()` itself leaves the mode at `simulated` and removes any checkout sessions, payment tasks, webhook ids, Stripe customers and saved cards recorded before the switch.
+
+**What is stored.** Never a card number, a client secret or a Stripe key. `payments` rows carry `status` (`pending`, `succeeded`, `failed`, `refunded`, `cancelled`), the PaymentIntent / Refund id, the last failure message and the attempt count; **only `succeeded` rows are money that arrived**, and every total shown to a user must count only those. `profiles` carries the card brand, last four digits and `card_consent_at`. The Stripe customer id is in `private.stripe_customers`, which no API role can read. `checkout_sessions`, `payment_tasks` and `stripe_events` have RLS on, no policies and no grants to `anon` / `authenticated`. Payment rows are readable by the customer and the owner; a cleaner reads them only for simulated jobs, never for card-paid ones. A refund still owed survives the deletion of the job or the customer's account (the task is detached, not deleted).
+
+**Server functions.** The routes use the service-role key and call only `public.pay_*` functions (`pay_prepare_checkout`, `pay_checkout`, `pay_attach_checkout_intent`, `pay_mark_checkout_paid`, `pay_finalize_checkout`, `pay_claim_payment_tasks`, `pay_complete_payment_task`, `pay_queue_balance_retry`, `pay_record_stripe_event`, `pay_forget_stripe_event`, `pay_payment_by_intent`, `pay_mark_intent_result`, `pay_customer`, `pay_set_customer`, `pay_set_card`). They are revoked from `anon` and `authenticated`. The owner's client RPCs are `owner_retry_payment(job)`, `owner_mark_paid_offline(job, note)`, `owner_resolve_unknown_payment(job, charged, stripe_id)` and `owner_write_off_payment(task)`. The owner's offline note is stored in `payment_owner_notes`, which only the owner can read.
+
+**Payment tasks.** A balance, a refund or a plan-visit deposit is one row in `payment_tasks`; a unique index allows one live row per job and kind. `/api/payments/run` claims due rows (`for update skip locked`), calls Stripe with the idempotency key the database hands out, and reports the result. A declined charge is retried after 1 day and again 2 days later (day 3), then left `failed` for the owner (**Owner → overview → Unpaid balances**: retry, or mark paid offline). A plan-visit deposit that finally fails cancels that visit. An attempt whose result never came back is re-claimed after 10 minutes with the same idempotency key, so it cannot charge twice — but only for 23 hours, because Stripe may forget the key after 24. After that the task is parked (`failed`, `outcome_unknown`, "Outcome unknown — check Stripe before retrying"), the owner is notified once, and nothing charges it again until the owner has looked in Stripe and either records the charge (`owner_resolve_unknown_payment(job, true, 'pi_…')`), confirms there was none (`…(job, false)`, which starts a new attempt with a new key) or marks it paid offline. A payment that arrives for a checkout that can no longer be booked (price changed, slot passed, wrong amount) is queued for a full refund in the same transaction.
+
+**Hand-off configuration.** After the app is deployed with `PAYMENTS_SECRET` set, run once in the SQL Editor (needs the `pg_net` extension, as for notifications):
+
+```sql
+select private.set_payments_config('https://<your-app>/api/payments/run', '<PAYMENTS_SECRET>');
+```
+
+The database then POSTs to that URL (header `x-payments-secret`) whenever a task is queued, and the `clearsweep-payments-flush` cron job repeats it every 5 minutes while anything is due. Passing two `null`s switches the hand-off off. Without the config row or without `pg_net` nothing is sent and nothing fails; tasks simply wait.
+
+**Stuck money is never silent.** The owner gets one notification when a refund fails for good, when a charge's outcome is unknown after 23 hours, when an account is deleted with an unpaid balance, and when a checkout that was paid could not be booked (the 5-minute cron finalizes any session marked `paid` for more than 15 minutes: booked if still valid, otherwise refunded). Deleting an account refunds a paid deposit on a booking that has not started and keeps every refund still owed. Amounts under 50 cents are waived, not charged. In card mode plan visits are priced from the baseline job's address, not the editable profile.
+
+**Going from test keys to live keys.** Test-mode customers, cards and intents do not exist for live keys. Before switching keys, in the SQL Editor:
+
+```sql
+select private.set_payments_mode('simulated');
+select private.clear_stripe_state();                   -- or ('CLEAR TEST DATA') if test payments are on record
+-- deploy the live keys and webhook secret, then
+select private.set_payments_mode('stripe');
+```
+
+**Checks.**
+
+```sql
+select payments_mode, live from app_settings;
+select kind, status, count(*) from payment_tasks group by 1, 2 order by 1, 2;
+select status, count(*) from checkout_sessions group by 1;
+```
+
+`tests/pilot-payments.sql` covers both modes; run it like the other suites.
 
 ## Demo accounts
 
@@ -110,13 +167,13 @@ Signed-in demo accounts can use **Demo settings → Reset demo data** to restore
 
 - **Operations (v0.5).** Only the owner may `assign_job`, `owner_cancel_job`, `report_no_show`, `set_owner_note`, `list_assignable_crew` and `generate_recurring_now`; a cleaner hands back an accepted job with `release_job`; `reschedule_job` is for the owner, or for the customer while the current window is at least the quoted free-cancellation hours away and the new one at least `rate_card.rush_hours` away. `profiles.notify_email` / `notify_push` are self-service columns; the visit preference is not.
 
-`tests/pilot-operations.sql`, `tests/pilot-foundation.sql` and `tests/booking-workflow.sql` cover these rules; run them with `psql -v ON_ERROR_STOP=1` against a migrated, disposable **demo** database (each rolls back).
+`tests/pilot-payments.sql`, `tests/pilot-operations.sql`, `tests/pilot-foundation.sql` and `tests/booking-workflow.sql` cover these rules; run them with `psql -v ON_ERROR_STOP=1` against a migrated, disposable **demo** database (each rolls back).
 
 ## Production setup
 
 Use a separate Supabase project from the demo. The migrations seed the demo accounts (public password, including a demo owner), so follow the order below exactly.
 
-1. **Run the migrations** on the new project (`supabase db push`, or the SQL Editor in timestamp order through `20261130000017`).
+1. **Run the migrations** on the new project (`supabase db push`, or the SQL Editor in timestamp order through `20261201000019`).
 2. **Lock the demo accounts** — in the SQL Editor, immediately, before the site points at this project:
 
    ```sql
@@ -134,6 +191,7 @@ Use a separate Supabase project from the demo. The migrations seed the demo acco
    This deletes the seeded `@clearsweep.demo` accounts and their jobs, removes every invite and every crew/owner role granted before the switch, clears all notifications, push subscriptions and owner notes, restores the default rate card and the single seeded hub, sets `app_settings.live` (which permanently disables `reset_demo()` and the `/demo/` illustration photos), and promotes that account to owner. Review the rate card and hub afterwards. It fails if the email has no confirmed account, cannot be called through the API, is a no-op when repeated with the same email, and refuses a different email once live.
 5. **Storage.** The `job-photos` bucket is private; leave it that way. Photos are served through short-lived signed URLs.
 6. **Notifications.** Follow [Notifications delivery](#notifications-delivery) once the app is deployed.
-7. **Auth settings.** Minimum password length 10, email confirmation on, leaked-password protection on, custom SMTP, Site URL = the live domain, redirect allow-list includes `/login`, `/reset-password` and `/invite/*`.
+7. **Payments.** The database stays in `simulated` mode after `go_live()`. When the Stripe keys and webhook are in place, follow [Payments](#payments): set the hand-off config, then `select private.set_payments_mode('stripe');`.
+8. **Auth settings.** Minimum password length 10, email confirmation on, leaked-password protection on, custom SMTP, Site URL = the live domain, redirect allow-list includes `/login`, `/reset-password` and `/invite/*`.
 
 Crew members are then added from the app: the owner invites them by email (**Owner → Crew**), and they sign up with that address and accept the invite.

@@ -146,6 +146,15 @@ describe("POST /api/notify/dispatch", () => {
     expect(createClient).not.toHaveBeenCalled();
   });
 
+  it("reads its secret and key trimmed, like every other route", async () => {
+    vi.stubEnv("NOTIFY_SECRET", `${SECRET}\n`);
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", ` ${SERVICE_KEY}\n`);
+    expect((await post()).status).toBe(200);
+    expect(createClient).toHaveBeenCalledWith("https://example.supabase.co", SERVICE_KEY, expect.anything());
+    vi.stubEnv("NOTIFY_SECRET", " \n");
+    expect((await post()).status).toBe(503);
+  });
+
   it("creates a server-only service-role client", async () => {
     await post();
     expect(createClient).toHaveBeenCalledWith("https://example.supabase.co", SERVICE_KEY, { auth: expect.objectContaining({ persistSession: false }) });

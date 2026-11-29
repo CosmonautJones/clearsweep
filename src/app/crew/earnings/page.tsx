@@ -12,6 +12,7 @@ import { cleanShareOf, earnedAt, fetchNames, normalizeJob, payoutOf, travelShare
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg, money } from "@/lib/format";
+import { IS_DEMO } from "@/lib/mode";
 import type { Job } from "@/lib/types";
 
 /** Monday 00:00 local of the current week. */
@@ -179,12 +180,17 @@ export default function CrewEarningsPage() {
             ))}
           </div>
         </div>
-        <div className="border-t border-white/10 bg-white/5 p-4">
-          <Button size="lg" full disabled={available <= 0} onClick={() => setPayOpen(true)} className="shadow-lg shadow-brand/25">
-            <Zap className="h-5 w-5" /> Instant Pay {available > 0 ? `· ${money(available)}` : ""}
-          </Button>
-          <p className="mt-1.5 text-center text-[11px] text-white/40">Demo — no real money moves</p>
-        </div>
+        {/* Instant Pay is a demo feature: real cleaners are paid by BrightClean through payroll. */}
+        {IS_DEMO ? (
+          <div className="border-t border-white/10 bg-white/5 p-4">
+            <Button size="lg" full disabled={available <= 0} onClick={() => setPayOpen(true)} className="shadow-lg shadow-brand/25">
+              <Zap className="h-5 w-5" /> Instant Pay {available > 0 ? `· ${money(available)}` : ""}
+            </Button>
+            <p className="mt-1.5 text-center text-[11px] text-white/40">Demo — no real money moves</p>
+          </div>
+        ) : (
+          <p className="border-t border-white/10 bg-white/5 px-4 py-3 text-center text-xs text-white/60">Paid by BrightClean through payroll</p>
+        )}
       </div>
 
       <div className="mt-3 grid grid-cols-3 gap-2">
@@ -228,7 +234,7 @@ export default function CrewEarningsPage() {
       )}
 
       <Sheet
-        open={payOpen}
+        open={IS_DEMO && payOpen}
         onClose={closePay}
         title="Instant Pay"
         footer={

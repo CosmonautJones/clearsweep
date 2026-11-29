@@ -12,6 +12,8 @@ export interface AddressValue {
   address: string;
   lat: number;
   lng: number;
+  /** The server's signature over this place (30 minutes). Absent in the demo and on servers that don't sign. */
+  token?: string;
 }
 
 const DEBOUNCE_MS = 300;
@@ -123,7 +125,8 @@ export function AddressInput({
 
   const pick = useCallback(
     (r: GeocodeResult) => {
-      onChange(r.label, { address: r.label, lat: r.lat, lng: r.lng });
+      const token = (r as GeocodeResult & { token?: unknown }).token;
+      onChange(r.label, { address: r.label, lat: r.lat, lng: r.lng, ...(typeof token === "string" && token ? { token } : {}) });
       setQuery(null);
       setOpen(false);
       setActive(-1);

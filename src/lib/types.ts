@@ -53,6 +53,11 @@ export interface Profile {
   /** Preferred arrival window: morning | midday | afternoon | evening. */
   visit_window?: string | null;
   recurring_paused?: boolean;
+  /** Saved card (phase 3, Stripe mode). Absent before the payments migration or when no card is on file. */
+  card_brand?: string | null;
+  card_last4?: string | null;
+  /** When the customer agreed to later charges on the saved card. */
+  card_consent_at?: string | null;
 }
 
 /** A row of `notifications` as the signed-in user reads it (the bell). */
@@ -111,6 +116,12 @@ export interface Job {
   auto_approve_at: string | null;
   /** True for visits created by the recurring-visit scheduler. Absent before the operations migration. */
   auto_generated?: boolean;
+  /** Stripe mode: null | 'due' | 'paid' | 'failed' | 'checking'. Absent before the payments migration. */
+  balance_status?: string | null;
+  /** How this job is paid: 'simulated' | 'stripe' (recorded at booking). Absent before the payments migration. */
+  payments_mode?: string | null;
+  /** Same, for the deposit of an auto-scheduled plan visit. */
+  deposit_status?: string | null;
 }
 
 export interface JobRoom {
@@ -177,6 +188,12 @@ export interface Payment {
   kind: "authorization" | "deposit" | "adjustment" | "balance" | "capture" | "refund" | "forfeit";
   method_label: string;
   created_at: string;
+  /** Absent before the payments migration: treat as `succeeded`. */
+  status?: "pending" | "succeeded" | "failed" | "refunded" | "cancelled";
+  /** Why a failed charge failed, in the card network's words. */
+  failure_message?: string | null;
+  attempts?: number;
+  updated_at?: string;
 }
 
 /** Room payload sent to the book_clean RPC (p_rooms). */
