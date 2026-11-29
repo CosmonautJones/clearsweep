@@ -79,6 +79,10 @@ export interface StripeApi {
         payment_method?: string;
         off_session?: true;
         confirm?: true;
+        /** Card-network "credential on file" declaration for a charge on a saved card. */
+        payment_method_options?: { card: { stored_credential_usage: "unscheduled" | "recurring" } };
+        /** Only ever built from the site's own configured origin. */
+        return_url?: string;
       },
       opts?: RequestOpts,
     ): Promise<ApiPaymentIntent>;

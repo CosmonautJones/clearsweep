@@ -51,11 +51,66 @@ describe("POST /api/checkout/complete", () => {
     expect(world.stripe.people.get("cus_1")!.invoice_settings).toEqual({ default_payment_method: pm });
   });
 
+  it("tells the database the money is in, as its own call, just before finalize and with the same values", async () => {
+    const intent = await started();
+    world.stripe.confirm(intent);
+    const order: string[] = [];
+    world.db.onCall = (fn) => order.push(fn);
+    await complete();
+    expect(order).toEqual(["pay_checkout", "pay_mark_checkout_paid", "pay_finalize_checkout"]);
+    expect(world.db.last("pay_mark_checkout_paid")).toEqual(world.db.last("pay_finalize_checkout"));
+    expect(world.db.last("pay_mark_checkout_paid")).toEqual({ p_request_id: REQUEST, p_intent_id: intent, p_amount_cents: 4500, p_card_brand: "visa", p_card_last4: "4242" });
+  });
+
+  it("leaves the checkout marked paid when finalize dies, and finishes on the next call without marking twice over", async () => {
+    world.stripe.confirm(await started());
+    world.db.finalizeBroken = true;
+    const res = await complete();
+    expect([res.status, res.json.code]).toEqual([502, "unavailable"]);
+    expect(world.db.sessions.get(REQUEST)!.status).toBe("paid"); // the database's sweep can now book or refund it
+    expect(world.db.jobs).toHaveLength(0);
+    // While it is paid-but-unbooked, start must finish it — never offer a second payment.
+    const again = await post(START, startBody());
+    expect([again.status, again.json.code]).toEqual([502, "unavailable"]);
+    expect(world.stripe.count("paymentIntents.create")).toBe(1);
+    world.db.finalizeBroken = false;
+    const viaStart = await post(START, startBody());
+    expect([viaStart.status, viaStart.json]).toEqual([200, { job_id: world.db.jobs[0].id }]);
+    expect((await complete()).json).toEqual(viaStart.json);
+    expect(world.db.jobs).toHaveLength(1);
+    expect(world.stripe.count("paymentIntents.create")).toBe(1);
+  });
+
+  it("repeats the mark harmlessly and never marks an unpaid or already booked checkout", async () => {
+    const intent = await started();
+    await complete(); // not paid
+    expect(world.db.count("pay_mark_checkout_paid")).toBe(0);
+    world.stripe.confirm(intent);
+    world.db.finalizeBroken = true;
+    await complete();
+    await complete();
+    expect(world.db.count("pay_mark_checkout_paid")).toBe(2);
+    expect(world.db.sessions.get(REQUEST)!.status).toBe("paid");
+    world.db.finalizeBroken = false;
+    await complete();
+    await complete(); // booked: answered from pay_checkout alone
+    expect(world.db.count("pay_mark_checkout_paid")).toBe(3);
+    expect(world.db.jobs).toHaveLength(1);
+  });
+
+  it("still books when the mark itself fails", async () => {
+    world.stripe.confirm(await started());
+    world.db.broken.add("pay_mark_checkout_paid");
+    expect((await complete()).status).toBe(200);
+    expect(world.db.jobs).toHaveLength(1);
+  });
+
   it("never believes the browser about payment", async () => {
     const intent = await started();
     const res = await complete({ request_id: REQUEST, status: "succeeded", paid: true, amount: 4500, intent_id: intent, job_id: "x" });
     expect([res.status, res.json.code]).toEqual([409, "payment_incomplete"]);
     expect(world.db.count("pay_finalize_checkout")).toBe(0);
+    expect(world.db.count("pay_mark_checkout_paid")).toBe(0);
     expect(world.db.jobs).toHaveLength(0);
   });
 

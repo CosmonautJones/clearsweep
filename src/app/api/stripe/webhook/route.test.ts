@@ -130,6 +130,23 @@ describe("POST /api/stripe/webhook", () => {
     expect((await deliver(evt)).json.result).toBe("booked");
   });
 
+  it("marks the checkout paid before finalizing; if finalize dies the mark stays and Stripe is asked to retry", async () => {
+    const intent = await paidCheckout();
+    const order: string[] = [];
+    world.db.onCall = (fn) => order.push(fn);
+    world.db.finalizeBroken = true;
+    const evt = event("payment_intent.succeeded", { id: intent });
+    expect((await deliver(evt)).status).toBe(500);
+    expect(order.indexOf("pay_mark_checkout_paid")).toBeGreaterThan(-1);
+    expect(order.indexOf("pay_mark_checkout_paid")).toBeLessThan(order.indexOf("pay_finalize_checkout"));
+    expect(world.db.sessions.get(REQUEST)!.status).toBe("paid");
+    expect(world.db.events.has(evt.id)).toBe(false);
+    world.db.finalizeBroken = false;
+    expect((await deliver(evt)).json.result).toBe("booked");
+    expect(world.db.last("pay_mark_checkout_paid")).toEqual(world.db.last("pay_finalize_checkout"));
+    expect(world.db.jobs).toHaveLength(1);
+  });
+
   it("answers 500 for a paid intent that carries another checkout's id", async () => {
     const intent = await paidCheckout();
     world.stripe.intents.get(intent)!.metadata = { checkout_session: "ffffffff-ffff-4fff-8fff-ffffffffffff" };

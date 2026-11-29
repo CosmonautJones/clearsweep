@@ -26,6 +26,8 @@ const TASK_TIMEOUT_MS = 6_000;
 export interface Deps {
   stripe: StripeApi;
   db: PaymentsDb;
+  /** The site's own origin (APP_URL), when configured as https: the only source of a Stripe `return_url`. */
+  appUrl?: string | null;
 }
 export interface RunSummary {
   processed: number;
@@ -91,7 +93,7 @@ type Verdict =
 async function settle(deps: Deps, task: PaymentTask): Promise<TaskOutcome["result"]> {
   let verdict: Verdict;
   try {
-    verdict = task.kind === "refund" ? await refund(deps.stripe, task) : await charge(deps.stripe, task);
+    verdict = task.kind === "refund" ? await refund(deps.stripe, task) : await charge(deps.stripe, task, deps.appUrl ?? null);
   } catch {
     logPayments(`run: ${task.kind} task threw`);
     verdict = null;
@@ -115,7 +117,7 @@ const NO_CARD = "No card on file";
 const NOT_PROCESSED = "Payment could not be processed";
 
 /** Off-session charge of the saved card for a balance or a scheduled visit's deposit. */
-async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
+async function charge(stripe: StripeApi, task: PaymentTask, appUrl: string | null): Promise<Verdict> {
   // The amount is the database's, in whole cents, and so is the idempotency key — this code never
   // makes one up. A re-claimed task re-sends the identical request and Stripe returns the first
   // result instead of charging again; a task that arrives without a key is failed, not sent.
@@ -134,6 +136,13 @@ async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
         off_session: true,
         confirm: true,
         allowed_payment_method_types: CARD_ONLY,
+        // Declared to the card network as a merchant-initiated charge on a stored card. Both the
+        // balance (charged when the clean is approved) and a plan visit's deposit (charged when the
+        // visit is generated; visits move, skip and vary in price) are "unscheduled", not a
+        // fixed-date "recurring" billing.
+        payment_method_options: { card: { stored_credential_usage: "unscheduled" } },
+        // Stripe's off-session examples pass one; no customer is ever sent there (cards only, nobody present).
+        ...(appUrl ? { return_url: `${appUrl}/customer` } : {}),
         metadata: { task_id: task.taskId, kind: task.kind, ...(task.jobId ? { job: task.jobId } : {}) },
       },
       { ...opts, idempotencyKey: task.idempotencyKey },

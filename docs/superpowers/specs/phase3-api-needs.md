@@ -52,3 +52,14 @@ the routes make lives in `src/lib/payments/db.ts`; names and shapes can be chang
    correct the schema there if it lands elsewhere.
 6. Retry cap: `/api/payments/retry` shows any `P0001` message from `pay_queue_balance_retry` word
    for word (409 `rejected`); only `Not your job` becomes 404.
+
+## After DB commit 5e2197d
+- `pay_mark_checkout_paid` is called (own call, same five values) immediately before every
+  `pay_finalize_checkout` — complete route, start's resume path and webhook. A failing mark is logged
+  and finalize is still tried. Because a `paid` session answers `pay_prepare_checkout` with `CS006`,
+  start checks `pay_checkout` on `CS006` and finishes a `paid` checkout instead of sending the
+  customer to pay again.
+- Confirmed in the migration: both refund branches of `pay_finalize_checkout` call
+  `private.refund_unbooked(s.id, s.customer_id, p_intent_id, p_amount_cents)` — the amount the route
+  passed (what Stripe still holds), not the session deposit. Ask 1 above is satisfied.
+- No `pay_record_dispute` / `pay_refund_failed`: those events stay logged + 200.

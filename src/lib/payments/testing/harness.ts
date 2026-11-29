@@ -254,6 +254,8 @@ export class FakeDb {
   /** `app_settings`: what `pay_customer` reports. */
   mode: "simulated" | "stripe" = "stripe";
   live = true;
+  /** True: `pay_finalize_checkout` fails with an internal error (the database died mid-way). */
+  finalizeBroken = false;
   /** A user-facing `raise exception` from finalize (e.g. the session vanished). */
   finalizeRaises: string | null = null;
   /** What `pay_queue_balance_retry` refuses with, when set. */
@@ -315,7 +317,7 @@ export class FakeDb {
       const s = this.sessions.get(rid);
       if (s && s.user !== a.p_user) return raise("Checkout not found");
       if (s?.status === "booked") return { data: { status: "booked", job_id: s.jobId }, error: null };
-      if (s?.status === "failed") return raise("This checkout has ended. Start again.", "CS006");
+      if (s?.status === "failed" || s?.status === "paid") return raise("This checkout has ended. Start again.", "CS006");
       if (payload.consent !== true) return raise("Please authorise the card to continue");
       if (Math.round((payload.p_expected_deposit as number) * 100) !== this.depositCents)
         return raise("Your quote changed. Review the updated estimate before confirming.", "CS001");
@@ -363,7 +365,13 @@ export class FakeDb {
       if (!s || s.user !== a.p_user) return { data: null, error: null };
       return { data: { status: s.status, job_id: s.jobId, stripe_payment_intent_id: s.intentId, deposit_cents: s.depositCents }, error: null };
     },
+    pay_mark_checkout_paid: (a: Row) => {
+      const s = this.sessions.get(a.p_request_id as string);
+      if (s && s.intentId === a.p_intent_id && (s.status === "open" || s.status === "expired")) s.status = "paid";
+      return { data: null, error: null };
+    },
     pay_finalize_checkout: (a: Row) => {
+      if (this.finalizeBroken) return { data: null, error: { code: "XX000", message: `boom ${SECRETS.service}` } };
       const s = this.sessions.get(a.p_request_id as string);
       if (this.finalizeRaises) return raise(this.finalizeRaises);
       if (!s) return raise("Checkout not found");

@@ -28,8 +28,9 @@ says "Online booking is being set up".
   - `charge.refunded` — acknowledged (refunds are recorded when the app sends them).
   - `charge.dispute.created` — a customer disputed a charge with their bank (also emailed to you by Stripe).
   - `refund.failed`, `refund.updated`, `charge.refund.updated` — a refund that bounced after it was sent.
-    Disputes and bounced refunds are written to the server log (`payments: webhook: …`) and must be
-    handled in the Stripe dashboard; the app does not change the job for them yet.
+    Disputes and bounced refunds are only written to the server log (`payments: webhook: …`): the app
+    records nothing and changes no job for them. **Watch the Stripe dashboard (and Stripe's emails)
+    for disputes** and answer them there; a bounced refund has to be re-sent from the dashboard.
 - Open the endpoint → **Reveal signing secret** → put it in `STRIPE_WEBHOOK_SECRET` → redeploy.
   (The secret printed by `stripe listen` is a different one, for local use only.)
 
@@ -60,6 +61,10 @@ real test payment:
    - Stripe → Webhooks → your endpoint → Event deliveries shows `payment_intent.succeeded` → **200**.
 4. Approve that clean (step 6) and check the balance charge also appears as a second `200`
    `POST /v1/payment_intents` — that is the off-session request, the other one never exercised for real.
+   Open it in Stripe's log: the request should show `off_session: true`,
+   `allowed_payment_method_types: ["card"]` and
+   `payment_method_options.card.stored_credential_usage: "unscheduled"` (how the charge is declared
+   to the card network; plan-visit deposits use the same value).
 
 ## 5. The four test cards
 

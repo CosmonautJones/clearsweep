@@ -1,6 +1,6 @@
 import { verifyLocation } from "@/lib/geocode/token";
 import type { CheckoutBooked, CheckoutProcessing, CheckoutStartResponse } from "./contract";
-import { PayError, logPayments } from "./errors";
+import { DbError, PayError, logPayments } from "./errors";
 import { CARD_ONLY, cancelIntent, fromPaymentIntent, fromSetupIntent, retrieveIntent, type Intent, type StripeApi } from "./stripe";
 import { runTasks, type Deps } from "./tasks";
 
@@ -102,7 +102,19 @@ export async function startCheckout(
   // The location is the server's: whatever the browser believes, the signed values are booked.
   const payload = { ...input.booking, p_address: place.label, p_lat: place.lat, p_lng: place.lng, consent: true };
 
-  const prepared = await deps.db.prepareCheckout(userId, input.requestId, payload);
+  let prepared;
+  try {
+    prepared = await deps.db.prepareCheckout(userId, input.requestId, payload);
+  } catch (e) {
+    // CS006 normally means "closed, start over". But a checkout the database knows is PAID is
+    // closed to new attempts for the opposite reason: the money is in and the booking is pending.
+    // Finish that booking; sending the customer off to pay again would charge them twice.
+    if (e instanceof DbError && e.code === "CS006") {
+      const session = await deps.db.checkout(userId, input.requestId);
+      if (session?.status === "paid" && session.intentId) return completeCheckout(deps, input.requestId, session.intentId);
+    }
+    throw e;
+  }
   if (prepared.status === "booked") return { status: 200, body: { job_id: prepared.jobId } };
 
   // An intent replaced because the deposit changed must be dead before a new one is offered. If it
@@ -235,7 +247,17 @@ export async function completeCheckout(
   // made by hand it is less, the database sees it is not the deposit, books nothing and queues
   // the refund of exactly this remainder.
   const held = Math.max(intent.amountReceived - intent.amountRefunded, 0);
-  const result = await deps.db.finalizeCheckout(requestId, intent.id, held, intent.card?.brand ?? null, intent.card?.last4 ?? null);
+  const brand = intent.card?.brand ?? null;
+  const last4 = intent.card?.last4 ?? null;
+  try {
+    // First, and on its own, record that Stripe has the money. From here on the database can
+    // finish the job without us: its sweep books or refunds any checkout left `paid`.
+    await deps.db.markCheckoutPaid(requestId, intent.id, held, brand, last4);
+  } catch (e) {
+    // The safety net could not be set; the booking itself must still be tried.
+    logPayments("complete: paid checkout not marked", e instanceof DbError ? e.code : undefined);
+  }
+  const result = await deps.db.finalizeCheckout(requestId, intent.id, held, brand, last4);
   if (result.status === "booked" && result.jobId) {
     if (intent.customer && intent.paymentMethod) {
       try {

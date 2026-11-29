@@ -16,7 +16,9 @@ export function paymentsDeps(env: Env = process.env): Deps | null {
   const serviceKey = serverEnv("SUPABASE_SERVICE_ROLE_KEY", env);
   const url = serverEnv("NEXT_PUBLIC_SUPABASE_URL", env);
   if (!stripeKey || !serviceKey || !url) return null;
-  return { stripe: createStripe(stripeKey), db: createPaymentsDb(url, serviceKey) };
+  // Only a configured https origin is ever used in a Stripe return_url — never anything from a request.
+  const appUrl = serverEnv("APP_URL", env)?.replace(/\/+$/, "") ?? null;
+  return { stripe: createStripe(stripeKey), db: createPaymentsDb(url, serviceKey), appUrl: appUrl && /^https:\/\/[^\s/?#]+$/.test(appUrl) ? appUrl : null };
 }
 
 export const fail = (e: PayError) => json(e.body() satisfies PaymentsError, e.status);
