@@ -108,7 +108,8 @@ must be cleared before the first real booking. In this order:
 ## 8. Where to look in Stripe
 
 - **Payments** — every deposit and balance; open one to see its refunds and the metadata
-  (`checkout_session`, or `task_id` / `job` / `kind`).
+  (`checkout_session`, or `task_id` / `job` / `kind` / `attempt` — `attempt` is the database's key for
+  that one charge attempt).
 - **Customers** — one per ClearSweep customer, with the saved card (the default payment method).
 - **Developers → Webhooks → your endpoint → Event deliveries** — every delivery should be `200`.
   A `400` means the signing secret is wrong; a `500` is retried by Stripe automatically.

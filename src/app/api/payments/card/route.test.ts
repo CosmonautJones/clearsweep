@@ -61,6 +61,20 @@ describe("POST /api/payments/card", () => {
     expect(world.db.stripeCustomers.size).toBe(0);
   });
 
+  it("does not save a card either when card payments are switched off after the setup began", async () => {
+    const id = idOf((await post(POST, { consent: true })).json.client_secret);
+    const before = world.stripe.calls.length;
+    world.stripe.confirm(id);
+    for (const [mode, live] of [["simulated", true], ["stripe", false]] as const) {
+      world.db.mode = mode;
+      world.db.live = live;
+      const res = await post(POST, { setup_intent: id });
+      expect([res.status, res.json.code]).toEqual([409, "rejected"]);
+    }
+    expect(world.db.cards.size).toBe(0);
+    expect(world.stripe.calls.slice(before).filter((c) => c.op === "customers.update")).toEqual([]);
+  });
+
   it("saves the confirmed card: default in Stripe first, then brand and last 4 in the database", async () => {
     const id = idOf((await post(POST, { consent: true })).json.client_secret);
     const pending = await post(POST, { setup_intent: id });

@@ -5,13 +5,16 @@ import { CARD_ONLY, fromSetupIntent, retrieveIntent, type Intent } from "./strip
 import type { Deps } from "./tasks";
 
 const NOT_FOUND = () => new PayError(404, "not_found", "We couldn't find that.");
+const NOT_SWITCHED_ON = () => new PayError(409, "rejected", "Card payments are not switched on yet.");
+/** Cards exist only on a live site in Stripe mode; both steps of "Update card" check it. */
+const takesCards = (profile: { paymentsMode: string | null; live: boolean }) => profile.paymentsMode === "stripe" && profile.live;
 
 /** "Update card", step 1: a SetupIntent for the user's own Stripe customer. */
 export async function beginCardSetup(deps: Deps, userId: string, consent: boolean): Promise<CardSetupResponse> {
   const profile = await deps.db.customer(userId);
   if (!profile) throw NOT_FOUND();
   // No Stripe customer is ever created for a site that does not take card payments (demo, or before go-live).
-  if (profile.paymentsMode !== "stripe" || !profile.live) throw new PayError(409, "rejected", "Card payments are not switched on yet.");
+  if (!takesCards(profile)) throw NOT_SWITCHED_ON();
   let customer = profile.stripeCustomerId;
   if (!customer) customer = await deps.db.setCustomer(userId, await ensureCustomer(deps.stripe, userId, profile));
   const intent = fromSetupIntent(
@@ -33,6 +36,7 @@ export async function beginCardSetup(deps: Deps, userId: string, consent: boolea
  */
 export async function applyCardSetup(deps: Deps, userId: string, intent: Intent): Promise<CardSavedResponse | null> {
   const profile = await deps.db.customer(userId);
+  if (profile && !takesCards(profile)) throw NOT_SWITCHED_ON();
   if (!profile?.stripeCustomerId || intent.customer !== profile.stripeCustomerId) throw NOT_FOUND();
   if (intent.kind !== "setup" || intent.metadata.purpose !== "card_update" || intent.metadata.user !== userId) throw NOT_FOUND();
   if (intent.status === "processing") return null;

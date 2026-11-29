@@ -76,6 +76,14 @@ export interface PaymentsError {
    * request was already paid (another tab) and could not be booked.
    */
   refunded?: boolean;
+  /**
+   * On 409 `CS001` only, optional: the database's own sentence (≤ 300 characters, written for the
+   * customer) for why the booking could not be made, sent ONLY when it is something other than
+   * the price having changed — e.g. the time has passed, the address is no longer served, "This
+   * payment was replaced by a newer one". Absent = the price changed. `error` keeps the stock
+   * sentence plus what happened to the money; show `reason` in place of the stock sentence.
+   */
+  reason?: string;
 }
 
 /**

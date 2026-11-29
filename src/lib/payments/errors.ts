@@ -7,7 +7,7 @@ export class PayError extends Error {
     public status: number,
     public code: PaymentsErrorCode,
     message: string,
-    public extra: Pick<PaymentsError, "details" | "refunded"> = {},
+    public extra: Pick<PaymentsError, "details" | "refunded" | "reason"> = {},
   ) {
     super(message);
     this.name = "PayError";

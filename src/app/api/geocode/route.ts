@@ -54,7 +54,7 @@ export async function GET(request: Request) {
   const q = cleanQuery(new URL(request.url).searchParams.get("q"));
   if (!q) return json({ error: "Enter 3 to 200 characters" }, 400);
 
-  const apiKey = process.env.GEOAPIFY_API_KEY;
+  const apiKey = serverEnv("GEOAPIFY_API_KEY");
   if (!apiKey) {
     if (IS_LIVE) return json({ error: "Address lookup is not configured" }, 503);
     const [lat, lng] = demoGeocode(q);
