@@ -123,7 +123,6 @@ describe("POST /api/checkout/start", () => {
       currency: "usd",
       customer: "cus_1",
       setup_future_usage: "off_session",
-      automatic_payment_methods: { enabled: true },
       allowed_payment_method_types: ["card"],
       metadata: { checkout_session: REQUEST, user: ALEX },
     });
@@ -166,7 +165,7 @@ describe("POST /api/checkout/start", () => {
     expect(res.json).toMatchObject({ intent_type: "setup", deposit: 0, deposit_cents: 0, client_secret: expect.stringMatching(/^seti_/) });
     expect(world.stripe.count("paymentIntents.create")).toBe(0);
     const made = world.stripe.last("setupIntents.create")!;
-    expect(made.params).toEqual({ customer: "cus_1", usage: "off_session", automatic_payment_methods: { enabled: true }, allowed_payment_method_types: ["card"], metadata: { checkout_session: REQUEST, user: ALEX } });
+    expect(made.params).toEqual({ customer: "cus_1", usage: "off_session", allowed_payment_method_types: ["card"], metadata: { checkout_session: REQUEST, user: ALEX } });
     expect(made.opts).toEqual({ idempotencyKey: `checkout:${REQUEST}:0` });
   });
 

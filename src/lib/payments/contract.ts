@@ -37,7 +37,8 @@ export const PAYMENT_ROUTES = {
  * - `unavailable` 502/503/504 — Stripe or the database could not be reached; safe to retry the same call.
  * - `server_error` 500.
  *
- * Cards only: every intent is created with `allowed_payment_method_types: ["card"]`. Elements
+ * Cards only: every intent is created with `allowed_payment_method_types: ["card"]` and nothing
+ * else that selects payment methods (it is mutually exclusive with `automatic_payment_methods`). Elements
  * created without a client secret (deferred mode) must match with
  * `allowedPaymentMethodTypes: ["card"]` — not `paymentMethodTypes`, which Stripe.js rejects on
  * this API version.

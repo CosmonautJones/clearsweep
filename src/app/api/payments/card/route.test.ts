@@ -38,7 +38,6 @@ describe("POST /api/payments/card", () => {
     expect(world.stripe.last("setupIntents.create")!.params).toEqual({
       customer: "cus_1",
       usage: "off_session",
-      automatic_payment_methods: { enabled: true },
       allowed_payment_method_types: ["card"],
       metadata: { user: ALEX, purpose: "card_update", consent: "0" },
     });

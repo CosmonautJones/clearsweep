@@ -53,6 +53,16 @@ export class FakeStripe implements StripeApi {
 
   private async run<T>(op: string, params: unknown, opts: RequestOpts | undefined, make: () => T): Promise<T> {
     this.calls.push({ op, params: clone(params ?? null), opts });
+    if (op === "paymentIntents.create" || op === "setupIntents.create") {
+      // What the real API (2026-11-18.endive) answers 400 to. A request like this must fail the tests.
+      const sent = (params ?? {}) as Row;
+      if ("payment_method_types" in sent) throw stripeError("StripeInvalidRequestError", "payment_method_types_no_longer_supported", "removed", { statusCode: 400 });
+      const clash = ["automatic_payment_methods", "excluded_payment_method_types", "payment_method_configuration"].find((k) => k in sent);
+      if ("allowed_payment_method_types" in sent && clash) throw stripeError("StripeInvalidRequestError", "parameters_exclusive", "exclusive", { statusCode: 400 });
+      // Without a card-only list, redirect methods are eligible and a server-side confirm needs a return_url.
+      if (sent.confirm && !("allowed_payment_method_types" in sent) && !sent.off_session && !sent.return_url)
+        throw stripeError("StripeInvalidRequestError", "parameter_missing", "return_url", { statusCode: 400 });
+    }
     const queued = this.failures[op]?.shift();
     if (queued) throw queued;
     const key = opts?.idempotencyKey;

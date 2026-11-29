@@ -151,7 +151,7 @@ export async function startCheckout(
     prepared.intentType === "setup"
       ? fromSetupIntent(
           await deps.stripe.setupIntents.create(
-            { customer, usage: "off_session", automatic_payment_methods: { enabled: true }, allowed_payment_method_types: CARD_ONLY, metadata },
+            { customer, usage: "off_session", allowed_payment_method_types: CARD_ONLY, metadata },
             { idempotencyKey },
           ),
         )
@@ -162,7 +162,6 @@ export async function startCheckout(
               currency: "usd",
               customer,
               setup_future_usage: "off_session",
-              automatic_payment_methods: { enabled: true },
               allowed_payment_method_types: CARD_ONLY,
               metadata,
             },

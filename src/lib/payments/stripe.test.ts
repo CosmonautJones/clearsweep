@@ -93,3 +93,19 @@ describe("paymentsDb", () => {
     await expect(db([{ pay_claim_payment_tasks: { task_id: "t", kind: "refund", amount_cents: 5, idempotency_key: "k" } }]).claimTasks(1)).resolves.toMatchObject([{ taskId: "t", amountCents: 5 }]);
   });
 });
+
+describe("the fake Stripe refuses what the real API refuses", () => {
+  it("rejects payment_method_types and allowed_payment_method_types combined with its exclusive parameters", async () => {
+    const { FakeStripe } = await import("./testing/harness");
+    const base = { amount: 100, currency: "usd", customer: "cus_1", metadata: {}, allowed_payment_method_types: ["card"] };
+    for (const extra of [{ automatic_payment_methods: { enabled: true } }, { excluded_payment_method_types: ["link"] }, { payment_method_configuration: "pmc_1" }]) {
+      const fake = new FakeStripe();
+      await expect(fake.paymentIntents.create({ ...base, ...extra } as never)).rejects.toMatchObject({ code: "parameters_exclusive" });
+      await expect(fake.setupIntents.create({ customer: "cus_1", usage: "off_session", metadata: {}, allowed_payment_method_types: ["card"], ...extra } as never)).rejects.toMatchObject({ code: "parameters_exclusive" });
+      expect(fake.intents.size + fake.setups.size).toBe(0);
+    }
+    const fake = new FakeStripe();
+    await expect(fake.paymentIntents.create({ ...base, allowed_payment_method_types: undefined, payment_method_types: ["card"] } as never)).rejects.toMatchObject({ code: "payment_method_types_no_longer_supported" });
+    await expect(fake.paymentIntents.create(base as never)).resolves.toMatchObject({ status: "requires_payment_method" });
+  });
+});

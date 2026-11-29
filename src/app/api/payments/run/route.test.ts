@@ -53,7 +53,6 @@ describe("POST /api/payments/run", () => {
       payment_method: paymentMethod,
       off_session: true,
       confirm: true,
-      automatic_payment_methods: { enabled: true, allow_redirects: "never" },
       allowed_payment_method_types: ["card"],
       metadata: { task_id: task.task_id, kind: "balance", job: task.job_id },
     });

@@ -18,7 +18,8 @@ A partial refund is never reported as `true`.
 
 ## Cards only — required Elements option
 Every PaymentIntent and SetupIntent is created with `allowed_payment_method_types: ["card"]`
-(API `2026-11-18.endive`; `payment_method_types` is no longer writable). Elements created in
+and **without** `automatic_payment_methods` (the two are mutually exclusive; API
+`2026-11-18.endive`; `payment_method_types` is no longer writable). Elements created in
 deferred mode (`mode: "payment" | "setup"`, no client secret) must pass
 **`allowedPaymentMethodTypes: ["card"]`** — not `paymentMethodTypes`, which Stripe.js on this
 version refuses with an integration error.

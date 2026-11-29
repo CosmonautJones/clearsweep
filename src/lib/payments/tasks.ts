@@ -133,7 +133,6 @@ async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
         payment_method: paymentMethod,
         off_session: true,
         confirm: true,
-        automatic_payment_methods: { enabled: true, allow_redirects: "never" },
         allowed_payment_method_types: CARD_ONLY,
         metadata: { task_id: task.taskId, kind: task.kind, ...(task.jobId ? { job: task.jobId } : {}) },
       },

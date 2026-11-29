@@ -43,7 +43,25 @@ select private.set_payments_mode('stripe');
 select private.set_payments_config('https://<your-app-domain>/api/payments/run', '<PAYMENTS_SECRET>');
 ```
 
-## 4. The four test cards
+## 4. First: one $1 test payment, end to end
+
+No request from this app has reached Stripe's real API yet — everything so far was checked against
+Stripe's documentation and a stand-in. So before anything else, prove the wiring with the smallest
+real test payment:
+
+1. In the owner pricing screen set up (or pick) the cheapest clean so that the deposit is at least
+   **$1.00** (Stripe refuses card charges under $0.50).
+2. As a test customer book it with `4242 4242 4242 4242` and pay the deposit.
+3. Check all of these before going on:
+   - the app shows the job page (not an error);
+   - Stripe → Payments shows **one** succeeded payment for exactly that deposit, payment method "card";
+   - Stripe → Developers → Logs shows `POST /v1/payment_intents` with status **200** (a **400** here
+     means Stripe rejected the request itself — stop and send the log line's error code to the developer);
+   - Stripe → Webhooks → your endpoint → Event deliveries shows `payment_intent.succeeded` → **200**.
+4. Approve that clean (step 6) and check the balance charge also appears as a second `200`
+   `POST /v1/payment_intents` — that is the off-session request, the other one never exercised for real.
+
+## 5. The four test cards
 
 Any future expiry, any CVC, any ZIP. Use a fresh customer account (or a new booking) for each.
 
@@ -54,7 +72,7 @@ Any future expiry, any CVC, any ZIP. Use a fresh customer account (or a new book
 | 3 | `4000 0000 0000 9995` | Same | "Your card has insufficient funds." No job, no payment. Retry with 4242 on the same screen → booked once. |
 | 4 | `4000 0000 0000 0341` | Pay the deposit (succeeds, card is saved), then finish the clean and approve it | The balance charge **fails**: job shows balance **failed** with "Update card and retry", customer and owner get a "payment failed" notification. Update the card to 4242, press retry → balance **paid**. |
 
-## 5. Balance charge and refund
+## 6. Balance charge and refund
 
 - **Balance:** on a job booked with card 1, crew completes the clean, customer approves the
   walk-through. Within about a minute (at most 5) the receipt shows the balance **paid** and Stripe
@@ -65,7 +83,7 @@ Any future expiry, any CVC, any ZIP. Use a fresh customer account (or a new book
   the app: the job exists (the webhook booked it), and there is exactly one payment in Stripe.
 - **Double tap / refresh:** press Pay twice, or refresh during payment: still one job, one payment.
 
-## 6. Going from test keys to live keys
+## 7. Going from test keys to live keys
 
 Test-mode customers, cards and payments do not exist in live mode, so the ids saved while testing
 must be cleared before the first real booking. In this order:
@@ -82,7 +100,7 @@ must be cleared before the first real booking. In this order:
 6. Make one real booking with your own card and cancel it inside the free window: the deposit and
    its refund should both appear under live Payments, and every webhook delivery should be `200`.
 
-## 7. Where to look in Stripe
+## 8. Where to look in Stripe
 
 - **Payments** — every deposit and balance; open one to see its refunds and the metadata
   (`checkout_session`, or `task_id` / `job` / `kind`).

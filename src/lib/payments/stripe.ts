@@ -73,7 +73,7 @@ export interface StripeApi {
         currency: string;
         customer: string;
         metadata: Metadata;
-        automatic_payment_methods: { enabled: true; allow_redirects?: "never" };
+        /** Cards only. Mutually exclusive with `automatic_payment_methods` (and friends): never send both. */
         allowed_payment_method_types: ["card"];
         setup_future_usage?: "off_session";
         payment_method?: string;
@@ -91,7 +91,6 @@ export interface StripeApi {
         customer: string;
         usage: "off_session";
         metadata: Metadata;
-        automatic_payment_methods: { enabled: true };
         allowed_payment_method_types: ["card"];
       },
       opts?: RequestOpts,
@@ -205,9 +204,12 @@ export async function retrieveIntent(stripe: StripeApi, id: string): Promise<Int
 
 /**
  * Cards only, said on every intent rather than left to a dashboard setting. On this API version
- * `payment_method_types` is no longer writable (400); `allowed_payment_method_types` filters the
- * dynamic payment methods down to the list. The browser's Elements must say the same
- * (`allowedPaymentMethodTypes: ["card"]`).
+ * `payment_method_types` is no longer writable (400 `payment_method_types_no_longer_supported`),
+ * and `allowed_payment_method_types` is MUTUALLY EXCLUSIVE with `automatic_payment_methods`,
+ * `excluded_payment_method_types` and `payment_method_configuration` — so it is sent alone, and
+ * `StripeApi` has no field for the others. The browser's Elements must say the same
+ * (`allowedPaymentMethodTypes: ["card"]`). With cards only there is no redirect-based method, and
+ * an off-session confirmation needs no `return_url`.
  */
 export const CARD_ONLY: ["card"] = ["card"];
 

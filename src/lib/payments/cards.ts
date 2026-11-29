@@ -18,7 +18,6 @@ export async function beginCardSetup(deps: Deps, userId: string, consent: boolea
     await deps.stripe.setupIntents.create({
       customer,
       usage: "off_session",
-      automatic_payment_methods: { enabled: true },
       allowed_payment_method_types: CARD_ONLY,
       metadata: { user: userId, purpose: "card_update", consent: consent ? "1" : "0" },
     }),
