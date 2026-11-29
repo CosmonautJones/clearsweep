@@ -4,7 +4,7 @@ import { MESSAGES, mapFailure, moneyOf } from "./failures";
 import { CARD_NOT_SAVED, cardOutcome, mayRetry, setupReturn } from "./cardFlow";
 import { lookupToken, matchingToken, tokenExpiry, tokenNeedsRefresh } from "./locationToken";
 import { cleanKey, isMissingColumn, isStripeTestKey, resolvePaymentsMode } from "./mode";
-import { CHECKING_FAILURE_MESSAGE, balanceStatus, detachedFromOverview, forfeitsFromOverview, isNotMoney, buildReceipt, cardLabel, countedAmount, isChecking, isStripeMoneyId, owedNotice, owedOnJob, owedWords, refundedLabel, statusLabel, unpaidFromJobs, unpaidFromOverview, unpaidSummary } from "./receipt";
+import { CHECKING_FAILURE_MESSAGE, balanceStatus, STILL_WITH_STRIPE, detachedFromOverview, forfeitsFromOverview, isNotMoney, notesByPayment, buildReceipt, cardLabel, countedAmount, isChecking, isStripeMoneyId, owedNotice, owedOnJob, owedWords, refundedLabel, statusLabel, unpaidFromJobs, unpaidFromOverview, unpaidSummary } from "./receipt";
 import { kindLook, kindTitle } from "@/components/notifications/kinds";
 import type { Payment } from "@/lib/types";
 
@@ -74,15 +74,27 @@ describe("mapFailure", () => {
   it("moneyOf reads only real booleans", () => {
     expect([moneyOf(true), moneyOf(false), moneyOf(undefined), moneyOf(null), moneyOf("true")]).toEqual(["refunded", "refunding", "not_charged", "not_charged", "not_charged"]);
   });
-  it("a refusal that isn't about the price keeps the server's reason and isn't called a price change", () => {
-    const f = mapFailure(409, { code: "CS001", refunded: false, error: "That arrival window has passed. Your payment is being refunded in full." }, "complete");
+  it("a refusal that isn't about the price shows the server's `reason`, never a parsed sentence", () => {
+    const f = mapFailure(409, { code: "CS001", refunded: false, error: `${STOCK} Your payment is on its way back to your card.`, reason: "That arrival window has passed." }, "complete");
     expect(f.reason).toBe("That arrival window has passed.");
-    expect(f.message).not.toMatch(/price changed/i);
-    expect(f.message).toMatch(/That arrival window has passed\..*being refunded in full/);
+    expect(f.message).toBe("That arrival window has passed. Your payment is being refunded in full. Banks usually take 5–10 days to show it.");
     expect(failureState(f, "complete")).toMatchObject({ phase: "quote_changed", priceChanged: false, money: "refunding" });
-    const price = mapFailure(409, { code: "CS001", error: STOCK }, "start");
-    expect(price.reason).toBeUndefined();
-    expect(failureState(price, "start")).toMatchObject({ priceChanged: true, money: "not_charged" });
+    // Whatever `error` says, without `reason` it is a price change: the sentence is not read.
+    for (const error of [STOCK, "That arrival window has passed.", "Anything at all"]) {
+      const price = mapFailure(409, { code: "CS001", error }, "start");
+      expect(price.reason, error).toBeUndefined();
+      expect(price.message, error).toBe(`${MESSAGES.quoteChanged} Your card was not charged.`);
+      expect(failureState(price, "start")).toMatchObject({ priceChanged: true, money: "not_charged" });
+    }
+  });
+  it("a payment superseded in another tab: complete answers CS001 with `refunded`, truthfully worded, new request id", () => {
+    for (const [refunded, words] of [[true, /has been refunded in full/], [false, /is being refunded in full/]] as const) {
+      const f = mapFailure(409, { code: "CS001", refunded, error: STOCK, reason: "This payment was replaced by a newer one." }, "complete");
+      expect(f.message).toMatch(words);
+      expect(f.message).not.toMatch(/not charged|price changed/i);
+      expect(failureState(f, "complete").phase).toBe("quote_changed");
+      expect(dropsRequest(f, "complete")).toBe(true);
+    }
   });
   it("CS004 carries the earlier job, CS005 is out of area", () => {
     expect(mapFailure(409, { code: "CS004", details: "job-1", error: "x" }, "start")).toMatchObject({ code: "earlier_booking", jobId: "job-1" });
@@ -490,9 +502,15 @@ describe("database fix round (deviations 19-23)", () => {
   it("normalises balances of deleted accounts and uncollected fees", () => {
     expect(detachedFromOverview(undefined)).toEqual([]);
     expect(detachedFromOverview([{ task_id: "t1", kind: "balance", amount: "90.00", status: "failed", outcome_unknown: false, last_error: "Card declined", created_at: "2026-11-20T00:00:00Z" }, { task_id: "t2", kind: "deposit_visit", amount: 45, status: "checking" }, { nope: 1 }])).toEqual([
-      { taskId: "t1", kind: "balance", amount: 90, outcomeUnknown: false, lastError: "Card declined", createdAt: "2026-11-20T00:00:00Z" },
-      { taskId: "t2", kind: "deposit", amount: 45, outcomeUnknown: true, lastError: null, createdAt: null },
+      { taskId: "t1", kind: "balance", amount: 90, outcomeUnknown: false, canWriteOff: true, lastError: "Card declined", createdAt: "2026-11-20T00:00:00Z" },
+      { taskId: "t2", kind: "deposit", amount: 45, outcomeUnknown: true, canWriteOff: true, lastError: null, createdAt: null },
     ]);
+    // Still with Stripe: it can't be written off yet.
+    expect(detachedFromOverview([{ task_id: "t3", kind: "balance", amount: 5, can_write_off: false }])[0].canWriteOff).toBe(false);
+    expect(detachedFromOverview([{ task_id: "t4", kind: "balance", amount: 5, can_write_off: true }])[0].canWriteOff).toBe(true);
+    expect(STILL_WITH_STRIPE).toBe("This charge is still with Stripe");
+    expect(notesByPayment([{ payment_id: "p1", note: " Cash on Friday ", created_at: "x" }, { payment_id: "p2", note: "" }, null])).toEqual({ p1: "Cash on Friday" });
+    expect(notesByPayment(undefined)).toEqual({});
     expect(forfeitsFromOverview([{ job_id: "j", customer_id: "c", amount: "45", cancelled_at: "2026-11-21T00:00:00Z", cancel_reason: " Customer no-show " }, {}])).toEqual([
       { jobId: "j", customerId: "c", amount: 45, cancelledAt: "2026-11-21T00:00:00Z", reason: "Customer no-show" },
     ]);

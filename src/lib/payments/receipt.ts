@@ -246,9 +246,13 @@ export interface DetachedItem {
   kind: "balance" | "deposit" | "refund";
   amount: number;
   outcomeUnknown: boolean;
+  /** False while the charge is still with Stripe: it can't be closed yet. Absent on older databases = allowed. */
+  canWriteOff: boolean;
   lastError: string | null;
   createdAt: string | null;
 }
+
+export const STILL_WITH_STRIPE = "This charge is still with Stripe";
 export function detachedFromOverview(raw: unknown): DetachedItem[] {
   if (!Array.isArray(raw)) return [];
   return (raw as Record<string, unknown>[])
@@ -258,6 +262,7 @@ export function detachedFromOverview(raw: unknown): DetachedItem[] {
       kind: r.kind === "refund" ? "refund" : r.kind === "deposit_visit" || r.kind === "deposit" ? "deposit" : "balance",
       amount: cents(Number(r.amount) || 0),
       outcomeUnknown: r.outcome_unknown === true || r.status === "checking",
+      canWriteOff: r.can_write_off !== false,
       lastError: typeof r.last_error === "string" && r.last_error.trim() ? r.last_error.trim() : null,
       createdAt: typeof r.created_at === "string" ? r.created_at : null,
     }));
@@ -287,3 +292,13 @@ export function forfeitsFromOverview(raw: unknown): ForfeitItem[] {
 /** Receipt rows that record money that was never taken (not charges, not failures). */
 export const isNotMoney = (p: { status?: string; method_label?: string | null }) =>
   p.status === "cancelled" && /^(waived|not collected)/i.test((p.method_label ?? "").trim());
+
+/** `owner_payment_notes(p_job_id)` rows → note by payment id (the owner's own "paid offline" notes). */
+export function notesByPayment(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!Array.isArray(raw)) return out;
+  for (const r of raw as Record<string, unknown>[]) {
+    if (r && typeof r.payment_id === "string" && typeof r.note === "string" && r.note.trim()) out[r.payment_id] = r.note.trim();
+  }
+  return out;
+}

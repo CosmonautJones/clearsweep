@@ -10,7 +10,7 @@ import { opsRpc } from "@/components/ops/rpc";
 import { Panel } from "@/components/owner/OwnerUI";
 import { useUnpaid } from "@/components/owner/data";
 import { money } from "@/lib/format";
-import { unpaidSummary, type DetachedItem, type ForfeitItem, type UnpaidItem } from "@/lib/payments/receipt";
+import { STILL_WITH_STRIPE, unpaidSummary, type DetachedItem, type ForfeitItem, type UnpaidItem } from "@/lib/payments/receipt";
 import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
 
 /**
@@ -92,7 +92,10 @@ export function UnpaidBalances({
       {detached.length > 0 && (
         <div className="mt-4 border-t border-line pt-3">
           <p className="text-sm font-extrabold">Owed by deleted accounts</p>
-          <p className="mb-1 text-xs text-ink-3">These customers closed their accounts, so the card can&apos;t be charged from here. Collect it in Stripe, or write it off.</p>
+          <p className="mb-1 text-xs text-ink-3">
+            These customers closed their accounts, so nothing more can be charged from here. Write an amount off once it&apos;s dealt with. Don&apos;t
+            refund in Stripe by hand: refunds that are owed are sent automatically.
+          </p>
           <ul className="divide-y divide-line">
             {detached.map((d) => (
               <li key={d.taskId} className="flex min-h-14 items-center gap-3 py-2">
@@ -102,8 +105,15 @@ export function UnpaidBalances({
                     {d.kind === "refund" ? "Refund owed to them" : d.kind === "deposit" ? "Plan visit deposit" : "Balance"}
                     {d.outcomeUnknown ? " · may have been charged: check Stripe first" : d.lastError ? ` · ${d.lastError}` : ""}
                   </span>
+                  {!d.canWriteOff && <span id={`still-${d.taskId}`} className="mt-0.5 block text-xs font-semibold text-amber-700">{STILL_WITH_STRIPE}</span>}
                 </span>
-                <Button variant="secondary" className="shrink-0 px-4" onClick={() => setWriteOff(d)}>
+                <Button
+                  variant="secondary"
+                  className="shrink-0 px-4"
+                  disabled={!d.canWriteOff}
+                  aria-describedby={d.canWriteOff ? undefined : `still-${d.taskId}`}
+                  onClick={() => setWriteOff(d)}
+                >
                   Write off
                 </Button>
               </li>

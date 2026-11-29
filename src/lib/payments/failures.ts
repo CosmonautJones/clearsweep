@@ -89,8 +89,8 @@ function classify(status: number, body: Partial<PaymentsError> | null | undefine
     case "CS001": {
       // Absent `refunded` = never charged, at either stage; `false` = charged and the refund is on its way.
       const money = moneyOf(b.refunded);
-      // The database's stock sentence means the price moved; anything else is the reason it gave.
-      const reason = said && !/^(your |the )?(quote|price|estimate)\b[^.]*chang/i.test(said) ? said.replace(/\s*Your payment (has been|is being) refunded in full\.?$/i, "") : undefined;
+      // `reason` is sent only when the refusal is not a price change; no sentence is ever parsed.
+      const reason = text(b.reason) ?? undefined;
       const lead = reason ?? MESSAGES.quoteChanged;
       return f("quote_changed", `${lead} ${MONEY_LINE[money]}`, { money, ...(reason ? { reason } : {}) });
     }
