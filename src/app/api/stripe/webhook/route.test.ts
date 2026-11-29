@@ -117,6 +117,77 @@ describe("POST /api/stripe/webhook", () => {
     expect(world.stripe.made).toHaveLength(1);
   });
 
+  it("does not swallow a database refusal for a PAID intent: 500, event released, retried until settled", async () => {
+    const intent = await paidCheckout();
+    const evt = event("payment_intent.succeeded", { id: intent });
+    world.db.finalizeRaises = "Checkout not found";
+    const failed = await deliver(evt);
+    expect(failed.status).toBe(500);
+    expect(world.db.events.has(evt.id)).toBe(false);
+    expect(world.db.count("pay_forget_stripe_event")).toBe(1);
+    // Once the database can answer, Stripe's retry settles the money.
+    world.db.finalizeRaises = null;
+    expect((await deliver(evt)).json.result).toBe("booked");
+  });
+
+  it("marks the checkout paid before finalizing; if finalize dies the mark stays and Stripe is asked to retry", async () => {
+    const intent = await paidCheckout();
+    const order: string[] = [];
+    world.db.onCall = (fn) => order.push(fn);
+    world.db.finalizeBroken = true;
+    const evt = event("payment_intent.succeeded", { id: intent });
+    expect((await deliver(evt)).status).toBe(500);
+    expect(order.indexOf("pay_mark_checkout_paid")).toBeGreaterThan(-1);
+    expect(order.indexOf("pay_mark_checkout_paid")).toBeLessThan(order.indexOf("pay_finalize_checkout"));
+    expect(world.db.sessions.get(REQUEST)!.status).toBe("paid");
+    expect(world.db.events.has(evt.id)).toBe(false);
+    world.db.finalizeBroken = false;
+    expect((await deliver(evt)).json.result).toBe("booked");
+    expect(world.db.last("pay_mark_checkout_paid")).toEqual(world.db.last("pay_finalize_checkout"));
+    expect(world.db.jobs).toHaveLength(1);
+  });
+
+  it("answers 500 for a paid intent that carries another checkout's id", async () => {
+    const intent = await paidCheckout();
+    world.stripe.intents.get(intent)!.metadata = { checkout_session: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    const evt = event("payment_intent.succeeded", { id: intent });
+    expect((await deliver(evt)).status).toBe(500);
+    expect(world.db.events.has(evt.id)).toBe(false);
+  });
+
+  it("settles a paid intent that was replaced: the database queues its refund", async () => {
+    const first = await paidCheckout();
+    world.db.sessions.get(REQUEST)!.superseded.push(first);
+    world.db.sessions.get(REQUEST)!.intentId = "pi_newer";
+    const res = await deliver(event("payment_intent.succeeded", { id: first }));
+    expect(res).toEqual({ status: 200, json: { received: true, result: "not_booked" } });
+    expect(world.db.tasks[0]).toMatchObject({ kind: "refund", payment_intent_id: first, amount_cents: 4500 });
+    expect(world.db.jobs).toHaveLength(0);
+  });
+
+  it("flags disputes and refunds that failed after they were sent, without personal data in the log", async () => {
+    const log = vi.mocked(console.error);
+    expect((await deliver(event("charge.dispute.created", { id: "dp_1", payment_intent: "pi_77", evidence: { customer_email_address: "alex@example.com" } }))).json.result).toBe("flagged");
+    expect(log.mock.calls.at(-1)![0]).toBe("payments: webhook: dispute opened (pi_77)");
+    expect((await deliver(event("refund.failed", { id: "re_9", status: "failed", failure_reason: "lost_or_stolen_card" }))).json.result).toBe("flagged");
+    expect(log.mock.calls.at(-1)![0]).toBe("payments: webhook: refund failed after it was sent (re_9)");
+    expect((await deliver(event("refund.updated", { id: "re_10", status: "failed" }))).json.result).toBe("flagged");
+    expect((await deliver(event("charge.refund.updated", { id: "re_11", status: "failed" }))).json.result).toBe("flagged");
+    const quiet = log.mock.calls.length;
+    expect((await deliver(event("refund.updated", { id: "re_12", status: "succeeded" }))).json.result).toBe("ignored");
+    expect(log.mock.calls.length).toBe(quiet);
+  });
+
+  it("names exactly the events the endpoint must be subscribed to, and the checklist lists the same", async () => {
+    const { HANDLED_EVENTS } = await import("@/lib/payments/webhook");
+    const { readFileSync } = await import("node:fs");
+    const doc = readFileSync("scripts/stripe-testmode.md", "utf8");
+    for (const name of HANDLED_EVENTS) expect(doc).toContain(`\`${name}\``);
+    expect([...HANDLED_EVENTS].sort()).toEqual(
+      ["charge.dispute.created", "charge.refund.updated", "charge.refunded", "payment_intent.payment_failed", "payment_intent.succeeded", "refund.failed", "refund.updated", "setup_intent.succeeded"],
+    );
+  });
+
   it("does not book from a succeeded event whose intent is not actually paid", async () => {
     await post(START, startBody());
     const intent = world.db.sessions.get(REQUEST)!.intentId!;

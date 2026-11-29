@@ -5,6 +5,25 @@ All routes: `POST`, `Content-Type: application/json`, `Authorization: Bearer <su
 body ≤ 200 KB. Every non-2xx body is `PaymentsError = {error, code, details?, refunded?}` — `error`
 is always safe to show. 503 `not_configured` = "Online booking is being set up".
 
+## `refunded` on a 409 `CS001` — exact meaning (both routes)
+| `refunded` | Meaning | Tell the customer |
+| --- | --- | --- |
+| `true` | Card was charged; the money has already been sent back | "…we refunded your card." |
+| `false` | Card was charged; the refund is queued and will arrive | "…your payment is being refunded." |
+| absent | Card was **never** charged (any refusal before payment, `CS006`, a $0 checkout) | "…your card was not charged." |
+
+Do not infer it from the route: `start` can answer `true`/`false` (the request was already paid in
+another tab and could not be booked) and `complete` can answer with it absent ($0 checkout).
+A partial refund is never reported as `true`.
+
+## Cards only — required Elements option
+Every PaymentIntent and SetupIntent is created with `allowed_payment_method_types: ["card"]`
+and **without** `automatic_payment_methods` (the two are mutually exclusive; API
+`2026-11-18.endive`; `payment_method_types` is no longer writable). Elements created in
+deferred mode (`mode: "payment" | "setup"`, no client secret) must pass
+**`allowedPaymentMethodTypes: ["card"]`** — not `paymentMethodTypes`, which Stripe.js on this
+version refuses with an integration error.
+
 ## `GET /api/geocode?q=` (changed)
 Each result may now carry `token` (string). Keep the token of the suggestion the customer picked and
 send it as `location_token`. Demo fallback results have no token. Tokens last 30 minutes: on
@@ -56,12 +75,14 @@ call `start`.
 
 ## `POST /api/payments/card`
 - Body `{}` → 200 `{client_secret, intent_type: "setup"}`; confirm with `stripe.confirmSetup`.
+  409 `rejected` ("Card payments are not switched on yet.") when `payments_mode` is not `stripe` or
+  the site is not live — nothing is created in Stripe.
 - Body `{setup_intent: "seti_…"}` (after confirmSetup) → 200 `{card: {brand, last4}}`, or 202 processing,
   409 `payment_incomplete`, 404 if it is not this user's.
 
 ## `POST /api/payments/retry`
 Request `{job_id}` → 200 `{queued: true}`; 404 `not_found`; 409 `rejected` (nothing failed to retry).
-`rejected` also covers a payment whose last charge has an unknown outcome (the owner has to check it
+`rejected` carries the database's own message word for word — the daily retry cap, and a payment whose last charge has an unknown outcome (the owner has to check it
 in Stripe first); show the message as is.
 The outcome arrives on the job row (`balance_status`) and as a notification.
 

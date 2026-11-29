@@ -1,7 +1,7 @@
 import { verifyLocation } from "@/lib/geocode/token";
 import type { CheckoutBooked, CheckoutProcessing, CheckoutStartResponse } from "./contract";
-import { PayError, logPayments } from "./errors";
-import { cancelIntent, fromPaymentIntent, fromSetupIntent, retrieveIntent, type Intent, type StripeApi } from "./stripe";
+import { DbError, PayError, logPayments } from "./errors";
+import { CARD_ONLY, cancelIntent, fromPaymentIntent, fromSetupIntent, retrieveIntent, type Intent, type StripeApi } from "./stripe";
 import { runTasks, type Deps } from "./tasks";
 
 export const RETRY_AFTER_MS = 2500;
@@ -102,10 +102,27 @@ export async function startCheckout(
   // The location is the server's: whatever the browser believes, the signed values are booked.
   const payload = { ...input.booking, p_address: place.label, p_lat: place.lat, p_lng: place.lng, consent: true };
 
-  const prepared = await deps.db.prepareCheckout(userId, input.requestId, payload);
+  let prepared;
+  try {
+    prepared = await deps.db.prepareCheckout(userId, input.requestId, payload);
+  } catch (e) {
+    // CS006 normally means "closed, start over". But a checkout the database knows is PAID is
+    // closed to new attempts for the opposite reason: the money is in and the booking is pending.
+    // Finish that booking; sending the customer off to pay again would charge them twice.
+    if (e instanceof DbError && e.code === "CS006") {
+      const session = await deps.db.checkout(userId, input.requestId);
+      if (session?.status === "paid" && session.intentId) return completeCheckout(deps, input.requestId, session.intentId);
+    }
+    throw e;
+  }
   if (prepared.status === "booked") return { status: 200, body: { job_id: prepared.jobId } };
 
-  if (prepared.supersededIntentId) await cancelIntent(deps.stripe, prepared.supersededIntentId);
+  // An intent replaced because the deposit changed must be dead before a new one is offered. If it
+  // turns out to be paid (another tab), that payment is settled first and this request ends there.
+  if (prepared.supersededIntentId) {
+    const settled = await retire(deps, input.requestId, prepared.supersededIntentId);
+    if (settled) return settled;
+  }
   const existing = prepared.intentId ? await retrieveIntent(deps.stripe, prepared.intentId) : null;
   if (existing && (existing.status === "succeeded" || existing.status === "processing")) {
     // Already paid (lost response, second tab): finish that booking; never take a second payment.
@@ -129,6 +146,13 @@ export async function startCheckout(
   if (existing && PAYABLE.has(existing.status) && existing.kind === prepared.intentType && existing.amount === prepared.depositCents)
     return pending(existing);
 
+  // The stored intent no longer fits (other amount or kind, or cancelled): retire it BEFORE a new
+  // one exists, so there is never a moment with two payable intents for one checkout.
+  if (existing && existing.status !== "canceled") {
+    const settled = await retire(deps, input.requestId, existing.id);
+    if (settled) return settled;
+  }
+
   const customer = await ensureCustomer(deps.stripe, userId, prepared);
   const metadata = { checkout_session: input.requestId, user: userId };
   // One intent per (request, amount). When an earlier intent for this request is dead (cancelled,
@@ -139,7 +163,7 @@ export async function startCheckout(
     prepared.intentType === "setup"
       ? fromSetupIntent(
           await deps.stripe.setupIntents.create(
-            { customer, usage: "off_session", automatic_payment_methods: { enabled: true }, metadata },
+            { customer, usage: "off_session", allowed_payment_method_types: CARD_ONLY, metadata },
             { idempotencyKey },
           ),
         )
@@ -150,15 +174,33 @@ export async function startCheckout(
               currency: "usd",
               customer,
               setup_future_usage: "off_session",
-              automatic_payment_methods: { enabled: true },
+              allowed_payment_method_types: CARD_ONLY,
               metadata,
             },
             { idempotencyKey },
           ),
         );
-  if (existing && existing.id !== intent.id) await cancelIntent(deps.stripe, existing.id);
   await deps.db.attachCheckoutIntent(input.requestId, userId, intent.id, customer);
   return pending(intent);
+}
+
+/**
+ * Makes sure an intent this checkout no longer wants can do no harm. Cancelled → null (carry on).
+ * If Stripe would not cancel it, it is read again: a paid or settling intent goes down the normal
+ * completion path — the database answers `amount_mismatch` for a replaced intent and queues its
+ * full refund in the same transaction — and that outcome (409 CS001 with `refunded`, or 202 while
+ * the bank settles) is the answer to this request. A paid intent is never just left behind, and
+ * a cancel that fails for any other reason is caught later by the webhook.
+ */
+async function retire(deps: Deps, requestId: string, intentId: string) {
+  if (await cancelIntent(deps.stripe, intentId)) return null;
+  const now = await retrieveIntent(deps.stripe, intentId);
+  if (now.status === "canceled") return null;
+  if (now.status === "succeeded" || now.status === "processing") return completeCheckout(deps, requestId, now.id);
+  // Unpaid, and Stripe would not cancel it just now. The database remembers it as replaced: if it
+  // is ever paid, its `payment_intent.succeeded` event goes down the same path and is refunded.
+  logPayments("start: old intent could not be cancelled");
+  return null;
 }
 
 /** POST /api/checkout/complete: the caller's own checkout, looked up by request id. */
@@ -189,16 +231,33 @@ export async function completeCheckout(
 ): Promise<{ status: 200; body: CheckoutBooked } | { status: 202; body: CheckoutProcessing }> {
   const intent = await retrieveIntent(deps.stripe, intentId);
   if (intent.metadata.checkout_session !== requestId) {
+    // Not a refusal the customer can act on, and for a paid intent not something to wave through:
+    // callers treat this as a failure to retry and investigate.
     logPayments("complete: intent does not belong to this checkout");
-    throw new PayError(409, "payment_incomplete", "This payment has not been completed.");
+    throw new PayError(500, "server_error", "Something went wrong. Try again.");
   }
   if (intent.status === "processing") return { status: 202, body: PROCESSING };
   if (intent.status !== "succeeded")
     throw new PayError(409, "payment_incomplete", intent.lastError?.slice(0, 300) || "This payment has not been completed.");
-  // Money that has gone back can never book a clean.
-  if (intent.amountRefunded > 0) throw quoteChanged(true);
+  const charged = intent.kind === "payment" && intent.amountReceived > 0;
+  // Money that has all gone back can never book a clean.
+  if (charged && intent.amountRefunded >= intent.amountReceived) throw quoteChanged("refunded");
 
-  const result = await deps.db.finalizeCheckout(requestId, intent.id, intent.amountReceived, intent.card?.brand ?? null, intent.card?.last4 ?? null);
+  // What Stripe still holds for this intent. Normally the whole deposit; after a partial refund
+  // made by hand it is less, the database sees it is not the deposit, books nothing and queues
+  // the refund of exactly this remainder.
+  const held = Math.max(intent.amountReceived - intent.amountRefunded, 0);
+  const brand = intent.card?.brand ?? null;
+  const last4 = intent.card?.last4 ?? null;
+  try {
+    // First, and on its own, record that Stripe has the money. From here on the database can
+    // finish the job without us: its sweep books or refunds any checkout left `paid`.
+    await deps.db.markCheckoutPaid(requestId, intent.id, held, brand, last4);
+  } catch (e) {
+    // The safety net could not be set; the booking itself must still be tried.
+    logPayments("complete: paid checkout not marked", e instanceof DbError ? e.code : undefined);
+  }
+  const result = await deps.db.finalizeCheckout(requestId, intent.id, held, brand, last4);
   if (result.status === "booked" && result.jobId) {
     if (intent.customer && intent.paymentMethod) {
       try {
@@ -210,21 +269,31 @@ export async function completeCheckout(
     }
     return { status: 200, body: { job_id: result.jobId } };
   }
-  // No booking at the price paid. The database has queued the full refund in the same transaction;
-  // send it now rather than wait for the next scheduled run.
-  let refunded = intent.kind === "setup";
+  // No booking at the price paid.
+  if (!charged) throw quoteChanged("not_charged");
+  // The database has queued the refund in the same transaction; send it now rather than wait for
+  // the next scheduled run, and say "refunded" only if Stripe accepted it just now.
+  let sent = false;
   if (result.refundTaskId) {
     try {
       const { outcomes } = await runTasks(deps, { max: 3, budgetMs: 25_000 });
-      refunded = outcomes.some((o) => o.taskId === result.refundTaskId && o.result === "succeeded");
+      sent = outcomes.some((o) => o.taskId === result.refundTaskId && o.result === "succeeded");
     } catch {
-      refunded = false; // still queued: the scheduled run sends it
+      sent = false; // still queued: the scheduled run sends it
     }
   }
-  throw quoteChanged(refunded, intent.kind === "payment");
+  throw quoteChanged(sent ? "refunded" : "refund_queued");
 }
 
-function quoteChanged(refunded: boolean, charged = true): PayError {
-  const tail = !charged ? "" : refunded ? " Your payment has been refunded in full." : " Your payment is being refunded in full.";
-  return new PayError(409, "CS001", `Your quote changed. Review the updated estimate before confirming.${tail}`, charged ? { refunded } : {});
+/**
+ * 409 CS001. `refunded` in the body means exactly: true — the card was charged and the money has
+ * already been sent back; false — charged, and the refund is queued and will arrive; absent — the
+ * card was never charged (start-stage refusals, and a $0 checkout's SetupIntent).
+ */
+function quoteChanged(money: "refunded" | "refund_queued" | "not_charged"): PayError {
+  const base = "Your quote changed. Review the updated estimate before confirming.";
+  if (money === "not_charged") return new PayError(409, "CS001", `${base} Your card was not charged.`);
+  return money === "refunded"
+    ? new PayError(409, "CS001", `${base} Your payment has been refunded.`, { refunded: true })
+    : new PayError(409, "CS001", `${base} Your payment is being refunded.`, { refunded: false });
 }

@@ -1,5 +1,6 @@
 import { parseStart, startCheckout } from "@/lib/payments/checkout";
 import { customerRoute } from "@/lib/payments/handler";
+import { serverEnv } from "@/lib/server/env";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,7 +15,7 @@ export function POST(request: Request) {
   return customerRoute(
     request,
     "start",
-    ({ deps, userId, body }) => startCheckout(deps, userId, parseStart(body), process.env.GEOCODE_SIGNING_SECRET!.trim()),
+    ({ deps, userId, body }) => startCheckout(deps, userId, parseStart(body), serverEnv("GEOCODE_SIGNING_SECRET") ?? ""),
     ["GEOCODE_SIGNING_SECRET"],
   );
 }

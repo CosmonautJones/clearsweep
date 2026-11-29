@@ -6,6 +6,7 @@ import { cleanQuery, type GeocodeResult } from "@/lib/geocode/types";
 import { signLocation } from "@/lib/geocode/token";
 import { IS_LIVE } from "@/lib/mode";
 import { bearerToken, userIdFor } from "@/lib/server/auth";
+import { serverEnv } from "@/lib/server/env";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ function json(body: { results: GeocodeResult[] } | { error: string }, status = 2
 
 /** Adds the signed location token the checkout needs. Without the signing secret results stay plain. */
 function signed(results: GeocodeResult[]): GeocodeResult[] {
-  const secret = process.env.GEOCODE_SIGNING_SECRET;
+  const secret = serverEnv("GEOCODE_SIGNING_SECRET");
   return secret ? results.map((r) => ({ ...r, token: signLocation(r, secret) })) : results;
 }
 

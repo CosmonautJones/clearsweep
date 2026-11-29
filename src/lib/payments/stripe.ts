@@ -73,11 +73,16 @@ export interface StripeApi {
         currency: string;
         customer: string;
         metadata: Metadata;
-        automatic_payment_methods: { enabled: true; allow_redirects?: "never" };
+        /** Cards only. Mutually exclusive with `automatic_payment_methods` (and friends): never send both. */
+        allowed_payment_method_types: ["card"];
         setup_future_usage?: "off_session";
         payment_method?: string;
         off_session?: true;
         confirm?: true;
+        /** Card-network "credential on file" declaration for a charge on a saved card. */
+        payment_method_options?: { card: { stored_credential_usage: "unscheduled" | "recurring" } };
+        /** Only ever built from the site's own configured origin. */
+        return_url?: string;
       },
       opts?: RequestOpts,
     ): Promise<ApiPaymentIntent>;
@@ -86,7 +91,12 @@ export interface StripeApi {
   };
   setupIntents: {
     create(
-      params: { customer: string; usage: "off_session"; metadata: Metadata; automatic_payment_methods: { enabled: true } },
+      params: {
+        customer: string;
+        usage: "off_session";
+        metadata: Metadata;
+        allowed_payment_method_types: ["card"];
+      },
       opts?: RequestOpts,
     ): Promise<ApiSetupIntent>;
     retrieve(id: string, params?: { expand: string[] }, opts?: RequestOpts): Promise<ApiSetupIntent>;
@@ -196,13 +206,28 @@ export async function retrieveIntent(stripe: StripeApi, id: string): Promise<Int
     : fromPaymentIntent(await stripe.paymentIntents.retrieve(id, { expand: ["payment_method", "latest_charge"] }));
 }
 
-/** Cancels an intent nobody will pay any more. Best effort: an intent that can't be cancelled is left alone. */
-export async function cancelIntent(stripe: StripeApi, id: string): Promise<void> {
+/**
+ * Cards only, said on every intent rather than left to a dashboard setting. On this API version
+ * `payment_method_types` is no longer writable (400 `payment_method_types_no_longer_supported`),
+ * and `allowed_payment_method_types` is MUTUALLY EXCLUSIVE with `automatic_payment_methods`,
+ * `excluded_payment_method_types` and `payment_method_configuration` — so it is sent alone, and
+ * `StripeApi` has no field for the others. The browser's Elements must say the same
+ * (`allowedPaymentMethodTypes: ["card"]`). With cards only there is no redirect-based method, and
+ * an off-session confirmation needs no `return_url`.
+ */
+export const CARD_ONLY: ["card"] = ["card"];
+
+/**
+ * Cancels an intent nobody should pay any more. False when Stripe did not cancel it — it may
+ * already be paid, so the caller must look at it before moving on.
+ */
+export async function cancelIntent(stripe: StripeApi, id: string): Promise<boolean> {
   try {
     if (isSetupIntentId(id)) await stripe.setupIntents.cancel(id);
     else await stripe.paymentIntents.cancel(id);
+    return true;
   } catch {
-    // Already paid, cancelled or gone: whoever reads the intent next sees its real state.
+    return false;
   }
 }
 

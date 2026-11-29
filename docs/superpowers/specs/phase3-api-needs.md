@@ -34,3 +34,32 @@ the routes make lives in `src/lib/payments/db.ts`; names and shapes can be chang
 - Checkout PaymentIntent / SetupIntent: `{checkout_session: <request id>, user: <uuid>}`.
 - Task PaymentIntent: `{task_id: <task id>, job: <job id>, kind: balance|deposit_visit}`; refund: `{task_id}`.
 - "Update card" SetupIntent: `{user: <uuid>, purpose: 'card_update', consent: '1'|'0'}`.
+
+## Asked of the database after the phase 3 review (nothing blocks; each has a safe fallback today)
+1. **Refund amount on `amount_mismatch` / `quote_changed`** must be the `p_amount_cents` the route
+   passed (what Stripe still holds: `amount_received − amount_refunded`), not the session's deposit
+   — otherwise a payment that was partly refunded by hand is over-refunded (Stripe would refuse).
+2. **`pay_record_dispute(p_intent_id text, p_dispute_id text, p_amount_cents int)`** for
+   `charge.dispute.created`. Today: logged (`payments: webhook: dispute opened (pi_…)`), 200.
+3. **`pay_refund_failed(p_refund_id text, p_reason text)`** for `refund.failed` / `refund.updated` /
+   `charge.refund.updated` with `status: failed` — the payment row says `refunded` but the money
+   came back to BrightClean. Today: logged, 200.
+4. **A paid intent the database refuses with a plain error** (`Checkout not found` from
+   `pay_finalize_checkout`): the webhook now answers 500 after `pay_forget_stripe_event`, so Stripe
+   retries for up to 3 days and then stops. A way to settle it for good would be
+   `pay_queue_orphan_refund(p_intent_id text, p_amount_cents int)`.
+5. `clear_stripe_state()`: the checklist calls it as `select private.clear_stripe_state();` —
+   correct the schema there if it lands elsewhere.
+6. Retry cap: `/api/payments/retry` shows any `P0001` message from `pay_queue_balance_retry` word
+   for word (409 `rejected`); only `Not your job` becomes 404.
+
+## After DB commit 5e2197d
+- `pay_mark_checkout_paid` is called (own call, same five values) immediately before every
+  `pay_finalize_checkout` — complete route, start's resume path and webhook. A failing mark is logged
+  and finalize is still tried. Because a `paid` session answers `pay_prepare_checkout` with `CS006`,
+  start checks `pay_checkout` on `CS006` and finishes a `paid` checkout instead of sending the
+  customer to pay again.
+- Confirmed in the migration: both refund branches of `pay_finalize_checkout` call
+  `private.refund_unbooked(s.id, s.customer_id, p_intent_id, p_amount_cents)` — the amount the route
+  passed (what Stripe still holds), not the session deposit. Ask 1 above is satisfied.
+- No `pay_record_dispute` / `pay_refund_failed`: those events stay logged + 200.

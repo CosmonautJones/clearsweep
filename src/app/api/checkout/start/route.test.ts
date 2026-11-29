@@ -123,7 +123,7 @@ describe("POST /api/checkout/start", () => {
       currency: "usd",
       customer: "cus_1",
       setup_future_usage: "off_session",
-      automatic_payment_methods: { enabled: true },
+      allowed_payment_method_types: ["card"],
       metadata: { checkout_session: REQUEST, user: ALEX },
     });
     expect(created.opts).toEqual({ idempotencyKey: `checkout:${REQUEST}:4500` });
@@ -165,7 +165,7 @@ describe("POST /api/checkout/start", () => {
     expect(res.json).toMatchObject({ intent_type: "setup", deposit: 0, deposit_cents: 0, client_secret: expect.stringMatching(/^seti_/) });
     expect(world.stripe.count("paymentIntents.create")).toBe(0);
     const made = world.stripe.last("setupIntents.create")!;
-    expect(made.params).toEqual({ customer: "cus_1", usage: "off_session", automatic_payment_methods: { enabled: true }, metadata: { checkout_session: REQUEST, user: ALEX } });
+    expect(made.params).toEqual({ customer: "cus_1", usage: "off_session", allowed_payment_method_types: ["card"], metadata: { checkout_session: REQUEST, user: ALEX } });
     expect(made.opts).toEqual({ idempotencyKey: `checkout:${REQUEST}:0` });
   });
 
@@ -184,6 +184,75 @@ describe("POST /api/checkout/start", () => {
     const third = await post(POST, startBody());
     expect(world.stripe.intents.size).toBe(3);
     expect(third.json.client_secret).not.toBe(first.json.client_secret);
+  });
+
+  it("settles a replaced intent that was paid in another tab: refund queued and sent, no second intent", async () => {
+    await post(POST, startBody());
+    const first = world.db.sessions.get(REQUEST)!.intentId!;
+    world.stripe.confirm(first); // paid in tab 1
+    world.db.depositCents = 5000; // tab 2: another booking, another deposit
+    const second = await post(POST, startBody({}, { expected_deposit: 50 }));
+    expect(second.status).toBe(409);
+    expect(second.json).toMatchObject({ code: "CS001", refunded: true });
+    expect(world.db.tasks).toHaveLength(1);
+    expect(world.db.tasks[0]).toMatchObject({ kind: "refund", amount_cents: 4500, payment_intent_id: first, status: "done" });
+    expect(world.stripe.made).toHaveLength(1);
+    expect(world.stripe.intents.size).toBe(1); // nothing new to pay
+    expect(world.db.jobs).toHaveLength(0);
+  });
+
+  it("queues the refund of a paid replaced intent even when it cannot be sent right now", async () => {
+    await post(POST, startBody());
+    world.stripe.confirm(world.db.sessions.get(REQUEST)!.intentId!);
+    world.db.depositCents = 5000;
+    world.stripe.failures["refunds.create"] = [stripeError("StripeConnectionError", "", "down")];
+    const second = await post(POST, startBody({}, { expected_deposit: 50 }));
+    expect(second.json).toMatchObject({ code: "CS001", refunded: false });
+    expect(world.db.tasks).toHaveLength(1);
+    expect(world.stripe.intents.size).toBe(1);
+  });
+
+  it("waits (202) rather than offer a second payment while a replaced intent is still settling", async () => {
+    await post(POST, startBody());
+    world.stripe.confirm(world.db.sessions.get(REQUEST)!.intentId!, "processing");
+    world.db.depositCents = 5000;
+    const second = await post(POST, startBody({}, { expected_deposit: 50 }));
+    expect(second.status).toBe(202);
+    expect(world.stripe.intents.size).toBe(1);
+  });
+
+  it("checks an old intent it could not cancel; unpaid, it stays known to the database as replaced", async () => {
+    await post(POST, startBody());
+    const first = world.db.sessions.get(REQUEST)!.intentId!;
+    world.db.depositCents = 5000;
+    world.stripe.failures["paymentIntents.cancel"] = [stripeError("StripeConnectionError", "", "down")];
+    const second = await post(POST, startBody({}, { expected_deposit: 50 }));
+    expect(second.status).toBe(200);
+    // It was looked at after the failed cancel (not assumed dead)…
+    expect(world.stripe.calls.filter((c) => c.op === "paymentIntents.retrieve" && c.params === first)).toHaveLength(1);
+    // …and the database still ties it to this checkout, so a late payment is refunded by the webhook path.
+    expect((await world.db.rpc("pay_payment_by_intent", { p_intent_id: first })).data).toMatchObject({ type: "checkout", superseded: true });
+  });
+
+  it("answers CS006 without `refunded` for a checkout that was closed", async () => {
+    await post(POST, startBody());
+    world.db.sessions.get(REQUEST)!.status = "failed";
+    const res = await post(POST, startBody());
+    expect([res.status, res.json.code]).toEqual([409, "CS006"]);
+    expect(res.json).not.toHaveProperty("refunded");
+  });
+
+  it("accepts a location signed by /api/geocode when the secret was saved with a trailing newline", async () => {
+    vi.stubEnv("GEOCODE_SIGNING_SECRET", `  ${SECRETS.signing}\n`);
+    vi.stubEnv("GEOAPIFY_API_KEY", "geo-key");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ results: [{ formatted: PLACE.label, lat: PLACE.lat, lon: PLACE.lng, result_type: "building", rank: { confidence: 1 } }] })));
+    const { GET } = await import("../../geocode/route");
+    const found = await GET(new Request("http://localhost/api/geocode?q=410%20E%20Cross", { headers: { Authorization: `Bearer good-${ALEX}` } }));
+    const { results } = (await found.json()) as { results: { token: string }[] };
+    const res = await post(POST, startBody({ location_token: results[0].token }));
+    expect(res.status).toBe(200);
+    expect(world.db.last("pay_prepare_checkout")!.p_payload).toMatchObject({ p_address: PLACE.label });
+    vi.unstubAllGlobals();
   });
 
   it("makes a new intent when the stored one was cancelled in Stripe", async () => {
@@ -220,6 +289,7 @@ describe("POST /api/checkout/start", () => {
     world.db.depositCents = 5000; // the customer saw $45
     const changed = await post(POST, startBody());
     expect([changed.status, changed.json.code]).toEqual([409, "CS001"]);
+    expect(changed.json).not.toHaveProperty("refunded"); // nothing was charged at this stage
     expect(world.stripe.calls).toEqual([]);
 
     world.db.depositCents = 4500;

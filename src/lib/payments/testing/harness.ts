@@ -53,6 +53,16 @@ export class FakeStripe implements StripeApi {
 
   private async run<T>(op: string, params: unknown, opts: RequestOpts | undefined, make: () => T): Promise<T> {
     this.calls.push({ op, params: clone(params ?? null), opts });
+    if (op === "paymentIntents.create" || op === "setupIntents.create") {
+      // What the real API (2026-11-18.endive) answers 400 to. A request like this must fail the tests.
+      const sent = (params ?? {}) as Row;
+      if ("payment_method_types" in sent) throw stripeError("StripeInvalidRequestError", "payment_method_types_no_longer_supported", "removed", { statusCode: 400 });
+      const clash = ["automatic_payment_methods", "excluded_payment_method_types", "payment_method_configuration"].find((k) => k in sent);
+      if ("allowed_payment_method_types" in sent && clash) throw stripeError("StripeInvalidRequestError", "parameters_exclusive", "exclusive", { statusCode: 400 });
+      // Without a card-only list, redirect methods are eligible and a server-side confirm needs a return_url.
+      if (sent.confirm && !("allowed_payment_method_types" in sent) && !sent.off_session && !sent.return_url)
+        throw stripeError("StripeInvalidRequestError", "parameter_missing", "return_url", { statusCode: 400 });
+    }
     const queued = this.failures[op]?.shift();
     if (queued) throw queued;
     const key = opts?.idempotencyKey;
@@ -123,7 +133,7 @@ export class FakeStripe implements StripeApi {
     cancel: (id: string, _p?: Row, opts?: RequestOpts) =>
       this.run("paymentIntents.cancel", id, opts, () => {
         const pi = this.intents.get(id);
-        if (!pi || pi.status === "succeeded") throw stripeError("StripeInvalidRequestError", "payment_intent_unexpected_state", "cannot cancel", { statusCode: 400 });
+        if (!pi || pi.status === "succeeded" || pi.status === "processing") throw stripeError("StripeInvalidRequestError", "payment_intent_unexpected_state", "cannot cancel", { statusCode: 400 });
         pi.status = "canceled";
         return pi;
       }),
@@ -241,6 +251,15 @@ export class FakeDb {
   /** What the database would quote for the next prepare/finalize, in cents. */
   totalCents = 18000;
   depositCents = 4500;
+  /** `app_settings`: what `pay_customer` reports. */
+  mode: "simulated" | "stripe" = "stripe";
+  live = true;
+  /** True: `pay_finalize_checkout` fails with an internal error (the database died mid-way). */
+  finalizeBroken = false;
+  /** A user-facing `raise exception` from finalize (e.g. the session vanished). */
+  finalizeRaises: string | null = null;
+  /** What `pay_queue_balance_retry` refuses with, when set. */
+  retryRefusal: string | null = null;
   /** True: the price has moved since the customer paid. */
   priceMoved = false;
   sessions = new Map<string, Session>();
@@ -298,7 +317,7 @@ export class FakeDb {
       const s = this.sessions.get(rid);
       if (s && s.user !== a.p_user) return raise("Checkout not found");
       if (s?.status === "booked") return { data: { status: "booked", job_id: s.jobId }, error: null };
-      if (s?.status === "failed") return raise("This checkout has ended. Start again.", "CS006");
+      if (s?.status === "failed" || s?.status === "paid") return raise("This checkout has ended. Start again.", "CS006");
       if (payload.consent !== true) return raise("Please authorise the card to continue");
       if (Math.round((payload.p_expected_deposit as number) * 100) !== this.depositCents)
         return raise("Your quote changed. Review the updated estimate before confirming.", "CS001");
@@ -346,8 +365,15 @@ export class FakeDb {
       if (!s || s.user !== a.p_user) return { data: null, error: null };
       return { data: { status: s.status, job_id: s.jobId, stripe_payment_intent_id: s.intentId, deposit_cents: s.depositCents }, error: null };
     },
-    pay_finalize_checkout: (a: Row) => {
+    pay_mark_checkout_paid: (a: Row) => {
       const s = this.sessions.get(a.p_request_id as string);
+      if (s && s.intentId === a.p_intent_id && (s.status === "open" || s.status === "expired")) s.status = "paid";
+      return { data: null, error: null };
+    },
+    pay_finalize_checkout: (a: Row) => {
+      if (this.finalizeBroken) return { data: null, error: { code: "XX000", message: `boom ${SECRETS.service}` } };
+      const s = this.sessions.get(a.p_request_id as string);
+      if (this.finalizeRaises) return raise(this.finalizeRaises);
       if (!s) return raise("Checkout not found");
       if (s.status === "booked" && !s.jobId) return raise("Checkout not found"); // its job was deleted
       if (s.status === "booked") return { data: { status: "booked", job_id: s.jobId, refund_task_id: null }, error: null };
@@ -401,7 +427,7 @@ export class FakeDb {
     pay_customer: (a: Row) => ({
       data:
         a.p_user === ALEX || a.p_user === BLAKE
-          ? { user_id: a.p_user, email: "alex@example.com", full_name: "Alex Rivera", stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null }
+          ? { user_id: a.p_user, email: "alex@example.com", full_name: "Alex Rivera", stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null, payments_mode: this.mode, live: this.live }
           : null,
       error: null,
     }),
@@ -411,6 +437,7 @@ export class FakeDb {
     },
     pay_set_card: (a: Row) => (this.cards.set(a.p_user as string, { brand: a.p_brand, last4: a.p_last4, consent: a.p_consent }), { data: null, error: null }),
     pay_queue_balance_retry: (a: Row) => {
+      if (this.retryRefusal) return raise(this.retryRefusal);
       const owner = this.retryable.get(a.p_job_id as string);
       if (owner === undefined) return raise("Nothing to retry");
       if (owner !== a.p_user) return raise("Not your job");

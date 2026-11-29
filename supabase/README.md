@@ -109,7 +109,7 @@ select private.set_payments_mode('simulated');  -- back again
 
 **What is stored.** Never a card number, a client secret or a Stripe key. `payments` rows carry `status` (`pending`, `succeeded`, `failed`, `refunded`, `cancelled`), the PaymentIntent / Refund id, the last failure message and the attempt count; **only `succeeded` rows are money that arrived**, and every total shown to a user must count only those. `profiles` carries the card brand, last four digits and `card_consent_at`. The Stripe customer id is in `private.stripe_customers`, which no API role can read. `checkout_sessions`, `payment_tasks` and `stripe_events` have RLS on, no policies and no grants to `anon` / `authenticated`. Payment rows are readable by the customer and the owner; a cleaner reads them only for simulated jobs, never for card-paid ones. A refund still owed survives the deletion of the job or the customer's account (the task is detached, not deleted).
 
-**Server functions.** The routes use the service-role key and call only `public.pay_*` functions (`pay_prepare_checkout`, `pay_checkout`, `pay_attach_checkout_intent`, `pay_finalize_checkout`, `pay_claim_payment_tasks`, `pay_complete_payment_task`, `pay_queue_balance_retry`, `pay_record_stripe_event`, `pay_forget_stripe_event`, `pay_payment_by_intent`, `pay_mark_intent_result`, `pay_customer`, `pay_set_customer`, `pay_set_card`). They are revoked from `anon` and `authenticated`. The owner's client RPCs are `owner_retry_payment(job)`, `owner_mark_paid_offline(job, note)` and `owner_resolve_unknown_payment(job, charged, stripe_id)`.
+**Server functions.** The routes use the service-role key and call only `public.pay_*` functions (`pay_prepare_checkout`, `pay_checkout`, `pay_attach_checkout_intent`, `pay_mark_checkout_paid`, `pay_finalize_checkout`, `pay_claim_payment_tasks`, `pay_complete_payment_task`, `pay_queue_balance_retry`, `pay_record_stripe_event`, `pay_forget_stripe_event`, `pay_payment_by_intent`, `pay_mark_intent_result`, `pay_customer`, `pay_set_customer`, `pay_set_card`). They are revoked from `anon` and `authenticated`. The owner's client RPCs are `owner_retry_payment(job)`, `owner_mark_paid_offline(job, note)`, `owner_resolve_unknown_payment(job, charged, stripe_id)` and `owner_write_off_payment(task)`. The owner's offline note is stored in `payment_owner_notes`, which only the owner can read.
 
 **Payment tasks.** A balance, a refund or a plan-visit deposit is one row in `payment_tasks`; a unique index allows one live row per job and kind. `/api/payments/run` claims due rows (`for update skip locked`), calls Stripe with the idempotency key the database hands out, and reports the result. A declined charge is retried after 1 day and again 2 days later (day 3), then left `failed` for the owner (**Owner → overview → Unpaid balances**: retry, or mark paid offline). A plan-visit deposit that finally fails cancels that visit. An attempt whose result never came back is re-claimed after 10 minutes with the same idempotency key, so it cannot charge twice — but only for 23 hours, because Stripe may forget the key after 24. After that the task is parked (`failed`, `outcome_unknown`, "Outcome unknown — check Stripe before retrying"), the owner is notified once, and nothing charges it again until the owner has looked in Stripe and either records the charge (`owner_resolve_unknown_payment(job, true, 'pi_…')`), confirms there was none (`…(job, false)`, which starts a new attempt with a new key) or marks it paid offline. A payment that arrives for a checkout that can no longer be booked (price changed, slot passed, wrong amount) is queued for a full refund in the same transaction.
 
@@ -120,6 +120,17 @@ select private.set_payments_config('https://<your-app>/api/payments/run', '<PAYM
 ```
 
 The database then POSTs to that URL (header `x-payments-secret`) whenever a task is queued, and the `clearsweep-payments-flush` cron job repeats it every 5 minutes while anything is due. Passing two `null`s switches the hand-off off. Without the config row or without `pg_net` nothing is sent and nothing fails; tasks simply wait.
+
+**Stuck money is never silent.** The owner gets one notification when a refund fails for good, when a charge's outcome is unknown after 23 hours, when an account is deleted with an unpaid balance, and when a checkout that was paid could not be booked (the 5-minute cron finalizes any session marked `paid` for more than 15 minutes: booked if still valid, otherwise refunded). Deleting an account refunds a paid deposit on a booking that has not started and keeps every refund still owed. Amounts under 50 cents are waived, not charged. In card mode plan visits are priced from the baseline job's address, not the editable profile.
+
+**Going from test keys to live keys.** Test-mode customers, cards and intents do not exist for live keys. Before switching keys, in the SQL Editor:
+
+```sql
+select private.set_payments_mode('simulated');
+select private.clear_stripe_state();                   -- or ('CLEAR TEST DATA') if test payments are on record
+-- deploy the live keys and webhook secret, then
+select private.set_payments_mode('stripe');
+```
 
 **Checks.**
 

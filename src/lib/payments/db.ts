@@ -12,6 +12,12 @@ export interface PaymentsDb {
   attachCheckoutIntent(requestId: string, userId: string, intentId: string, stripeCustomerId: string): Promise<void>;
   /** The user's own checkout, or null when unknown or someone else's. */
   checkout(userId: string, requestId: string): Promise<CheckoutState | null>;
+  /**
+   * Tells the database Stripe has the money, as its own committed call right before finalize: if
+   * finalize then never completes, the database's sweep books or refunds the checkout by itself.
+   * A no-op unless the intent is the session's current one and the session is open or expired.
+   */
+  markCheckoutPaid(requestId: string, intentId: string, amountCents: number, brand: string | null, last4: string | null): Promise<void>;
   finalizeCheckout(requestId: string, intentId: string, amountCents: number, brand: string | null, last4: string | null): Promise<FinalizeResult>;
   claimTasks(limit: number): Promise<PaymentTask[]>;
   completeTask(taskId: string, ok: boolean, reference: string | null, error: string | null, retryable: boolean): Promise<void>;
@@ -67,6 +73,10 @@ export type IntentOwner =
   | { type: "checkout"; requestId: string; status: string; jobId: string | null }
   | { type: "payment"; status: string; taskId: string | null };
 export interface CustomerRow {
+  /** `app_settings.payments_mode`: only `stripe` takes cards. */
+  paymentsMode: string | null;
+  /** `app_settings.live`. */
+  live: boolean;
   stripeCustomerId: string | null;
   email: string | null;
   fullName: string | null;
@@ -143,6 +153,15 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
       if (d === null || d === undefined) return null;
       if (!isRow(d) || typeof d.status !== "string") throw bad(fn);
       return { status: d.status, jobId: str(d.job_id), intentId: str(d.stripe_payment_intent_id) };
+    },
+    async markCheckoutPaid(requestId, intentId, amountCents, brand, last4) {
+      await call("pay_mark_checkout_paid", {
+        p_request_id: requestId,
+        p_intent_id: intentId,
+        p_amount_cents: amountCents,
+        p_card_brand: brand,
+        p_card_last4: last4,
+      });
     },
     async finalizeCheckout(requestId, intentId, amountCents, brand, last4) {
       const fn = "pay_finalize_checkout";
@@ -224,7 +243,13 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
       const d = await call(fn, { p_user: userId });
       if (d === null || d === undefined) return null;
       if (!isRow(d)) throw bad(fn);
-      return { stripeCustomerId: str(d.stripe_customer_id), email: str(d.email, 320), fullName: str(d.full_name, 200) };
+      return {
+        paymentsMode: str(d.payments_mode, 40),
+        live: d.live === true,
+        stripeCustomerId: str(d.stripe_customer_id),
+        email: str(d.email, 320),
+        fullName: str(d.full_name, 200),
+      };
     },
     async setCustomer(userId, stripeCustomerId) {
       const fn = "pay_set_customer";

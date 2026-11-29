@@ -53,11 +53,26 @@ describe("POST /api/payments/run", () => {
       payment_method: paymentMethod,
       off_session: true,
       confirm: true,
-      automatic_payment_methods: { enabled: true, allow_redirects: "never" },
+      allowed_payment_method_types: ["card"],
+      payment_method_options: { card: { stored_credential_usage: "unscheduled" } },
       metadata: { task_id: task.task_id, kind: "balance", job: task.job_id },
     });
     expect(charge.opts).toMatchObject({ idempotencyKey: task.idempotency_key, maxNetworkRetries: 0 });
     expect(task).toMatchObject({ status: "done", result: { ok: true, reference: expect.stringMatching(/^pi_/), error: null } });
+  });
+
+  it("adds a return_url only from the site's own https APP_URL, never from the request", async () => {
+    world.stripe.customerWithCard();
+    const urls: unknown[] = [];
+    for (const [appUrl, header] of [["https://app.brightclean.example/", "https://evil.example"], ["http://insecure.example", ""], ["javascript:alert(1)", ""], ["https://a.example/path?x=1", ""], ["", "https://evil.example"]]) {
+      vi.stubEnv("APP_URL", appUrl);
+      world.db.queue({ kind: "deposit_visit" });
+      await POST(new Request("http://localhost/api/payments/run", { method: "POST", headers: { "x-payments-secret": SECRETS.payments, origin: header, "x-forwarded-host": "evil.example" }, body: JSON.stringify({ return_url: "https://evil.example" }) }));
+      const sent = world.stripe.last("paymentIntents.create")!.params as Record<string, unknown>;
+      urls.push(sent.return_url);
+      expect(sent.payment_method_options).toEqual({ card: { stored_credential_usage: "unscheduled" } });
+    }
+    expect(urls).toEqual(["https://app.brightclean.example/customer", undefined, undefined, undefined, undefined]);
   });
 
   it("records a decline with Stripe's message, for the database to retry on its schedule", async () => {
