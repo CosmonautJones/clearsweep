@@ -335,7 +335,7 @@ export default function JobTrackerPage() {
             <p className="whitespace-nowrap text-xl font-extrabold tabular-nums max-[379px]:text-[17px]">{money(job.deposit_amount)}</p>
           </div>
           <div className="text-right">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">{!completed ? "Balance" : balanceStatus(job) === "due" || balanceStatus(job) === "failed" ? "Balance due" : "Balance paid"}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">{!completed ? "Balance" : balanceStatus(job) !== null && balanceStatus(job) !== "paid" ? "Balance due" : "Balance paid"}</p>
             <p className="whitespace-nowrap text-xl font-extrabold tabular-nums max-[379px]:text-[17px]">{cancelled ? "—" : money(balance)}</p>
           </div>
         </div>

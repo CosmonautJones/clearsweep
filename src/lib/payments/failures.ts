@@ -19,13 +19,32 @@ export interface Failure {
   kind: "error";
   code: FailureCode;
   message: string;
-  /** quote_changed: whether money had moved (and was refunded in full). */
-  refunded?: boolean;
+  /**
+   * quote_changed / session_ended: what happened to the customer's money, from the server's `refunded`
+   * field. `true` = charged and already refunded; `false` = charged, refund queued; absent = never charged.
+   */
+  money?: Money;
+  /** quote_changed: why the booking was refused, when the server gave a reason other than the price. */
+  reason?: string;
   /** earlier_booking: the job the customer already has. */
   jobId?: string;
   /** The request id is finished (any 409 except "not paid yet"): the next attempt needs a new one. */
   spent?: boolean;
 }
+
+export type Money = "not_charged" | "refunded" | "refunding";
+
+/** The contract's `refunded` field: present only when the card was charged. */
+export function moneyOf(refunded: unknown): Money {
+  return refunded === true ? "refunded" : refunded === false ? "refunding" : "not_charged";
+}
+
+/** One sentence about the money, used wherever a checkout ends without a booking. */
+export const MONEY_LINE: Record<Money, string> = {
+  not_charged: "Your card was not charged.",
+  refunded: "Your payment has been refunded in full.",
+  refunding: "Your payment is being refunded in full. Banks usually take 5–10 days to show it.",
+};
 
 export const MESSAGES = {
   network: "We couldn't reach the server. Check your connection and try again.",
@@ -33,14 +52,15 @@ export const MESSAGES = {
   auth: "Your session expired. Sign in again to finish booking.",
   notConfigured: "Online booking is being set up. Please try again soon.",
   unknown: "Something went wrong — try again",
-  quoteNotCharged: "The price changed before we took payment, so your card was not charged.",
-  quoteRefunded: "The price changed while you were paying, so we refunded your card in full.",
+  quoteChanged: "The price changed before your booking was confirmed.",
   outOfArea: "We don't serve this address yet.",
   location: "Choose your address from the suggestions again",
   notPaid: "That payment didn't go through. Your card was not charged.",
   card: "Your card was declined. Try again or use another card.",
-  sessionEnded: "That checkout was closed before any payment was taken. Your card was not charged — pay again to book.",
-  sessionEndedRefunded: "That checkout was closed and your payment is being refunded in full. Pay again to book.",
+  /** CS006 with no word about money. True whether or not an earlier payment under this id was refunded. */
+  sessionEnded: "That checkout has ended and no new payment was taken. Pay again to book.",
+  sessionEndedCharged: "That checkout has ended.",
+  signIn: "Sign in again",
 } as const;
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() && v.length <= 300 ? v.trim() : null);
@@ -49,8 +69,8 @@ const f = (code: FailureCode, message: string, extra: Partial<Failure> = {}): Fa
 export type Stage = "start" | "complete" | "card" | "retry";
 
 /**
- * `status` 0 means the request got no answer. `stage` matters for CS001 without an explicit
- * `refunded`: at `start` nothing has been charged; at `complete` the deposit was taken and refunded.
+ * `status` 0 means the request got no answer. `stage` decides how "no such checkout" reads and
+ * whether a 409 finishes the request id; it never decides what happened to the money.
  */
 export function mapFailure(status: number, body: Partial<PaymentsError> | null | undefined, stage: Stage): Failure {
   const failure = classify(status, body, stage);
@@ -67,8 +87,12 @@ function classify(status: number, body: Partial<PaymentsError> | null | undefine
 
   switch (code) {
     case "CS001": {
-      const refunded = typeof b.refunded === "boolean" ? b.refunded : stage === "complete";
-      return f("quote_changed", refunded ? MESSAGES.quoteRefunded : MESSAGES.quoteNotCharged, { refunded });
+      // Absent `refunded` = never charged, at either stage; `false` = charged and the refund is on its way.
+      const money = moneyOf(b.refunded);
+      // The database's stock sentence means the price moved; anything else is the reason it gave.
+      const reason = said && !/^(your |the )?(quote|price|estimate)\b[^.]*chang/i.test(said) ? said.replace(/\s*Your payment (has been|is being) refunded in full\.?$/i, "") : undefined;
+      const lead = reason ?? MESSAGES.quoteChanged;
+      return f("quote_changed", `${lead} ${MONEY_LINE[money]}`, { money, ...(reason ? { reason } : {}) });
     }
     case "CS004": {
       const jobId = text(b.details) ?? text(b.job_id);
@@ -76,9 +100,10 @@ function classify(status: number, body: Partial<PaymentsError> | null | undefine
     }
     case "CS005":
       return f("out_of_area", MESSAGES.outOfArea);
-    case "CS006":
-      // Not charged, or a refund is on its way: whichever the server says.
-      return b.refunded === true ? f("session_ended", MESSAGES.sessionEndedRefunded, { refunded: true }) : f("session_ended", MESSAGES.sessionEnded, { refunded: false });
+    case "CS006": {
+      const money = moneyOf(b.refunded);
+      return f("session_ended", money === "not_charged" ? MESSAGES.sessionEnded : `${MESSAGES.sessionEndedCharged} ${MONEY_LINE[money]} Pay again to book.`, { money });
+    }
     case "location_invalid":
       return f("location", MESSAGES.location);
     case "payment_incomplete":

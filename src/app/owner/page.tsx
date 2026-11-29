@@ -92,7 +92,7 @@ export default function OwnerOverview() {
         <KpiTile label="Travel fees" icon={Route} value={money(data.travel_fees)} sub="All non-cancelled jobs" />
       </div>
 
-      <UnpaidBalances reported={data.unpaid} />
+      <UnpaidBalances reported={data.unpaid} detached={data.detached} forfeits={data.forfeits} onChanged={reload} />
 
       {/* Clients + reach */}
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">

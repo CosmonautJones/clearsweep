@@ -116,7 +116,7 @@ export interface Job {
   auto_approve_at: string | null;
   /** True for visits created by the recurring-visit scheduler. Absent before the operations migration. */
   auto_generated?: boolean;
-  /** Stripe mode: null | 'due' | 'paid' | 'failed'. Absent before the payments migration. */
+  /** Stripe mode: null | 'due' | 'paid' | 'failed' | 'checking'. Absent before the payments migration. */
   balance_status?: string | null;
   /** How this job is paid: 'simulated' | 'stripe' (recorded at booking). Absent before the payments migration. */
   payments_mode?: string | null;
@@ -193,8 +193,6 @@ export interface Payment {
   /** Why a failed charge failed, in the card network's words. */
   failure_message?: string | null;
   attempts?: number;
-  /** Owner's note on a payment recorded by hand ("Paid offline"). */
-  note?: string | null;
   updated_at?: string;
 }
 
