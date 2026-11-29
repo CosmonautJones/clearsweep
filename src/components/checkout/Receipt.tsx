@@ -8,7 +8,7 @@ import { Button, ErrorNote, Spinner } from "@/components/ui";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg, money } from "@/lib/format";
-import { buildReceipt, isChecking, isNotMoney, isPaidOffline, refundedLabel, statusOf, type ReceiptTone } from "@/lib/payments/receipt";
+import { buildReceipt, isChecking, isNotMoney, isPaidOffline, notesByPayment, refundedLabel, statusOf, type ReceiptTone } from "@/lib/payments/receipt";
 import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
 import { num } from "@/lib/types";
 import type { Payment } from "@/lib/types";
@@ -54,6 +54,10 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
   const [items, setItems] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The owner's own notes on payments recorded by hand. Owner-only by design; nobody else asks.
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const { profile } = useAuth();
+  const isOwner = profile?.role === "owner";
 
   const load = useCallback(async () => {
     if (!jobId) return;
@@ -68,7 +72,12 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
       setItems(((data as Payment[]) ?? []).map((p) => ({ ...p, amount: num(p.amount) })));
     }
     setLoading(false);
-  }, [jobId]);
+    if (isOwner) {
+      // Missing on older databases, refused for anyone else: then there are simply no notes.
+      const res = await supabase().rpc("owner_payment_notes", { p_job_id: jobId }).then((r) => r, () => null);
+      setNotes(res && !res.error ? notesByPayment(res.data) : {});
+    }
+  }, [jobId, isOwner]);
 
   useEffect(() => {
     load();
@@ -86,7 +95,6 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
     [jobId, load],
   );
 
-  const { profile } = useAuth();
   const { rows, totalPaid, footLabel, refundedTotal } = buildReceipt(items);
   // Real payments have states worth naming on every row; simulated ones always just succeed.
   const showStatus = mode === "stripe" || items.some((p) => statusOf(p) !== "succeeded");
@@ -128,6 +136,7 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
                       {new Date(p.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}{" "}
                       {new Date(p.created_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
                     </p>
+                    {isOwner && notes[p.id] && <p className="mt-0.5 break-words text-xs text-ink-2">Your note: “{notes[p.id]}”</p>}
                     {s === "failed" && !isChecking(p) && p.failure_message && <p className="mt-0.5 break-words text-xs text-danger">{p.failure_message}</p>}
                   </div>
                   <div className="shrink-0 text-right">
