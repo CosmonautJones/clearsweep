@@ -33,3 +33,19 @@ export function matchingToken(
   const hit = results.find((r) => r.label.trim() === chosen.address.trim() && near(r.lat, chosen.lat) && near(r.lng, chosen.lng));
   return hit?.token ?? null;
 }
+
+export type TokenLookup = { kind: "token"; token: string } | { kind: "unsigned" } | { kind: "none" };
+
+/**
+ * `unsigned`: the server found this exact address but doesn't sign locations (its signing secret is
+ * missing), so picking again can never help: online booking is still being set up.
+ */
+export function lookupToken(
+  results: { label: string; lat: number; lng: number; token?: string }[],
+  chosen: { address: string; lat: number; lng: number },
+): TokenLookup {
+  const token = matchingToken(results, chosen);
+  if (token) return { kind: "token", token };
+  const same = results.some((r) => r.label.trim() === chosen.address.trim() && near(r.lat, chosen.lat) && near(r.lng, chosen.lng));
+  return same ? { kind: "unsigned" } : { kind: "none" };
+}

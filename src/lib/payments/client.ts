@@ -14,7 +14,7 @@ import {
 } from "./contract";
 import { mapFailure, type Failure, type Stage } from "./failures";
 import { isMissingColumn } from "./mode";
-import { matchingToken } from "./locationToken";
+import { lookupToken, type TokenLookup } from "./locationToken";
 
 interface Answer {
   status: number; // 0 = the request never got an answer
@@ -134,19 +134,19 @@ export async function retryPayment(jobId: string): Promise<{ kind: "queued" } | 
 // ---------- Location ----------
 /**
  * A fresh signed token for an address the customer already chose (tokens last 30 minutes; a booking
- * with photos can take longer). Only an exact match of label and coordinates counts; otherwise null,
- * and the customer picks the address again.
+ * with photos can take longer, and a saved address has none). Only an exact match of label and
+ * coordinates counts; otherwise the customer picks the address again.
  */
-export async function refreshLocationToken(chosen: { address: string; lat: number; lng: number }): Promise<string | null> {
+export async function findLocationToken(chosen: { address: string; lat: number; lng: number }): Promise<TokenLookup> {
   const token = await accessToken();
-  if (!token) return null;
+  if (!token) return { kind: "none" };
   try {
     const res = await fetch(`/api/geocode?q=${encodeURIComponent(chosen.address)}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
-    if (!res.ok) return null;
+    if (!res.ok) return { kind: "none" };
     const body = (await res.json()) as { results?: { label: string; lat: number; lng: number; token?: string }[] };
-    return matchingToken(Array.isArray(body.results) ? body.results : [], chosen);
+    return lookupToken(Array.isArray(body.results) ? body.results : [], chosen);
   } catch {
-    return null;
+    return { kind: "none" };
   }
 }
 

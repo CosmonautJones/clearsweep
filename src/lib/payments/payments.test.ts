@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { IDLE, POLL_DELAYS_MS, canPay, failureState, isBusy, showsForm, stripStripeParams, toCents, transition, type CheckoutEvent, type CheckoutState } from "./checkoutMachine";
-import { MESSAGES, mapFailure } from "./failures";
-import { matchingToken, tokenExpiry, tokenNeedsRefresh } from "./locationToken";
+import { IDLE, MIN_CHARGE_CENTS, POLL_DELAYS_MS, REDIRECT_FAILED, canPay, chargeCents, dropsRequest, failureState, redirectFailed, isBusy, showsForm, stripStripeParams, toCents, transition, type CheckoutEvent, type CheckoutState } from "./checkoutMachine";
+import { MESSAGES, mapFailure, moneyOf } from "./failures";
+import { CARD_NOT_SAVED, cardOutcome, mayRetry, setupReturn } from "./cardFlow";
+import { lookupToken, matchingToken, tokenExpiry, tokenNeedsRefresh } from "./locationToken";
 import { cleanKey, isMissingColumn, isStripeTestKey, resolvePaymentsMode } from "./mode";
-import { balanceStatus, buildReceipt, cardLabel, countedAmount, isStripeMoneyId, owedOnJob, statusLabel, unpaidFromJobs, unpaidFromOverview, unpaidSummary } from "./receipt";
+import { CHECKING_FAILURE_MESSAGE, balanceStatus, detachedFromOverview, forfeitsFromOverview, isNotMoney, buildReceipt, cardLabel, countedAmount, isChecking, isStripeMoneyId, owedNotice, owedOnJob, owedWords, refundedLabel, statusLabel, unpaidFromJobs, unpaidFromOverview, unpaidSummary } from "./receipt";
 import { kindLook, kindTitle } from "@/components/notifications/kinds";
 import type { Payment } from "@/lib/types";
 
@@ -44,20 +45,61 @@ describe("mapFailure", () => {
   it("maps no answer to a network failure", () => {
     expect(mapFailure(0, null, "start")).toMatchObject({ code: "network", message: MESSAGES.network });
   });
-  it("CS001: not charged at start, refunded at complete, explicit flag wins", () => {
-    expect(mapFailure(409, { code: "CS001", error: "Quote changed" }, "start")).toMatchObject({ code: "quote_changed", refunded: false, message: MESSAGES.quoteNotCharged });
-    expect(mapFailure(409, { code: "CS001", error: "Quote changed" }, "complete")).toMatchObject({ code: "quote_changed", refunded: true, message: MESSAGES.quoteRefunded });
-    expect(mapFailure(409, { code: "CS001", refunded: true, error: "x" }, "start")).toMatchObject({ refunded: true, message: MESSAGES.quoteRefunded });
-    expect(mapFailure(409, { code: "CS001", refunded: false, error: "x" }, "complete")).toMatchObject({ refunded: false, message: MESSAGES.quoteNotCharged });
+  // The server sends `refunded` only when the card was charged: true = refunded already,
+  // false = charged and the refund is queued, absent = never charged (checkout.ts quoteChanged()).
+  const STOCK = "Your quote changed. Review the updated estimate before confirming.";
+  it("CS001 `refunded: false` means charged with a refund on its way: never 'not charged'", () => {
+    for (const stage of ["start", "complete"] as const) {
+      const f = mapFailure(409, { code: "CS001", refunded: false, error: `${STOCK} Your payment is being refunded in full.` }, stage);
+      expect(f).toMatchObject({ code: "quote_changed", money: "refunding", spent: true });
+      expect(f.message).toMatch(/is being refunded in full/);
+      expect(f.message).not.toMatch(/not charged/i);
+    }
   });
-  it("CS004 carries the earlier job, CS005 is out of area, CS006 ends the session", () => {
+  it("CS001 `refunded: true` means refunded in full", () => {
+    for (const stage of ["start", "complete"] as const) {
+      const f = mapFailure(409, { code: "CS001", refunded: true, error: `${STOCK} Your payment has been refunded in full.` }, stage);
+      expect(f.money).toBe("refunded");
+      expect(f.message).toMatch(/has been refunded in full/);
+    }
+  });
+  it("CS001 without `refunded` means never charged, at either stage (zero-deposit card setups included)", () => {
+    for (const stage of ["start", "complete"] as const) {
+      const f = mapFailure(409, { code: "CS001", error: STOCK }, stage);
+      expect(f.money).toBe("not_charged");
+      expect(f.message).toMatch(/not charged/);
+      expect(f.message).not.toMatch(/refund/i);
+    }
+  });
+  it("moneyOf reads only real booleans", () => {
+    expect([moneyOf(true), moneyOf(false), moneyOf(undefined), moneyOf(null), moneyOf("true")]).toEqual(["refunded", "refunding", "not_charged", "not_charged", "not_charged"]);
+  });
+  it("a refusal that isn't about the price keeps the server's reason and isn't called a price change", () => {
+    const f = mapFailure(409, { code: "CS001", refunded: false, error: "That arrival window has passed. Your payment is being refunded in full." }, "complete");
+    expect(f.reason).toBe("That arrival window has passed.");
+    expect(f.message).not.toMatch(/price changed/i);
+    expect(f.message).toMatch(/That arrival window has passed\..*being refunded in full/);
+    expect(failureState(f, "complete")).toMatchObject({ phase: "quote_changed", priceChanged: false, money: "refunding" });
+    const price = mapFailure(409, { code: "CS001", error: STOCK }, "start");
+    expect(price.reason).toBeUndefined();
+    expect(failureState(price, "start")).toMatchObject({ priceChanged: true, money: "not_charged" });
+  });
+  it("CS004 carries the earlier job, CS005 is out of area", () => {
     expect(mapFailure(409, { code: "CS004", details: "job-1", error: "x" }, "start")).toMatchObject({ code: "earlier_booking", jobId: "job-1" });
     expect(mapFailure(409, { code: "CS004", error: "Already booked" }, "start")).toMatchObject({ code: "unknown", message: "Already booked" });
     expect(mapFailure(409, { code: "CS005", error: "x" }, "start").code).toBe("out_of_area");
-    expect(mapFailure(409, { code: "CS006", error: "x" }, "start")).toMatchObject({ code: "session_ended", refunded: false, message: MESSAGES.sessionEnded, spent: true });
-    expect(mapFailure(409, { code: "CS006", error: "x", refunded: true }, "complete")).toMatchObject({ code: "session_ended", refunded: true, message: MESSAGES.sessionEndedRefunded });
-    expect(MESSAGES.sessionEnded).toMatch(/not charged/);
-    expect(MESSAGES.sessionEndedRefunded).toMatch(/refunded in full/);
+  });
+  it("CS006 follows the same money rule and never says 'not charged' about a charged card", () => {
+    const none = mapFailure(409, { code: "CS006", error: "This checkout has ended. Start again." }, "start");
+    expect(none).toMatchObject({ code: "session_ended", money: "not_charged", spent: true });
+    expect(none.message).toMatch(/no new payment was taken/);
+    const queued = mapFailure(409, { code: "CS006", error: "x", refunded: false }, "complete");
+    expect(queued.money).toBe("refunding");
+    expect(queued.message).toMatch(/is being refunded in full/);
+    expect(queued.message).not.toMatch(/not charged|no new payment/i);
+    const done = mapFailure(409, { code: "CS006", error: "x", refunded: true }, "complete");
+    expect(done.money).toBe("refunded");
+    expect(done.message).toMatch(/has been refunded in full/);
   });
   it("location, card, auth and configuration codes", () => {
     expect(mapFailure(400, { code: "location_invalid", error: "x" }, "start")).toMatchObject({ code: "location", message: "Choose your address from the suggestions again" });
@@ -139,8 +181,8 @@ describe("checkout state machine", () => {
     expect(transition(after, { type: "recheck" }).phase).toBe("completing");
   });
   it("routes each failure to its screen", () => {
-    expect(failureState({ kind: "error", code: "quote_changed", refunded: true, message: "m" }, "complete")).toEqual({ phase: "quote_changed", refunded: true, message: "m" });
-    expect(failureState({ kind: "error", code: "quote_changed", message: "m" }, "start")).toMatchObject({ phase: "quote_changed", refunded: false });
+    expect(failureState({ kind: "error", code: "quote_changed", money: "refunded", message: "m" }, "complete")).toEqual({ phase: "quote_changed", money: "refunded", message: "m", priceChanged: true });
+    expect(failureState({ kind: "error", code: "quote_changed", message: "m" }, "start")).toMatchObject({ phase: "quote_changed", money: "not_charged" });
     expect(failureState({ kind: "error", code: "out_of_area", message: "m" }, "start").phase).toBe("out_of_area");
     expect(failureState({ kind: "error", code: "location", message: "m" }, "start").phase).toBe("location");
     expect(failureState({ kind: "error", code: "earlier_booking", jobId: "j", message: "m" }, "start")).toEqual({ phase: "earlier", jobId: "j" });
@@ -150,11 +192,35 @@ describe("checkout state machine", () => {
     expect(failureState({ kind: "error", code: "temporary", message: "m" }, "complete").phase).toBe("unconfirmed");
     expect(failureState({ kind: "error", code: "not_configured", message: "m" }, "start").phase).toBe("error");
   });
+  it("an expired session offers a sign-in link before payment and a re-check after it", () => {
+    const auth = mapFailure(401, { code: "unauthorized", error: "x" }, "start");
+    expect(failureState(auth, "start")).toEqual({ phase: "error", message: MESSAGES.auth, signIn: true });
+    expect(failureState(auth, "complete")).toEqual({ phase: "unconfirmed", message: MESSAGES.auth });
+  });
+  it("the paid request id is kept while the booking is unconfirmed, and dropped when the checkout is over", () => {
+    // A 409 the client can't read, after Stripe confirmed: "Check again" must ask about the same id.
+    const rejected = mapFailure(409, { code: "rejected", error: "Something the database refused" }, "complete");
+    expect(rejected.spent).toBe(true);
+    expect(failureState(rejected, "complete").phase).toBe("unconfirmed");
+    expect(dropsRequest(rejected, "complete")).toBe(false);
+    expect(dropsRequest(net, "complete")).toBe(false);
+    expect(dropsRequest(mapFailure(409, { code: "payment_incomplete", error: "x" }, "complete"), "complete")).toBe(false);
+    // Before payment the same refusal ends the checkout: a new id is needed.
+    expect(dropsRequest(mapFailure(409, { code: "rejected", error: "x" }, "start"), "start")).toBe(true);
+    for (const code of ["CS001", "CS005", "CS006"] as const) expect(dropsRequest(mapFailure(409, { code, error: "x" }, "complete"), "complete"), code).toBe(true);
+    expect(dropsRequest(net, "start")).toBe(false);
+  });
+  it("a redirect return that Stripe marks failed is recognised", () => {
+    expect(redirectFailed("payment_intent=pi_1&redirect_status=failed")).toBe(true);
+    expect(redirectFailed("payment_intent=pi_1&redirect_status=succeeded")).toBe(false);
+    expect(redirectFailed("type=one_time")).toBe(false);
+    expect(REDIRECT_FAILED).toMatch(/not charged/);
+  });
   it("a booking is never undone by a late failure, and reset waits for work in flight", () => {
     const booked: CheckoutState = { phase: "booked", jobId: "j" };
     expect(transition(booked, { type: "fail", failure: net, stage: "complete" })).toBe(booked);
     expect(transition({ phase: "confirming" }, { type: "reset" }).phase).toBe("confirming");
-    expect(transition({ phase: "quote_changed", refunded: false, message: "" }, { type: "reset" })).toEqual(IDLE);
+    expect(transition({ phase: "quote_changed", money: "not_charged", message: "", priceChanged: true }, { type: "reset" })).toEqual(IDLE);
     expect(transition(IDLE, { type: "fail", failure: net, stage: "start" })).toBe(IDLE);
   });
   it("money and return-URL helpers", () => {
@@ -296,7 +362,9 @@ describe("balances and cards", () => {
     expect(unpaidSummary(parked).unknown).toBe(1);
     expect(isStripeMoneyId("pi_3QabcDEF123")).toBe(true);
     expect(isStripeMoneyId(" re_1Nabc123 ")).toBe(true);
-    for (const bad of ["", "pi_", "ch_123456", "4242", "pi 123456"]) expect(isStripeMoneyId(bad)).toBe(false);
+    // Same pattern as the SQL in owner_resolve_unknown_payment: ^(pi|re|pyr)_[A-Za-z0-9_]+$
+    for (const ok of ["pi_1", "pyr_1Nabc", "pi_3Q_secret_like", "re_a"]) expect(isStripeMoneyId(ok), ok).toBe(true);
+    for (const bad of ["", "pi_", "ch_123456", "4242", "pi 123456", "pi_abc-def", "seti_123"]) expect(isStripeMoneyId(bad), bad).toBe(false);
   });
   it("falls back to the jobs' own columns", () => {
     const list = unpaidFromJobs([job({ id: "a", balance_status: "due" }), job({ id: "b", balance_status: "paid" }), job({ id: "c", balance_status: "failed" })]);
@@ -323,5 +391,118 @@ describe("payment notifications", () => {
     expect(kindLook("payment_failed").tone).toBe("bad");
     expect(kindTitle("payment_failed", "Card declined for your clean")).toBe("Card declined for your clean");
     expect(kindTitle("mystery", null)).toBe("Update");
+  });
+});
+
+describe("unknown outcome, as the customer sees it", () => {
+  const owed = { kind: "balance", status: "failed", amount: 122.4 } as const;
+  it("a failed row with the database's marker reads Checking, not Failed", () => {
+    const row = { kind: "balance" as const, amount: 122.4, status: "failed" as const, failure_message: CHECKING_FAILURE_MESSAGE };
+    expect(isChecking(row)).toBe(true);
+    expect(statusLabel(row)).toEqual({ text: "Checking", tone: "warn" });
+    expect(isChecking({ ...row, failure_message: "Your card was declined." })).toBe(false);
+    expect(isChecking({ ...row, status: "succeeded" })).toBe(false);
+    const r = buildReceipt([{ kind: "deposit" as const, amount: 122.4, status: "succeeded" as const }, row]);
+    expect(r.totalPaid).toBe(122.4);
+    expect(r.footLabel).toBe("Paid so far · checking the balance");
+  });
+  it("shows 'checking' with no retry, a decline with one, and 'charging' only when a retry was really queued", () => {
+    const base = { cancelled: false, owed, checking: false, retryQueued: false };
+    expect(owedNotice({ ...base, checking: true })).toBe("checking");
+    expect(owedNotice({ ...base, checking: true, retryQueued: true })).toBe("checking");
+    expect(owedNotice(base)).toBe("failed");
+    expect(owedNotice({ ...base, retryQueued: true })).toBe("charging");
+    expect(owedNotice({ ...base, owed: { ...owed, status: "due" } })).toBe("charging");
+    expect(owedNotice({ ...base, owed: null })).toBe("none");
+    expect(owedNotice({ ...base, cancelled: true })).toBe("none");
+  });
+  it("a plan visit's failed deposit is owed too, in its own words", () => {
+    const job = { estimated_price: 180, deposit_amount: 45, deposit_status: "failed", balance_status: null } as never;
+    const o = owedOnJob(job)!;
+    expect(o).toEqual({ kind: "deposit", status: "failed", amount: 45 });
+    expect(owedNotice({ cancelled: false, owed: o, checking: false, retryQueued: false })).toBe("failed");
+    expect(owedWords("deposit")).toBe("deposit for this visit");
+    expect(owedWords("balance")).toBe("balance");
+  });
+  it("names whose card a refund went back to", () => {
+    expect(refundedLabel("owner")).toBe("Refunded to the customer's card");
+    expect(refundedLabel("customer")).toBe("Refunded to your card");
+  });
+});
+
+describe("update card", () => {
+  const refused = mapFailure(409, { code: "payment_incomplete", error: "x" }, "card");
+  it("claims a saved card only when the server stored it", () => {
+    expect(cardOutcome({ kind: "saved", card: { brand: "visa", last4: "4242" } })).toEqual({ state: "saved", card: { brand: "visa", last4: "4242" } });
+    expect(cardOutcome({ kind: "processing" })).toEqual({ state: "confirming" });
+    expect(cardOutcome(null)).toEqual({ state: "confirming" });
+    expect(cardOutcome(mapFailure(0, null, "card"))).toEqual({ state: "confirming" });
+    expect(cardOutcome(refused)).toEqual({ state: "failed", message: CARD_NOT_SAVED });
+    expect(cardOutcome(mapFailure(409, { code: "rejected", error: "That card can't be used here." }, "card"))).toEqual({ state: "failed", message: "That card can't be used here." });
+  });
+  it("retries the charge only on a card the server has", () => {
+    expect(mayRetry(cardOutcome({ kind: "saved", card: null }))).toBe(true);
+    expect(mayRetry(cardOutcome({ kind: "processing" }))).toBe(false);
+    expect(mayRetry(cardOutcome(refused))).toBe(false);
+  });
+  it("reads a redirect return", () => {
+    expect(setupReturn("setup_intent=seti_1Abc&setup_intent_client_secret=s&redirect_status=succeeded")).toEqual({ intentId: "seti_1Abc", failed: false });
+    expect(setupReturn("setup_intent=seti_1Abc&redirect_status=failed")).toEqual({ intentId: "seti_1Abc", failed: true });
+    expect(setupReturn("payment_intent=pi_1&redirect_status=succeeded")).toBeNull();
+    expect(setupReturn("setup_intent=<script>")).toBeNull();
+  });
+});
+
+describe("address signing", () => {
+  const chosen = { address: "1020 Packard St, Ann Arbor, MI", lat: 42.26, lng: -83.73 };
+  it("tells a server that doesn't sign apart from an address that no longer matches", () => {
+    expect(lookupToken([{ label: chosen.address, lat: 42.26, lng: -83.73, token: "t" }], chosen)).toEqual({ kind: "token", token: "t" });
+    expect(lookupToken([{ label: chosen.address, lat: 42.26, lng: -83.73 }], chosen)).toEqual({ kind: "unsigned" });
+    expect(lookupToken([{ label: "Somewhere else", lat: 1, lng: 2, token: "t" }], chosen)).toEqual({ kind: "none" });
+    expect(lookupToken([], chosen)).toEqual({ kind: "none" });
+  });
+});
+
+describe("database fix round (deviations 19-23)", () => {
+  it("an amount under 50 cents is waived: nothing is charged and the guard expects 0 cents", () => {
+    expect(MIN_CHARGE_CENTS).toBe(50);
+    expect(chargeCents(0.4)).toBe(0);
+    expect(chargeCents(0.49)).toBe(0);
+    expect(chargeCents(0.5)).toBe(50);
+    expect(chargeCents(122.4)).toBe(12240);
+    expect(chargeCents(0)).toBe(0);
+    expect(chargeCents(-5)).toBe(0);
+  });
+  it("'checking' on the job is the unknown outcome: no decline wording, no retry", () => {
+    const job = { estimated_price: 244.8, deposit_amount: 122.4, balance_status: "checking" } as never;
+    expect(balanceStatus(job)).toBe("checking");
+    const owed = owedOnJob(job)!;
+    expect(owed).toEqual({ kind: "balance", status: "checking", amount: 122.4 });
+    expect(owedNotice({ cancelled: false, owed, checking: false, retryQueued: false })).toBe("checking");
+    expect(owedNotice({ cancelled: false, owed, checking: false, retryQueued: true })).toBe("checking");
+    expect(owedOnJob({ estimated_price: 180, deposit_amount: 45, deposit_status: "checking" } as never)).toMatchObject({ kind: "deposit", status: "checking" });
+  });
+  it("the owner's lists read 'checking' as an unknown outcome too", () => {
+    const list = unpaidFromOverview([{ job_id: "a", customer_id: "c", kind: "balance", amount: 10, status: "checking" }])!;
+    expect(list[0]).toMatchObject({ status: "failed", outcomeUnknown: true });
+    expect(unpaidFromJobs([{ id: "a", customer_id: "c", estimated_price: 20, deposit_amount: 10, balance_status: "checking" } as never])[0]).toMatchObject({ outcomeUnknown: true, status: "failed" });
+  });
+  it("normalises balances of deleted accounts and uncollected fees", () => {
+    expect(detachedFromOverview(undefined)).toEqual([]);
+    expect(detachedFromOverview([{ task_id: "t1", kind: "balance", amount: "90.00", status: "failed", outcome_unknown: false, last_error: "Card declined", created_at: "2026-11-20T00:00:00Z" }, { task_id: "t2", kind: "deposit_visit", amount: 45, status: "checking" }, { nope: 1 }])).toEqual([
+      { taskId: "t1", kind: "balance", amount: 90, outcomeUnknown: false, lastError: "Card declined", createdAt: "2026-11-20T00:00:00Z" },
+      { taskId: "t2", kind: "deposit", amount: 45, outcomeUnknown: true, lastError: null, createdAt: null },
+    ]);
+    expect(forfeitsFromOverview([{ job_id: "j", customer_id: "c", amount: "45", cancelled_at: "2026-11-21T00:00:00Z", cancel_reason: " Customer no-show " }, {}])).toEqual([
+      { jobId: "j", customerId: "c", amount: 45, cancelledAt: "2026-11-21T00:00:00Z", reason: "Customer no-show" },
+    ]);
+  });
+  it("waived and never-collected rows are not money and not failures", () => {
+    const waived = { kind: "deposit" as const, amount: 0.4, status: "cancelled" as const, method_label: "Waived (under $0.50)" };
+    const fee = { kind: "forfeit" as const, amount: 45, status: "cancelled" as const, method_label: "Not collected" };
+    expect(isNotMoney(waived) && isNotMoney(fee)).toBe(true);
+    expect(isNotMoney({ status: "cancelled", method_label: "Visa •••• 4242" })).toBe(false);
+    expect(statusLabel(waived).text).toBe("Not charged");
+    expect(buildReceipt([waived, fee]).totalPaid).toBe(0);
   });
 });

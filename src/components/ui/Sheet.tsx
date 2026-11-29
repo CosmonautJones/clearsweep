@@ -27,6 +27,25 @@ export function Sheet({ open, onClose, title, children, footer, tall, modal = tr
     else dialog.show();
     return () => dialog.close();
   }, [open, modal]);
+  // A non-modal dialog doesn't make the page behind it inert, so do that by hand: everything on <body>
+  // except this sheet and Stripe's own frames (its 3-D Secure challenge is added to <body> later and
+  // must stay usable; anything added after this runs is left alone).
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!open || modal || !dialog) return;
+    const held = [...document.body.children].filter(
+      (el) =>
+        el !== dialog &&
+        !el.contains(dialog) &&
+        !["IFRAME", "SCRIPT", "STYLE", "LINK"].includes(el.tagName) &&
+        !el.querySelector("iframe") &&
+        !el.hasAttribute("inert"),
+    );
+    for (const el of held) el.setAttribute("inert", "");
+    return () => {
+      for (const el of held) el.removeAttribute("inert");
+    };
+  }, [open, modal]);
   // A non-modal dialog gets no `cancel` event from Escape.
   const close = useRef(onClose);
   close.current = onClose;

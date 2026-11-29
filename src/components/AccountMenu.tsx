@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { CheckCircle2, CreditCard, KeyRound, LogOut, UserRound } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { TextField } from "@/components/auth/AuthUI";
@@ -16,6 +16,9 @@ import { formatPhone, initialsOf, nameError, normalizePhone, phoneError, rpcErro
 import { errMsg } from "@/lib/format";
 import { APP_VERSION } from "@/lib/version";
 import { LazyCardSheet } from "@/components/checkout/lazy";
+import { saveCard } from "@/lib/payments/client";
+import { CARD_NOT_SAVED, cardOutcome, setupReturn } from "@/lib/payments/cardFlow";
+import { STRIPE_RETURN_PARAMS } from "@/lib/payments/checkoutMachine";
 import { cardLabel } from "@/lib/payments/receipt";
 import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
 import type { Role } from "@/lib/types";
@@ -39,6 +42,37 @@ export function AccountMenu() {
   // Absent before the payments migration, and for anyone who has never paid by card.
   const card = cardLabel(profile?.card_brand, profile?.card_last4);
   const canAddCard = payMode === "stripe" && profile?.role === "customer";
+
+  // Back from a bank page after "Update card" (redirect-based confirmation): say how it ended.
+  const pathname = usePathname();
+  const [cardNotice, setCardNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    // The booking wizard reads its own return parameters.
+    if (pathname.startsWith("/customer/book")) return;
+    const back = setupReturn(window.location.search);
+    if (!back) return;
+    const url = new URL(window.location.href);
+    for (const k of STRIPE_RETURN_PARAMS) url.searchParams.delete(k);
+    window.history.replaceState(window.history.state, "", url);
+    let alive = true;
+    const show = (ok: boolean, text: string) => {
+      if (!alive) return;
+      setCardNotice({ ok, text });
+      setOpen(true);
+    };
+    if (back.failed) return show(false, `Your bank didn't approve that card. ${CARD_NOT_SAVED}`);
+    void saveCard(back.intentId).then((answer) => {
+      const o = cardOutcome(answer);
+      if (o.state === "failed") return show(false, o.message);
+      void refreshProfile();
+      show(true, o.state === "saved" ? "Your new card is saved." : "Your bank is still confirming your new card. It will show here once that's done.");
+    });
+    return () => {
+      alive = false;
+    };
+    // Once per page load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const storedName = profile?.full_name ?? "";
   const storedPhone = profile?.phone ?? "";
@@ -163,7 +197,7 @@ export function AccountMenu() {
             </Button>
           </form>
 
-          {(card || canAddCard) && (
+          {(card || canAddCard || cardNotice) && (
             <section aria-label="Card on file" className="space-y-3 rounded-2xl border border-line p-4">
               <div className="flex items-center gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-2">
@@ -176,6 +210,14 @@ export function AccountMenu() {
                   </p>
                 </div>
               </div>
+              {cardNotice &&
+                (cardNotice.ok ? (
+                  <p role="status" className="flex items-start gap-1.5 text-sm font-semibold text-emerald-700">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> {cardNotice.text}
+                  </p>
+                ) : (
+                  <ErrorNote>{cardNotice.text}</ErrorNote>
+                ))}
               {payMode === "stripe" && (
                 <Button
                   variant="secondary"
@@ -183,6 +225,7 @@ export function AccountMenu() {
                   onClick={() => {
                     // The card form can't sit above this (modal) sheet: Stripe's bank check opens on the page itself.
                     setOpen(false);
+                    setCardNotice(null);
                     setCardOpen(true);
                   }}
                 >

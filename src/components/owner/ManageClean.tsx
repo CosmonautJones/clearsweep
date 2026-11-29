@@ -36,7 +36,9 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
   const owed = owedOnJob(job);
   const owedWhat = owed?.kind === "deposit" ? "deposit" : "balance";
   // A failed charge whose result never came back must be checked in Stripe, not retried blind.
-  const unknown = useOutcomeUnknown(job.id, owed?.status === "failed", noteVersion);
+  // The job row says so itself (`checking`); on a database without that value, the overview does.
+  const looked = useOutcomeUnknown(job.id, owed?.status === "failed", noteVersion);
+  const unknown = owed?.status === "checking" ? true : looked;
   const crewFirst = person(crew) || "The cleaner";
   const customerName = person(customer) || "The customer";
 

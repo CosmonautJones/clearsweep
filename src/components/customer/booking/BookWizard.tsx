@@ -8,9 +8,10 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, Card, ErrorNote, PageLoader } from "@/components/ui";
 import { SimulatedCheckout, type CheckoutLine } from "@/components/checkout/SimulatedCheckout";
 import { LazyStripeCheckout } from "@/components/checkout/lazy";
-import { completeCheckout, refreshLocationToken } from "@/lib/payments/client";
+import { completeCheckout, findLocationToken } from "@/lib/payments/client";
+import { MESSAGES } from "@/lib/payments/failures";
 import type { CheckoutBooking } from "@/lib/payments/contract";
-import { POLL_DELAYS_MS, stripStripeParams } from "@/lib/payments/checkoutMachine";
+import { POLL_DELAYS_MS, REDIRECT_FAILED, chargeCents, dropsRequest, redirectFailed, stripStripeParams } from "@/lib/payments/checkoutMachine";
 import { tokenExpiry, tokenNeedsRefresh } from "@/lib/payments/locationToken";
 import { BEING_SET_UP, PICK_ADDRESS_AGAIN } from "@/lib/payments/mode";
 import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
@@ -83,6 +84,8 @@ export function BookWizard() {
   const [recovering, setRecovering] = useState(!!stored?.request);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  // Stripe sent the customer back from a bank page saying the payment was refused.
+  const [cameBackFailed] = useState(() => redirectFailed(params.toString()));
   // Stripe mode: the bank is still settling a payment made before this page loaded.
   const [recoveryWait, setRecoveryWait] = useState<null | "processing" | "pending">(null);
   const [earlierBooking, setEarlierBooking] = useState<string | null>(null);
@@ -199,12 +202,17 @@ export function BookWizard() {
           leaving.current = true;
           saveDraft(draftKey, null);
           setEarlierBooking(r.jobId);
-        } else if (r.spent || r.code === "quote_changed" || r.code === "session_ended") {
+        } else if (dropsRequest(r, "complete")) {
           // That request id is finished: the next payment starts a new one. Say what happened to the money.
           checkoutKey.current = null;
           setError(r.message);
+        } else if (r.code !== "not_paid") {
+          // A refusal we can't read, about a payment that may exist: never invite a second one.
+          throw new Error(r.message);
+        } else if (cameBackFailed) {
+          setError(REDIRECT_FAILED);
         }
-        // Anything else (not paid yet, unknown checkout): carry on; paying reuses the same request id.
+        // Not paid (or no such checkout): carry on; paying reuses the same request id.
         setRecoveryWait(null);
         setRecovering(false);
       } catch (error) {
@@ -213,7 +221,7 @@ export function BookWizard() {
     };
     void recover();
     return () => { alive = false; };
-  }, [draftKey, router, stored, session?.user.id, recoveryAttempt, payMode]);
+  }, [draftKey, router, stored, session?.user.id, recoveryAttempt, payMode, cameBackFailed]);
 
   // Back from a Stripe redirect: drop its parameters once the draft has been found under the clean key.
   useEffect(() => {
@@ -308,22 +316,52 @@ export function BookWizard() {
   const outOfArea = quote?.serviceable === false ? outOfAreaMessage(quote.max_service_miles) : null;
   // Real payments: the server takes the address from its own signed token, so one must be on hand.
   const needsToken = payMode === "stripe";
+  // The server answered for this exact address without a signature: its signing isn't set up, so
+  // picking again can never help. Say "being set up" instead of asking forever.
+  const [signingOff, setSigningOff] = useState(false);
+  // An address that came without a token (the one on file, an older draft) is signed once, quietly.
+  const [signing, setSigning] = useState(false);
+  const signTried = useRef<string | null>(null);
+  const lat = coords?.[0];
+  const lng = coords?.[1];
+  useEffect(() => {
+    if (!needsToken || lat == null || lng == null || home.location_token) return;
+    const key = `${addr}|${lat}|${lng}`;
+    if (signTried.current === key) return;
+    signTried.current = key;
+    let alive = true;
+    setSigning(true);
+    void findLocationToken({ address: addr, lat, lng }).then((found) => {
+      if (!alive) return;
+      setSigning(false);
+      setSigningOff(found.kind === "unsigned");
+      // Only if the address is still the one we asked about.
+      if (found.kind === "token") setHome((h) => (h.address.trim() === addr && !h.location_token ? { ...h, lat, lng, location_token: found.token } : h));
+    });
+    return () => {
+      alive = false;
+      setSigning(false);
+    };
+  }, [needsToken, addr, lat, lng, home.location_token]);
   const tokenMissing = needsToken && !!coords && !home.location_token;
+  const bookingOff = payMode === "unavailable" || (needsToken && signingOff && tokenMissing);
   const ok: Record<StepId, boolean> = {
     home: !!coords && !outOfArea && !tokenMissing,
     plan: !outOfArea,
     rooms: rooms.length > 0 && missingPhotos === 0 && !unnamed && !outOfArea,
     time: timeOk && !!quote && !quoteLoading && !quoteError && !outOfArea,
   };
+  // With real cards an amount under Stripe's minimum is waived, so it is never promised as due.
+  const dueToday = !quote ? 0 : payMode === "stripe" ? chargeCents(quote.deposit) / 100 : quote.deposit;
   const hint =
     step === "home" && !coords
       ? IS_DEMO || !addr
         ? "Enter the address to clean"
         : "Choose your address from the suggestions"
-      : tokenMissing
-        ? PICK_ADDRESS_AGAIN
-      : payMode === "unavailable" && step === "time"
+      : bookingOff && (step === "time" || signingOff)
         ? BEING_SET_UP
+      : tokenMissing
+        ? signing ? "Checking your address…" : PICK_ADDRESS_AGAIN
       : outOfArea
         ? outOfArea
       : step === "rooms" && rooms.length === 0
@@ -337,7 +375,7 @@ export function BookWizard() {
               : quoteError
                 ? quoteError
                 : quote
-                  ? `Est. total ${money(quote.total)}${quote.deposit > 0 ? ` · ${money(quote.deposit)} due today` : ""}`
+                  ? `Est. total ${money(quote.total)}${dueToday > 0 ? ` · ${money(dueToday)} due today` : ""}`
                   : null;
 
   const go = (i: number) => {
@@ -461,10 +499,10 @@ export function BookWizard() {
   const getLocationToken = async (): Promise<string | null> => {
     const current = home.location_token ?? null;
     if (!tokenNeedsRefresh(current)) return current;
-    const fresh = coords ? await refreshLocationToken({ address: addr, lat: coords[0], lng: coords[1] }) : null;
-    if (fresh) {
-      setHome((h) => ({ ...h, location_token: fresh }));
-      return fresh;
+    const found = coords ? await findLocationToken({ address: addr, lat: coords[0], lng: coords[1] }) : null;
+    if (found?.kind === "token") {
+      setHome((h) => ({ ...h, location_token: found.token }));
+      return found.token;
     }
     const exp = tokenExpiry(current);
     return current && (exp == null || exp > Date.now()) ? current : null;
@@ -502,6 +540,11 @@ export function BookWizard() {
         <h1 className="text-xl font-bold">Check your last booking</h1>
         <p>We couldn’t verify whether checkout finished.</p>
         <ErrorNote>{recoveryError}</ErrorNote>
+        {recoveryError === MESSAGES.auth && (
+          <Link href="/login" className="flex h-11 w-full items-center justify-center rounded-full bg-surface-2 text-[15px] font-semibold text-ink hover:bg-line">
+            {MESSAGES.signIn}
+          </Link>
+        )}
         <Button onClick={() => { setRecoveryError(null); setRecoveryAttempt(n => n + 1); }}>Check again</Button>
       </Card>
     );
@@ -586,7 +629,7 @@ export function BookWizard() {
         }}
       />
 
-      {payMode === "unavailable" && (
+      {bookingOff && (
         <div className="mb-4">
           <Notice>
             <span className="flex items-start gap-1.5">
@@ -616,13 +659,18 @@ export function BookWizard() {
           onBookingType={chooseType}
           typeBlurb={typeBlurb}
           home={home}
-          onHome={(patch) => setHome((h) => ({ ...h, ...patch }))}
+          onHome={(patch) => {
+            // A suggestion picked without a signature means the server isn't signing locations yet.
+            if ("location_token" in patch && patch.lat != null) setSigningOff(needsToken && !patch.location_token);
+            setHome((h) => ({ ...h, ...patch }));
+          }}
           tier={tier}
           onTier={setTier}
           entryNotes={entryNotes}
           onEntryNotes={setEntryNotes}
           outOfArea={outOfArea}
-          needsToken={needsToken}
+          // When the server isn't signing addresses, picking again can't help: don't ask for it.
+          needsToken={needsToken && !signingOff}
         />
       )}
       {step === "plan" && <PlanStep plans={plans} error={plansError} plan={plan} onPlan={setPlan} />}
@@ -663,8 +711,8 @@ export function BookWizard() {
             Continue <ArrowRight className="h-4 w-4" />
           </Button>
         ) : (
-          <Button size="lg" full disabled={!ok.home || !ok.rooms || !ok.time || payMode === "unavailable"} onClick={() => setCheckoutOpen(true)}>
-            {quote && quote.deposit > 0 ? `Continue · ${money(quote.deposit)} due today` : "Continue to confirm"}
+          <Button size="lg" full disabled={!ok.home || !ok.rooms || !ok.time || bookingOff} onClick={() => setCheckoutOpen(true)}>
+            {dueToday > 0 ? `Continue · ${money(dueToday)} due today` : "Continue to confirm"}
           </Button>
         )}
       </ActionBar>

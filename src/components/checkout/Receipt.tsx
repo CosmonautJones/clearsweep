@@ -8,7 +8,7 @@ import { Button, ErrorNote, Spinner } from "@/components/ui";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg, money } from "@/lib/format";
-import { buildReceipt, isPaidOffline, statusOf, type ReceiptTone } from "@/lib/payments/receipt";
+import { buildReceipt, isChecking, isNotMoney, isPaidOffline, refundedLabel, statusOf, type ReceiptTone } from "@/lib/payments/receipt";
 import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
 import { num } from "@/lib/types";
 import type { Payment } from "@/lib/types";
@@ -41,6 +41,8 @@ const TONE: Record<ReceiptTone, string> = {
 
 function kindLabel(p: Payment): string {
   if (isPaidOffline(p)) return "Balance paid offline";
+  // Amounts too small to charge, and cancellation fees that were never taken: the database names them.
+  if (isNotMoney(p) && p.method_label) return p.method_label;
   // A refund that hasn't landed yet isn't "refunded".
   if (p.kind === "refund" && statusOf(p) !== "refunded" && statusOf(p) !== "succeeded") return "Deposit refund";
   return KIND_LABEL[p.kind] ?? p.kind;
@@ -122,18 +124,18 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
                       {kindLabel(p)}
                     </span>
                     <p className="mt-0.5 truncate text-xs text-ink-3">
-                      {p.method_label ? `${p.method_label} · ` : ""}
+                      {p.method_label && !isNotMoney(p) ? `${p.method_label} · ` : ""}
                       {new Date(p.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}{" "}
                       {new Date(p.created_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
                     </p>
-                    {s === "failed" && p.failure_message && <p className="mt-0.5 break-words text-xs text-danger">{p.failure_message}</p>}
+                    {s === "failed" && !isChecking(p) && p.failure_message && <p className="mt-0.5 break-words text-xs text-danger">{p.failure_message}</p>}
                   </div>
                   <div className="shrink-0 text-right">
                     <p
                       className={clsx(
                         "font-semibold tabular-nums",
                         (counted === 0 || !live) && "text-ink-3",
-                        s === "failed" || s === "cancelled" ? "line-through" : p.amount < 0 && live && "text-emerald-700",
+                        (s === "failed" && !isChecking(p)) || (s === "cancelled" && !isNotMoney(p)) ? "line-through" : p.amount < 0 && live && "text-emerald-700",
                         s === "refunded" && "text-emerald-700!",
                       )}
                     >
@@ -156,7 +158,7 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
             </div>
             {refundedTotal > 0 && (
               <div className="mt-1 flex items-center justify-between gap-3 text-emerald-700">
-                <span className="min-w-0 text-sm font-bold">Refunded to your card</span>
+                <span className="min-w-0 text-sm font-bold">{refundedLabel(profile?.role)}</span>
                 <span className="shrink-0 text-lg font-extrabold tabular-nums">−{money(refundedTotal)}</span>
               </div>
             )}

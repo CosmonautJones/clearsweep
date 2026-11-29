@@ -11,23 +11,24 @@ import { Sheet } from "@/components/ui/Sheet";
 import { money } from "@/lib/format";
 import { createCardSetup, retryPayment, saveCard } from "@/lib/payments/client";
 import { MESSAGES } from "@/lib/payments/failures";
+import { cardOutcome, mayRetry } from "@/lib/payments/cardFlow";
 import { cardLabel } from "@/lib/payments/receipt";
 import { ConsentBox } from "./ConsentBox";
 import { StripeTestTag } from "./ModeTag";
-import { APPEARANCE, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
+import { APPEARANCE, CARD_ONLY, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
 
 export interface CardSheetProps {
   open: boolean;
   onClose: () => void;
   /** Card currently on file ("Visa •••• 4242"), if any. */
   current?: string | null;
-  /** After saving the card, charge this job's failed balance again. */
-  retry?: { jobId: string; amount: number } | null;
-  /** The card was saved (and the retry queued, when asked for). */
-  onSaved?: () => void;
+  /** After saving the card, charge what this job still owes (its balance, or a plan visit's deposit) again. */
+  retry?: { jobId: string; amount: number; what: string } | null;
+  /** The sheet finished. `saved`: the server stored the card. `retryQueued`: the server accepted the retry. */
+  onSaved?: (result: { saved: boolean; retryQueued: boolean }) => void;
 }
 
-const OPTIONS: StripeElementsOptions = { mode: "setup", currency: "usd", appearance: APPEARANCE };
+const OPTIONS: StripeElementsOptions = { mode: "setup", currency: "usd", allowedPaymentMethodTypes: CARD_ONLY, appearance: APPEARANCE };
 
 /** "Update card": saves a new card with a SetupIntent, then optionally retries a failed balance. */
 export function CardSheet(props: CardSheetProps) {
@@ -66,7 +67,7 @@ function Inner({ open, onClose, current, retry, onSaved, loadError, retryLoad }:
   const [elementFailed, setElementFailed] = useState(false);
   const [elementKey, setElementKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<{ card: string | null; retried: boolean; retryError: string | null } | null>(null);
+  const [saved, setSaved] = useState<{ confirmed: boolean; card: string | null; retried: boolean; retryError: string | null } | null>(null);
   const lock = useRef(false);
 
   const save = async () => {
@@ -95,17 +96,20 @@ function Inner({ open, onClose, current, retry, onSaved, loadError, retryLoad }:
         if (already?.status !== "succeeded" && already?.status !== "processing") return stop(result.error.message ?? MESSAGES.card);
         intentId = already.id;
       }
-      // Best effort: a webhook saves the card as well, so a slow answer here is not a failure.
-      const stored = intentId ? await saveCard(intentId) : null;
-      const card = stored?.kind === "saved" && stored.card ? cardLabel(stored.card.brand, stored.card.last4) : null;
+      const outcome = cardOutcome(intentId ? await saveCard(intentId) : null);
+      // The server says the setup did not complete: nothing is on file, so nothing is claimed.
+      if (outcome.state === "failed") return stop(outcome.message);
+      const card = outcome.state === "saved" && outcome.card ? cardLabel(outcome.card.brand, outcome.card.last4) : null;
       let retryError: string | null = null;
-      if (retry) {
+      let retried = false;
+      if (retry && mayRetry(outcome)) {
         const queued = await retryPayment(retry.jobId);
         if (queued.kind === "error") retryError = queued.message;
+        else retried = true;
       }
-      setSaved({ card, retried: !!retry && !retryError, retryError });
+      setSaved({ confirmed: outcome.state === "saved", card, retried, retryError });
       setPhase("saved");
-      onSaved?.();
+      onSaved?.({ saved: outcome.state === "saved", retryQueued: retried });
     } catch {
       stop(MESSAGES.network);
     } finally {
@@ -137,16 +141,23 @@ function Inner({ open, onClose, current, retry, onSaved, loadError, retryLoad }:
           <span className="flex h-20 w-20 items-center justify-center rounded-full bg-brand-soft text-brand animate-fade-in">
             <CheckCircle2 className="h-12 w-12" />
           </span>
-          <p className="text-xl font-extrabold">Card saved</p>
+          <p className="text-xl font-extrabold">{saved.confirmed ? "Card saved" : "Confirming your card"}</p>
           <p className="max-w-xs text-sm text-ink-2">
-            {saved.card ? `${saved.card} is now the card on file. ` : "Your new card is now the card on file. "}
-            {saved.retried && retry
-              ? `We're charging the ${money(retry.amount)} balance to it now and will notify you when it's paid.`
-              : !retry
-                ? "It will be used for your balance and scheduled visits."
-                : ""}
+            {!saved.confirmed
+              ? `Your bank is still confirming this card. It will show as your card on file once that's done${retry ? `; then come back here to pay the ${money(retry.amount)} ${retry.what}` : ""}.`
+              : `${saved.card ? `${saved.card} is now the card on file.` : "Your new card is now the card on file."} ${
+                  saved.retried && retry
+                    ? `We're charging the ${money(retry.amount)} ${retry.what} to it now and will notify you when it's paid.`
+                    : !retry
+                      ? "It will be used for your balance and scheduled visits."
+                      : ""
+                }`}
           </p>
-          {saved.retryError && <ErrorNote>Your card was saved, but we couldn&apos;t start the payment: {saved.retryError}</ErrorNote>}
+          {saved.retryError && retry && (
+            <ErrorNote>
+              Your card was saved, but the {money(retry.amount)} {retry.what} was not charged: {saved.retryError}
+            </ErrorNote>
+          )}
         </div>
       </Sheet>
     );
@@ -173,7 +184,7 @@ function Inner({ open, onClose, current, retry, onSaved, loadError, retryLoad }:
       <div className={clsx("space-y-4", busy && "pointer-events-none opacity-60")} aria-busy={busy}>
         <p className="text-sm text-ink-2">
           {retry
-            ? `Enter a card for the ${money(retry.amount)} balance. It replaces ${current ?? "the card on file"} for later charges too.`
+            ? `Enter a card for the ${money(retry.amount)} ${retry.what}. It replaces ${current ?? "the card on file"} for later charges too.`
             : current
               ? `This replaces ${current} for your balance and scheduled plan visits. Nothing is charged now.`
               : "Saved for your balance and scheduled plan visits. Nothing is charged now."}

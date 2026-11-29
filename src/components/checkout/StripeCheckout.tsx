@@ -2,6 +2,7 @@
 
 // Loaded on demand (see lazy.tsx) and only in Stripe mode: the one place the booking flow imports Stripe.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import Link from "next/link";
 import clsx from "clsx";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import type { Stripe, StripeElementsOptions } from "@stripe/stripe-js";
@@ -11,12 +12,12 @@ import { Sheet } from "@/components/ui/Sheet";
 import { money } from "@/lib/format";
 import { completeCheckout, startCheckout } from "@/lib/payments/client";
 import type { CheckoutBooking } from "@/lib/payments/contract";
-import { IDLE, POLL_DELAYS_MS, canPay, isBusy, showsForm, toCents, transition } from "@/lib/payments/checkoutMachine";
-import { MESSAGES, type Failure } from "@/lib/payments/failures";
+import { IDLE, POLL_DELAYS_MS, canPay, isBusy, showsForm, chargeCents, dropsRequest, transition } from "@/lib/payments/checkoutMachine";
+import { MESSAGES, MONEY_LINE, type Failure } from "@/lib/payments/failures";
 import { OrderSummary, type CheckoutLine } from "./OrderSummary";
 import { ConsentBox } from "./ConsentBox";
 import { StripeTestTag } from "./ModeTag";
-import { APPEARANCE, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
+import { APPEARANCE, CARD_ONLY, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
 
 export interface StripeCheckoutProps {
   open: boolean;
@@ -67,13 +68,14 @@ export function StripeCheckout(props: StripeCheckoutProps) {
   // While a changed quote reloads there are no lines: keep the last amount so the card form isn't rebuilt.
   const [total, setTotal] = useState(props.total);
   if (props.lines && props.total !== total) setTotal(props.total);
-  const cents = toCents(Math.max(total, 0));
+  // What will really be charged: amounts under Stripe's minimum are waived and only the card is saved.
+  const cents = chargeCents(total);
   const options = useMemo<StripeElementsOptions>(
     () =>
       cents > 0
-        ? { mode: "payment", amount: cents, currency: "usd", setupFutureUsage: "off_session", appearance: APPEARANCE }
+        ? { mode: "payment", amount: cents, currency: "usd", setupFutureUsage: "off_session", allowedPaymentMethodTypes: CARD_ONLY, appearance: APPEARANCE }
         : // Setup mode as in Stripe's deferred-intent guide: a SetupIntent is for later (off-session) use by default.
-          { mode: "setup", currency: "usd", appearance: APPEARANCE },
+          { mode: "setup", currency: "usd", allowedPaymentMethodTypes: CARD_ONLY, appearance: APPEARANCE },
     [cents],
   );
 
@@ -126,18 +128,26 @@ function CheckoutSheet({
     setConsent(false);
   }, [open]);
 
-  const free = total <= 0;
+  // Nothing is taken today: no deposit, or one too small to charge (waived by the server).
+  const free = chargeCents(total) === 0;
+  const waived = free && total > 0;
   const busy = isBusy(state);
   const formError = state.phase === "card_error" || state.phase === "error" ? state.message : null;
 
+  // The request id Stripe has confirmed a payment for. "Check again" must ask about this one, whatever
+  // the wizard has minted since.
+  const paidRequest = useRef<string | null>(null);
+
   const failed = useCallback(
     (failure: Failure, stage: "start" | "complete") => {
-      if (failure.code === "quote_changed") {
-        // The authorisation was for the old price: it is asked for again with the new one.
-        setConsent(false);
-        onQuoteChanged();
+      if (dropsRequest(failure, stage)) {
+        paidRequest.current = null;
+        if (failure.code === "quote_changed") {
+          // The authorisation was for the old price: it is asked for again with the new one.
+          setConsent(false);
+          onQuoteChanged();
+        } else onNewRequest();
       }
-      else if (failure.spent || failure.code === "session_ended") onNewRequest();
       if (failure.code === "earlier_booking" && failure.jobId) onEarlierBooking(failure.jobId);
       dispatch({ type: "fail", failure, stage });
     },
@@ -198,13 +208,14 @@ function CheckoutSheet({
       if (started.kind === "booked") return void (await booked(started.jobId));
       if (started.kind === "processing") {
         stage = "complete";
+        paidRequest.current = requestId;
         dispatch({ type: "confirmed" });
         return void (await finish(requestId));
       }
       if (started.kind === "error") return failed(started, "start");
       // Never charge an amount the customer wasn't shown.
-      if (started.depositCents !== toCents(Math.max(total, 0)))
-        return failed({ kind: "error", code: "quote_changed", refunded: false, message: MESSAGES.quoteNotCharged }, "start");
+      if (started.depositCents !== chargeCents(total))
+        return failed({ kind: "error", code: "quote_changed", money: "not_charged", message: `${MESSAGES.quoteChanged} ${MONEY_LINE.not_charged}` }, "start");
 
       dispatch({ type: "started" });
       const args = { elements, clientSecret: started.clientSecret, confirmParams: { return_url: returnUrl }, redirect: "if_required" as const };
@@ -216,6 +227,7 @@ function CheckoutSheet({
           return dispatch({ type: "card_error", message: result.error.message ?? MESSAGES.card });
       }
       stage = "complete";
+      paidRequest.current = requestId;
       dispatch({ type: "confirmed" });
       await finish(requestId);
     } catch {
@@ -230,7 +242,8 @@ function CheckoutSheet({
     lock.current = true;
     dispatch({ type: "recheck" });
     try {
-      await finish(ensureRequest());
+      // Never a fresh id here: the question is about the payment already made.
+      await finish(paidRequest.current ?? ensureRequest());
     } finally {
       lock.current = false;
     }
@@ -298,20 +311,27 @@ function CheckoutSheet({
       </Result>
     );
     footer = (
-      <Button size="lg" full onClick={recheck}>
-        Check again
-      </Button>
+      <div className="space-y-2">
+        {state.message === MESSAGES.auth && (
+          <Link href="/login" className="flex h-11 w-full items-center justify-center rounded-full bg-surface-2 text-[15px] font-semibold text-ink hover:bg-line">
+            {MESSAGES.signIn}
+          </Link>
+        )}
+        <Button size="lg" full onClick={recheck}>
+          Check again
+        </Button>
+      </div>
     );
   } else if (state.phase === "quote_changed") {
     body = (
       <div className="space-y-4">
         <div role="alert" className="rounded-2xl bg-amber-50 px-4 py-3 text-amber-900">
-          <p className="font-extrabold">The price changed</p>
+          <p className="font-extrabold">{state.priceChanged ? "The price changed" : "We couldn't book this clean"}</p>
           <p className="mt-0.5 text-sm">{state.message}</p>
         </div>
         {lines ? (
           <>
-            <p className="text-sm font-bold">Your new price</p>
+            <p className="text-sm font-bold">{state.priceChanged ? "Your new price" : "Today's price"}</p>
             <OrderSummary lines={lines} total={total} />
           </>
         ) : (
@@ -327,7 +347,7 @@ function CheckoutSheet({
           Not now
         </Button>
         <Button size="lg" className="min-w-0 flex-1 px-4 leading-tight" disabled={!lines} onClick={() => dispatch({ type: "reset" })}>
-          Continue with new price
+          {state.priceChanged ? "Continue with new price" : "Try again"}
         </Button>
       </div>
     );
@@ -353,8 +373,13 @@ function CheckoutSheet({
     // idle · starting · confirming · card_error · error: the card form stays mounted so nothing typed is lost.
     body = (
       <div className={clsx("space-y-4", busy && "pointer-events-none opacity-60")} aria-busy={busy}>
-        {lines && <OrderSummary lines={lines} total={total} />}
-        {free && <p className="text-sm text-ink-2">Nothing is due today. We save your card so the balance can be charged after your walk-through.</p>}
+        {lines && <OrderSummary lines={lines} total={free ? 0 : total} />}
+        {free && (
+          <p className="text-sm text-ink-2">
+            {waived ? `Amounts under $0.50 aren't charged, so the ${money(total)} deposit is waived and nothing is taken today. ` : "Nothing is due today. "}
+            We save your card so the balance can be charged after your walk-through.
+          </p>
+        )}
 
         <div>
           <p className="mb-2 text-sm font-bold">Card</p>
@@ -393,6 +418,11 @@ function CheckoutSheet({
         <ConsentBox checked={consent} onChange={setConsent} />
 
         <ErrorNote>{formError}</ErrorNote>
+        {state.phase === "error" && state.signIn && (
+          <Link href="/login" className="flex h-11 w-full items-center justify-center rounded-full bg-surface-2 text-[15px] font-semibold text-ink hover:bg-line">
+            {MESSAGES.signIn}
+          </Link>
+        )}
       </div>
     );
     footer = (
