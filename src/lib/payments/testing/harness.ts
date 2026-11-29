@@ -123,7 +123,7 @@ export class FakeStripe implements StripeApi {
     cancel: (id: string, _p?: Row, opts?: RequestOpts) =>
       this.run("paymentIntents.cancel", id, opts, () => {
         const pi = this.intents.get(id);
-        if (!pi || pi.status === "succeeded") throw stripeError("StripeInvalidRequestError", "payment_intent_unexpected_state", "cannot cancel", { statusCode: 400 });
+        if (!pi || pi.status === "succeeded" || pi.status === "processing") throw stripeError("StripeInvalidRequestError", "payment_intent_unexpected_state", "cannot cancel", { statusCode: 400 });
         pi.status = "canceled";
         return pi;
       }),
@@ -241,6 +241,13 @@ export class FakeDb {
   /** What the database would quote for the next prepare/finalize, in cents. */
   totalCents = 18000;
   depositCents = 4500;
+  /** `app_settings`: what `pay_customer` reports. */
+  mode: "simulated" | "stripe" = "stripe";
+  live = true;
+  /** A user-facing `raise exception` from finalize (e.g. the session vanished). */
+  finalizeRaises: string | null = null;
+  /** What `pay_queue_balance_retry` refuses with, when set. */
+  retryRefusal: string | null = null;
   /** True: the price has moved since the customer paid. */
   priceMoved = false;
   sessions = new Map<string, Session>();
@@ -348,6 +355,7 @@ export class FakeDb {
     },
     pay_finalize_checkout: (a: Row) => {
       const s = this.sessions.get(a.p_request_id as string);
+      if (this.finalizeRaises) return raise(this.finalizeRaises);
       if (!s) return raise("Checkout not found");
       if (s.status === "booked" && !s.jobId) return raise("Checkout not found"); // its job was deleted
       if (s.status === "booked") return { data: { status: "booked", job_id: s.jobId, refund_task_id: null }, error: null };
@@ -401,7 +409,7 @@ export class FakeDb {
     pay_customer: (a: Row) => ({
       data:
         a.p_user === ALEX || a.p_user === BLAKE
-          ? { user_id: a.p_user, email: "alex@example.com", full_name: "Alex Rivera", stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null }
+          ? { user_id: a.p_user, email: "alex@example.com", full_name: "Alex Rivera", stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null, payments_mode: this.mode, live: this.live }
           : null,
       error: null,
     }),
@@ -411,6 +419,7 @@ export class FakeDb {
     },
     pay_set_card: (a: Row) => (this.cards.set(a.p_user as string, { brand: a.p_brand, last4: a.p_last4, consent: a.p_consent }), { data: null, error: null }),
     pay_queue_balance_retry: (a: Row) => {
+      if (this.retryRefusal) return raise(this.retryRefusal);
       const owner = this.retryable.get(a.p_job_id as string);
       if (owner === undefined) return raise("Nothing to retry");
       if (owner !== a.p_user) return raise("Not your job");

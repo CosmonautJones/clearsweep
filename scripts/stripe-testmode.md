@@ -21,13 +21,20 @@ says "Online booking is being set up".
 
 - URL: `https://<your-app-domain>/api/stripe/webhook`
 - API version: **2026-11-18.endive** (the version the app is pinned to).
-- Events — exactly these four:
-  `payment_intent.succeeded`, `payment_intent.payment_failed`, `setup_intent.succeeded`, `charge.refunded`
+- Events — exactly these eight:
+  - `payment_intent.succeeded` — books a paid checkout the browser never finished; records a balance.
+  - `payment_intent.payment_failed` — records a failed balance that was still waiting.
+  - `setup_intent.succeeded` — $0 checkouts and "Update card".
+  - `charge.refunded` — acknowledged (refunds are recorded when the app sends them).
+  - `charge.dispute.created` — a customer disputed a charge with their bank (also emailed to you by Stripe).
+  - `refund.failed`, `refund.updated`, `charge.refund.updated` — a refund that bounced after it was sent.
+    Disputes and bounced refunds are written to the server log (`payments: webhook: …`) and must be
+    handled in the Stripe dashboard; the app does not change the job for them yet.
 - Open the endpoint → **Reveal signing secret** → put it in `STRIPE_WEBHOOK_SECRET` → redeploy.
   (The secret printed by `stripe listen` is a different one, for local use only.)
 
-Also: Settings → Payments → Payment methods → for the pilot leave **Cards** on and turn **Link**
-and everything else off, so the saved payment method is always a card.
+The app asks Stripe for **cards only** on every payment and saved card, whatever is switched on
+under Settings → Payments → Payment methods; nothing needs changing there.
 
 ## 3. Database (Supabase SQL editor)
 
@@ -58,7 +65,24 @@ Any future expiry, any CVC, any ZIP. Use a fresh customer account (or a new book
   the app: the job exists (the webhook booked it), and there is exactly one payment in Stripe.
 - **Double tap / refresh:** press Pay twice, or refresh during payment: still one job, one payment.
 
-## 6. Where to look in Stripe
+## 6. Going from test keys to live keys
+
+Test-mode customers, cards and payments do not exist in live mode, so the ids saved while testing
+must be cleared before the first real booking. In this order:
+
+1. Finish or cancel every test booking, and make sure `payment_tasks` has nothing `queued` or `processing`.
+2. Supabase SQL editor: `select private.clear_stripe_state();` (forgets test customers, saved-card
+   labels and open checkouts; real bookings made later are not affected).
+3. Stripe dashboard → switch to **Live mode** → Developers → API keys. In Vercel replace
+   `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (`pk_live_…`) and `STRIPE_SECRET_KEY` (`sk_live_…`).
+4. Live mode → Developers → Webhooks → add the endpoint again (same URL, same API version, the same
+   eight events). Copy its **live** signing secret into `STRIPE_WEBHOOK_SECRET`. The test endpoint's
+   secret does not work for live events.
+5. Redeploy. `PAYMENTS_SECRET` and `GEOCODE_SIGNING_SECRET` stay as they are.
+6. Make one real booking with your own card and cancel it inside the free window: the deposit and
+   its refund should both appear under live Payments, and every webhook delivery should be `200`.
+
+## 7. Where to look in Stripe
 
 - **Payments** — every deposit and balance; open one to see its refunds and the metadata
   (`checkout_session`, or `task_id` / `job` / `kind`).

@@ -112,6 +112,7 @@ describe("POST /api/checkout/complete", () => {
     world.db.sessions.set(REQUEST, { ...session, status: "failed" });
     const closed = await complete();
     expect([closed.status, closed.json.code]).toEqual([409, "CS006"]);
+    expect(closed.json).not.toHaveProperty("refunded");
     expect(world.stripe.calls).toEqual([]);
     expect(world.db.count("pay_finalize_checkout")).toBe(0);
   });
@@ -166,9 +167,45 @@ describe("POST /api/checkout/complete", () => {
     world.stripe.confirm(intent);
     await world.stripe.refunds.create({ payment_intent: intent, amount: 4500 }); // by hand, in the dashboard
     const res = await complete();
-    expect([res.status, res.json.code]).toEqual([409, "CS001"]);
+    expect([res.status, res.json.code, res.json.refunded]).toEqual([409, "CS001", true]);
     expect(world.db.count("pay_finalize_checkout")).toBe(0);
     expect(world.db.jobs).toHaveLength(0);
+  });
+
+  it("does not call a partial refund a refund: the rest is queued through the database", async () => {
+    const intent = await started();
+    world.stripe.confirm(intent);
+    await world.stripe.refunds.create({ payment_intent: intent, amount: 1000 }); // $10 of $45 by hand
+    world.stripe.failures["refunds.create"] = [stripeError("StripeConnectionError", "", "down")];
+    const res = await complete();
+    expect(res.status).toBe(409);
+    expect(res.json).toMatchObject({ code: "CS001", refunded: false });
+    expect(res.json.error).not.toMatch(/in full|has been refunded/);
+    expect(world.db.last("pay_finalize_checkout")).toMatchObject({ p_intent_id: intent, p_amount_cents: 3500 });
+    expect(world.db.tasks[0]).toMatchObject({ kind: "refund", amount_cents: 3500, payment_intent_id: intent });
+    expect(world.db.jobs).toHaveLength(0);
+  });
+
+  it("leaves `refunded` out when a $0 checkout cannot be booked: the card was never charged", async () => {
+    world.db.depositCents = 0;
+    await post(START, startBody({}, { expected_deposit: 0 }));
+    world.stripe.confirm(world.db.sessions.get(REQUEST)!.intentId!);
+    world.db.priceMoved = true;
+    const res = await complete();
+    expect([res.status, res.json.code]).toEqual([409, "CS001"]);
+    expect(res.json).not.toHaveProperty("refunded");
+    expect(res.json.error).toContain("not charged");
+    expect(world.db.tasks).toHaveLength(0);
+    expect(world.stripe.made).toHaveLength(0);
+  });
+
+  it("fails loudly, not with a customer refusal, when a paid intent carries another checkout's id", async () => {
+    const intent = await started();
+    world.stripe.confirm(intent);
+    world.stripe.intents.get(intent)!.metadata = { checkout_session: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    const res = await complete();
+    expect([res.status, res.json.code]).toEqual([500, "server_error"]);
+    expect(world.db.count("pay_finalize_checkout")).toBe(0);
   });
 
   it("still answers CS001 when the refund could not be sent yet", async () => {

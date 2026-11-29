@@ -39,12 +39,27 @@ describe("POST /api/payments/card", () => {
       customer: "cus_1",
       usage: "off_session",
       automatic_payment_methods: { enabled: true },
+      allowed_payment_method_types: ["card"],
       metadata: { user: ALEX, purpose: "card_update", consent: "0" },
     });
     expect(world.db.stripeCustomers.get(ALEX)).toBe("cus_1");
     await post(POST, { consent: true });
     expect(world.stripe.count("customers.create")).toBe(1);
     expect(world.stripe.last("setupIntents.create")!.params).toMatchObject({ customer: "cus_1", metadata: { consent: "1" } });
+  });
+
+  it.each([
+    ["payments are simulated", "simulated", true],
+    ["the site is not live", "stripe", false],
+    ["neither", "simulated", false],
+  ] as const)("creates nothing in Stripe when %s", async (_name, mode, live) => {
+    world.db.mode = mode;
+    world.db.live = live;
+    const res = await post(POST, { consent: true });
+    expect([res.status, res.json.code]).toEqual([409, "rejected"]);
+    expect(world.stripe.calls).toEqual([]);
+    expect(world.db.count("pay_set_customer")).toBe(0);
+    expect(world.db.stripeCustomers.size).toBe(0);
   });
 
   it("saves the confirmed card: default in Stripe first, then brand and last 4 in the database", async () => {
@@ -100,6 +115,16 @@ describe("POST /api/payments/retry", () => {
     expect([other.status, other.json.code]).toEqual([404, "not_found"]);
     const nothing = await post(RETRY, { job_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" });
     expect([nothing.status, nothing.json]).toEqual([409, { error: "Nothing to retry", code: "rejected" }]);
+    expect(world.db.tasks).toHaveLength(0);
+  });
+
+  it("passes the database's refusal through word for word (retry cap, payment being checked)", async () => {
+    world.db.retryable.set(JOB, ALEX);
+    for (const message of ["You have retried this payment 3 times today. Try again tomorrow or contact BrightClean.", "The last charge may have gone through. It has to be checked in Stripe before it can be retried."]) {
+      world.db.retryRefusal = message;
+      const res = await post(RETRY, { job_id: JOB });
+      expect([res.status, res.json]).toEqual([409, { error: message, code: "rejected" }]);
+    }
     expect(world.db.tasks).toHaveLength(0);
   });
 

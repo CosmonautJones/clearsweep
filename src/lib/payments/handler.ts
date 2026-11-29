@@ -1,5 +1,6 @@
 import { RateLimiter } from "@/lib/geocode/rateLimit";
 import { bearerToken, userIdFor } from "@/lib/server/auth";
+import { serverEnv } from "@/lib/server/env";
 import { json, readJsonObject } from "@/lib/server/http";
 import type { PaymentsError } from "./contract";
 import { createPaymentsDb } from "./db";
@@ -8,13 +9,12 @@ import { createStripe } from "./stripe";
 import type { Deps } from "./tasks";
 
 type Env = Record<string, string | undefined>;
-const set = (v: string | undefined) => (v && v.trim() ? v.trim() : null);
 
 /** Stripe + service-role database, or null when a key is missing (the route then answers 503). */
 export function paymentsDeps(env: Env = process.env): Deps | null {
-  const stripeKey = set(env.STRIPE_SECRET_KEY);
-  const serviceKey = set(env.SUPABASE_SERVICE_ROLE_KEY);
-  const url = set(env.NEXT_PUBLIC_SUPABASE_URL);
+  const stripeKey = serverEnv("STRIPE_SECRET_KEY", env);
+  const serviceKey = serverEnv("SUPABASE_SERVICE_ROLE_KEY", env);
+  const url = serverEnv("NEXT_PUBLIC_SUPABASE_URL", env);
   if (!stripeKey || !serviceKey || !url) return null;
   return { stripe: createStripe(stripeKey), db: createPaymentsDb(url, serviceKey) };
 }
@@ -43,7 +43,7 @@ export async function customerRoute(
   extraEnv: string[] = [],
 ) {
   const deps = paymentsDeps();
-  if (!deps || extraEnv.some((name) => !set(process.env[name]))) return notConfigured();
+  if (!deps || extraEnv.some((name) => !serverEnv(name))) return notConfigured();
 
   const token = bearerToken(request);
   const signIn = () => fail(new PayError(401, "unauthorized", "Sign in to continue."));

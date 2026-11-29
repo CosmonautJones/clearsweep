@@ -26,8 +26,9 @@ export const PAYMENT_ROUTES = {
  * - `not_found` 404 — no such checkout / job for this user.
  * - `payment_incomplete` 409 — the intent has not been paid (needs a card, 3-D Secure not finished, cancelled).
  * - `card_error` 402 — the card was refused; `error` is Stripe's customer-facing message.
- * - `CS001` 409 — the quote changed. If money had been taken it has been refunded in full
- *   (`refunded: true`). Refresh the quote and start again with a NEW `request_id`.
+ * - `CS001` 409 — the quote changed (or the booking can no longer be made as paid for). Refresh the
+ *   quote and start again with a NEW `request_id`. What happened to the money is in `refunded`
+ *   (see `PaymentsError.refunded`): never guess it from which route answered.
  * - `CS004` 409 — this customer already booked this slot (`job_id` of the earlier booking in `details`).
  * - `CS005` 409 — outside the service area.
  * - `CS006` 409 — this checkout has ended (it failed or was refunded). Start again with a NEW `request_id`.
@@ -35,6 +36,11 @@ export const PAYMENT_ROUTES = {
  * - `rejected` 409 — any other rule the database refused (message is safe to show).
  * - `unavailable` 502/503/504 — Stripe or the database could not be reached; safe to retry the same call.
  * - `server_error` 500.
+ *
+ * Cards only: every intent is created with `allowed_payment_method_types: ["card"]`. Elements
+ * created without a client secret (deferred mode) must match with
+ * `allowedPaymentMethodTypes: ["card"]` — not `paymentMethodTypes`, which Stripe.js rejects on
+ * this API version.
  */
 export type PaymentsErrorCode =
   | "unauthorized"
@@ -59,7 +65,15 @@ export interface PaymentsError {
   code: PaymentsErrorCode;
   /** CS004: id of the earlier booking. */
   details?: string;
-  /** CS001 after payment: true once the charge has been refunded in full. */
+  /**
+   * On 409 `CS001` only, and it means exactly:
+   * - `true` — the card WAS charged and the money has already been sent back;
+   * - `false` — the card WAS charged; the refund is queued and will arrive (nothing for the customer to do);
+   * - absent — the card was NEVER charged (every refusal before payment, `CS006`, and a $0
+   *   checkout, which only saves the card).
+   * Both routes can send any of the three: `start` answers `true`/`false` when it finds this
+   * request was already paid (another tab) and could not be booked.
+   */
   refunded?: boolean;
 }
 

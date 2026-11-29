@@ -2,6 +2,7 @@ import type { PaymentTask, PaymentsDb } from "./db";
 import { DbError, logPayments } from "./errors";
 import {
   AUTH_REQUIRED_MESSAGE,
+  CARD_ONLY,
   cancelIntent,
   classifyStripeError,
   fromPaymentIntent,
@@ -133,6 +134,7 @@ async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
         off_session: true,
         confirm: true,
         automatic_payment_methods: { enabled: true, allow_redirects: "never" },
+        allowed_payment_method_types: CARD_ONLY,
         metadata: { task_id: task.taskId, kind: task.kind, ...(task.jobId ? { job: task.jobId } : {}) },
       },
       { ...opts, idempotencyKey: task.idempotencyKey },

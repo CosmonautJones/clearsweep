@@ -74,6 +74,7 @@ export interface StripeApi {
         customer: string;
         metadata: Metadata;
         automatic_payment_methods: { enabled: true; allow_redirects?: "never" };
+        allowed_payment_method_types: ["card"];
         setup_future_usage?: "off_session";
         payment_method?: string;
         off_session?: true;
@@ -86,7 +87,13 @@ export interface StripeApi {
   };
   setupIntents: {
     create(
-      params: { customer: string; usage: "off_session"; metadata: Metadata; automatic_payment_methods: { enabled: true } },
+      params: {
+        customer: string;
+        usage: "off_session";
+        metadata: Metadata;
+        automatic_payment_methods: { enabled: true };
+        allowed_payment_method_types: ["card"];
+      },
       opts?: RequestOpts,
     ): Promise<ApiSetupIntent>;
     retrieve(id: string, params?: { expand: string[] }, opts?: RequestOpts): Promise<ApiSetupIntent>;
@@ -196,13 +203,25 @@ export async function retrieveIntent(stripe: StripeApi, id: string): Promise<Int
     : fromPaymentIntent(await stripe.paymentIntents.retrieve(id, { expand: ["payment_method", "latest_charge"] }));
 }
 
-/** Cancels an intent nobody will pay any more. Best effort: an intent that can't be cancelled is left alone. */
-export async function cancelIntent(stripe: StripeApi, id: string): Promise<void> {
+/**
+ * Cards only, said on every intent rather than left to a dashboard setting. On this API version
+ * `payment_method_types` is no longer writable (400); `allowed_payment_method_types` filters the
+ * dynamic payment methods down to the list. The browser's Elements must say the same
+ * (`allowedPaymentMethodTypes: ["card"]`).
+ */
+export const CARD_ONLY: ["card"] = ["card"];
+
+/**
+ * Cancels an intent nobody should pay any more. False when Stripe did not cancel it — it may
+ * already be paid, so the caller must look at it before moving on.
+ */
+export async function cancelIntent(stripe: StripeApi, id: string): Promise<boolean> {
   try {
     if (isSetupIntentId(id)) await stripe.setupIntents.cancel(id);
     else await stripe.paymentIntents.cancel(id);
+    return true;
   } catch {
-    // Already paid, cancelled or gone: whoever reads the intent next sees its real state.
+    return false;
   }
 }
 

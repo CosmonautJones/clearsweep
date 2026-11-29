@@ -2,6 +2,7 @@ import { secretMatches } from "@/lib/notify/auth";
 import { fail, notConfigured, paymentsDeps } from "@/lib/payments/handler";
 import { PayError, logPayments } from "@/lib/payments/errors";
 import { RunError, runTasks } from "@/lib/payments/tasks";
+import { serverEnv } from "@/lib/server/env";
 import { json } from "@/lib/server/http";
 
 export const runtime = "nodejs";
@@ -14,7 +15,7 @@ export const maxDuration = 60;
  * one at a time, inside 45 s. → `{processed, succeeded, failed, pending}` (counts only).
  */
 export async function POST(request: Request) {
-  const secret = process.env.PAYMENTS_SECRET?.trim();
+  const secret = serverEnv("PAYMENTS_SECRET");
   const deps = paymentsDeps();
   if (!secret || !deps) return notConfigured();
   if (!secretMatches(request.headers.get("x-payments-secret"), secret)) return fail(new PayError(401, "unauthorized", "Unauthorized"));

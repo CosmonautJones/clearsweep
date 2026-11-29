@@ -67,6 +67,10 @@ export type IntentOwner =
   | { type: "checkout"; requestId: string; status: string; jobId: string | null }
   | { type: "payment"; status: string; taskId: string | null };
 export interface CustomerRow {
+  /** `app_settings.payments_mode`: only `stripe` takes cards. */
+  paymentsMode: string | null;
+  /** `app_settings.live`. */
+  live: boolean;
   stripeCustomerId: string | null;
   email: string | null;
   fullName: string | null;
@@ -224,7 +228,13 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
       const d = await call(fn, { p_user: userId });
       if (d === null || d === undefined) return null;
       if (!isRow(d)) throw bad(fn);
-      return { stripeCustomerId: str(d.stripe_customer_id), email: str(d.email, 320), fullName: str(d.full_name, 200) };
+      return {
+        paymentsMode: str(d.payments_mode, 40),
+        live: d.live === true,
+        stripeCustomerId: str(d.stripe_customer_id),
+        email: str(d.email, 320),
+        fullName: str(d.full_name, 200),
+      };
     },
     async setCustomer(userId, stripeCustomerId) {
       const fn = "pay_set_customer";

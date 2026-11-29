@@ -2,6 +2,7 @@ import { DbError, PayError, logPayments } from "@/lib/payments/errors";
 import { fail, notConfigured, paymentsDeps } from "@/lib/payments/handler";
 import type { ApiEvent } from "@/lib/payments/stripe";
 import { handleStripeEvent } from "@/lib/payments/webhook";
+import { serverEnv } from "@/lib/server/env";
 import { json, readBody } from "@/lib/server/http";
 
 export const runtime = "nodejs";
@@ -29,7 +30,7 @@ const bad = () => fail(new PayError(400, "invalid_request", "Invalid webhook"));
  * retry is processed normally.
  */
 export async function POST(request: Request) {
-  const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+  const secret = serverEnv("STRIPE_WEBHOOK_SECRET");
   const deps = paymentsDeps();
   if (!secret || !deps) return notConfigured();
 

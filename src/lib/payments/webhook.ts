@@ -1,12 +1,22 @@
 import { applyCardSetup } from "./cards";
 import { completeCheckout, isUuid } from "./checkout";
-import { DbError, PayError } from "./errors";
+import { PayError, logPayments } from "./errors";
 import { isStripeId, retrieveIntent, type ApiEvent } from "./stripe";
 import type { Deps } from "./tasks";
 
-export const HANDLED_EVENTS = ["payment_intent.succeeded", "payment_intent.payment_failed", "setup_intent.succeeded", "charge.refunded"] as const;
+/** Exactly the events the Stripe endpoint must be subscribed to (scripts/stripe-testmode.md lists the same). */
+export const HANDLED_EVENTS = [
+  "payment_intent.succeeded",
+  "payment_intent.payment_failed",
+  "setup_intent.succeeded",
+  "charge.refunded",
+  "charge.dispute.created",
+  "refund.failed",
+  "refund.updated",
+  "charge.refund.updated",
+] as const;
 
-export type Handled = "booked" | "pending" | "not_booked" | "payment_recorded" | "failure_recorded" | "card_saved" | "ignored";
+export type Handled = "booked" | "pending" | "not_booked" | "payment_recorded" | "failure_recorded" | "card_saved" | "flagged" | "ignored";
 
 const isRow = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -30,9 +40,12 @@ export async function handleStripeEvent(deps: Deps, event: ApiEvent): Promise<Ha
       try {
         return (await completeCheckout(deps, owner.requestId, object.id)).status === 200 ? "booked" : "pending";
       } catch (e) {
-        // A final answer (quote changed and refund queued, intent not really paid, checkout unknown
-        // to the database): retrying the event would only get the same answer again.
-        if ((e instanceof PayError && e.status < 500) || (e instanceof DbError && e.userMessage)) return "not_booked";
+        // Only two refusals are final and leave no money hanging: the database declined to book and
+        // queued the refund itself (CS001), or Stripe says the intent is not paid after all.
+        // Anything else — including a database error written for users, such as "Checkout not
+        // found" for an intent that IS paid — is thrown, so the event is released and answered
+        // 5xx: Stripe retries for days and the failing delivery is visible in its dashboard.
+        if (e instanceof PayError && (e.code === "CS001" || e.code === "payment_incomplete")) return "not_booked";
         throw e;
       }
     }
@@ -67,6 +80,21 @@ export async function handleStripeEvent(deps: Deps, event: ApiEvent): Promise<Ha
     const message = typeof error.message === "string" && error.message.trim() ? error.message.trim().slice(0, 300) : "Your card was declined.";
     await deps.db.markIntentResult(object.id, false, message);
     return "failure_recorded";
+  }
+
+  if (event.type === "charge.dispute.created") {
+    // A customer disputed a charge with their bank. There is no database record for this yet, so
+    // the owner hears through Stripe's own dispute email; the log line makes it findable here too.
+    logPayments("webhook: dispute opened", isStripeId(object.payment_intent, "pi_") ? object.payment_intent : isStripeId(object.id, "") ? object.id : undefined);
+    return "flagged";
+  }
+
+  if (event.type === "refund.failed" || event.type === "refund.updated" || event.type === "charge.refund.updated") {
+    // A refund Stripe accepted can still bounce at the bank later. `refund.failed` says so directly;
+    // the two `updated` events are only acted on when they carry that status.
+    if (event.type !== "refund.failed" && object.status !== "failed") return "ignored";
+    logPayments("webhook: refund failed after it was sent", isStripeId(object.id, "re_") ? object.id : undefined);
+    return "flagged";
   }
 
   // charge.refunded: refunds the app asks for are recorded by the task runner when Stripe accepts

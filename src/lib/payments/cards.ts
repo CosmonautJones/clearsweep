@@ -1,7 +1,7 @@
 import type { CardSavedResponse, CardSetupResponse, CheckoutProcessing } from "./contract";
 import { ensureCustomer, RETRY_AFTER_MS } from "./checkout";
 import { PayError } from "./errors";
-import { fromSetupIntent, retrieveIntent, type Intent } from "./stripe";
+import { CARD_ONLY, fromSetupIntent, retrieveIntent, type Intent } from "./stripe";
 import type { Deps } from "./tasks";
 
 const NOT_FOUND = () => new PayError(404, "not_found", "We couldn't find that.");
@@ -10,6 +10,8 @@ const NOT_FOUND = () => new PayError(404, "not_found", "We couldn't find that.")
 export async function beginCardSetup(deps: Deps, userId: string, consent: boolean): Promise<CardSetupResponse> {
   const profile = await deps.db.customer(userId);
   if (!profile) throw NOT_FOUND();
+  // No Stripe customer is ever created for a site that does not take card payments (demo, or before go-live).
+  if (profile.paymentsMode !== "stripe" || !profile.live) throw new PayError(409, "rejected", "Card payments are not switched on yet.");
   let customer = profile.stripeCustomerId;
   if (!customer) customer = await deps.db.setCustomer(userId, await ensureCustomer(deps.stripe, userId, profile));
   const intent = fromSetupIntent(
@@ -17,6 +19,7 @@ export async function beginCardSetup(deps: Deps, userId: string, consent: boolea
       customer,
       usage: "off_session",
       automatic_payment_methods: { enabled: true },
+      allowed_payment_method_types: CARD_ONLY,
       metadata: { user: userId, purpose: "card_update", consent: consent ? "1" : "0" },
     }),
   );
