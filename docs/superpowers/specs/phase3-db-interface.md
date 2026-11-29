@@ -46,15 +46,35 @@ with the migration.
   The Stripe customer id is **not** on `profiles` (it lives in `private.stripe_customers`), so
   `select("*")` keeps working.
 - `payments.status` (`pending | succeeded | failed | refunded | cancelled`),
-  `payments.failure_message`, `payments.attempts`, `payments.note`, `payments.updated_at`,
+  `payments.failure_message`, `payments.attempts`, `payments.updated_at`,
   `payments.stripe_payment_intent_id`, `payments.stripe_refund_id`.
   **Totals shown to users must sum only `status = 'succeeded'` rows** (a Stripe refund row is
   `pending` then `refunded`, with a negative amount; show it as "Refunded").
-- `jobs.payments_mode`, `jobs.balance_status` and `jobs.deposit_status`
-  (`null | 'due' | 'paid' | 'failed'`).
-- `owner_overview()` keeps every existing key and adds `collected` (succeeded money in minus
-  refunds), `unpaid_balances` (dollars) and `unpaid` (array of
-  `{job_id, customer_id, kind, amount, status, attempts, next_attempt_at, last_error}`).
+  There is **no `payments.note`**: the owner's free text for "paid offline" is in
+  `payment_owner_notes (payment_id, note, created_at)`, readable by the owner only
+  (`select note from payment_owner_notes where payment_id = …`). Customers and cleaners see the
+  payment row (`kind = 'adjustment'`, `method_label = 'Paid offline'`) and nothing else.
+  A row with `status = 'cancelled'` and `method_label = 'Waived (under $0.50)'` is an amount
+  too small to charge; `kind = 'forfeit'`, `status = 'cancelled'`, `method_label = 'Not
+  collected'` is a cancellation fee that was never taken. Neither is money.
+- `jobs.payments_mode`, `jobs.balance_status` and `jobs.deposit_status`:
+  `null | 'due' | 'paid' | 'failed' | 'checking'`. **`'checking'`** = the last charge has an
+  unknown outcome and the owner is looking it up in Stripe: show "We're checking your
+  payment", offer **no** retry and no "update card". It is set when the task is parked and
+  replaced by `'due'` / `'paid'` when the owner resolves it. (Use this, not the wording of
+  `payments.failure_message`.)
+- `owner_overview()` keeps every existing key and adds:
+  - `collected` — succeeded money in minus refunds. In a live database only card-mode jobs
+    count (simulated rows from before the switch are not money); in the demo all rows count.
+  - `unpaid_balances` (dollars) and `unpaid`: array of `{job_id, customer_id, kind, amount,
+    status: 'due' | 'failed' | 'checking', attempts, outcome_unknown, next_attempt_at, last_error}`.
+  - `unpaid_detached`: array of `{task_id, kind, amount, status, outcome_unknown, last_error,
+    created_at}` — unpaid amounts whose clean no longer exists (account deleted). Only action:
+    `owner_write_off_payment(task_id)`.
+  - `uncollected_forfeits`: array of `{job_id, customer_id, amount, cancelled_at,
+    cancel_reason}` (last 60 days) — late cancellations / no-shows on plan visits whose
+    deposit had not been collected, so nothing was kept. Information for the owner; there is
+    no automatic charge.
 - New notification kinds: `payment_failed`, `payment_succeeded`, `refund_issued`,
   `card_needed`.
 
@@ -85,8 +105,11 @@ Returns
 
 or, when this request id already produced a booking, `{ "status": "booked", "job_id": "…" }`.
 
-- `intent_type` is `"setup"` when `deposit_cents = 0` (credit redemption) — create a
-  SetupIntent; otherwise a PaymentIntent for exactly `deposit_cents`.
+- `intent_type` is `"setup"` when `deposit_cents = 0` — create a SetupIntent; otherwise a
+  PaymentIntent for exactly `deposit_cents`. **`deposit_cents` is what to charge now**: it is 0
+  for a credit redemption *and* for a deposit under 50 cents (Stripe's minimum), which is
+  waived — `deposit` (dollars) may then be e.g. 0.38 while `deposit_cents` is 0. The same
+  applies to `pay_checkout().deposit_cents`; `pay_finalize_checkout` expects that number.
 - `stripe_payment_intent_id` is the intent already attached for this exact deposit (reuse it).
   When the deposit changed since the last call it is null and the old id is returned as
   `superseded_intent_id`: cancel that intent in Stripe (best effort).
@@ -113,6 +136,20 @@ later turns up paid, `pay_payment_by_intent` returns it as `type: 'checkout', su
 true` and `pay_finalize_checkout` answers `amount_mismatch` and queues its full refund — the
 session and its current intent are not affected, and it can still be booked once. A superseded
 id can never be attached again (`This payment belongs to another checkout`).
+
+### `pay_mark_checkout_paid(p_request_id uuid, p_intent_id text, p_amount_cents integer, p_card_brand text, p_card_last4 text) returns void`
+
+**New — please call it** (complete route and webhook) as soon as Stripe says the intent
+`succeeded`, as its own call, immediately before `pay_finalize_checkout` with the same
+arguments. It sets the session to `paid` (only for the session's current intent, only while
+it is `open` / `expired`; otherwise a no-op, and it is safe to repeat). That is what lets the
+database notice money that was taken but never booked: the 5-minute cron finalizes any
+session that has been `paid` for more than 15 minutes with the recorded values — **booked**
+if the booking is still valid, otherwise closed with the **refund queued** — and notifies the
+owner once if it ended in a refund or cannot be finalized at all (it keeps trying). Without
+this call nothing changes from before: the database cannot see a payment nobody told it
+about. A `paid` session answers `pay_checkout` with `status: 'paid'` (finalize it), refuses
+`pay_prepare_checkout` (`CS006`) and `pay_attach_checkout_intent`.
 
 ### `pay_finalize_checkout(p_request_id uuid, p_intent_id text, p_amount_cents integer, p_card_brand text, p_card_last4 text) returns jsonb`
 
@@ -148,7 +185,9 @@ Claims up to `p_limit` (max 20) due tasks (`for update skip locked`), marks them
 same attempt number and idempotency key** — but only until 23 hours after that attempt was
 first claimed (Stripe may forget idempotency keys after 24 h). Past that the task is **parked**
 (see "Unknown outcomes") and never handed out again automatically. `customer_id` and
-`stripe_customer_id` can be null on a refund whose customer deleted their account. Each row:
+`stripe_customer_id` can be null on a refund whose customer deleted their account. A charge
+whose job was deleted while it was `processing` is never handed out again (there is nobody to
+charge); it only waits for its result. Each row:
 
 ```json
 { "task_id": "…", "kind": "balance" | "deposit_visit" | "refund", "job_id": "… or null",
@@ -188,6 +227,11 @@ first claimed (Stripe may forget idempotency keys after 24 h). Past that the tas
   marked it paid offline) is recorded and a full refund of it is queued automatically; a
   finished task reported with a **different** intent is a second charge and is queued for a
   full refund.
+- A task whose job was deleted meanwhile (account deletion) still exists: `(task, true, pi)`
+  records the charge on the task and queues its full refund; a failure leaves it `failed` on
+  the owner's `unpaid_detached` list. It never raises `Payment task not found` for that.
+- A finished clean never keeps more than its price: when a visit deposit succeeds after the
+  price was approved below it, the excess is queued as a refund of that intent automatically.
 - A failure is applied only to a `processing` task, so a decline can never be applied twice
   (not by a repeated call, not by `pay_mark_intent_result`). The id of a declined
   PaymentIntent passed in `p_intent_or_refund_id` is ignored and not stored.
@@ -247,11 +291,16 @@ It is listed in `owner_overview().unpaid` with `outcome_unknown: true`. From the
   only when the consent line was shown and ticked, e.g. "Update card").
 - `pay_queue_balance_retry(p_user uuid, p_job_id uuid) returns void` — the customer's own job
   with a failed balance or visit deposit: retried now. `Not your job` / `Nothing to retry`.
+  **At most 3 per clean in 24 hours**; the next one raises `That's the limit for today. Please
+  contact BrightClean and we'll sort it out.` (P0001 — show it). Refused while the job is
+  `'checking'`. The owner's `owner_retry_payment` is not limited.
 
 ## Owner RPCs (client, `authenticated`, owner-checked)
 
 - `owner_retry_payment(p_job_id uuid) returns void` — re-queues a failed balance / visit deposit
   (`Nothing to retry` otherwise; refused for a parked task, see "Unknown outcomes").
+- `owner_write_off_payment(p_task_id uuid) returns void` — closes an entry of
+  `owner_overview().unpaid_detached` (`Nothing to write off` otherwise).
 - `owner_resolve_unknown_payment(p_job_id uuid, p_charged boolean, p_stripe_id text default null)
   returns void` — see "Unknown outcomes". Errors: `Nothing to resolve on this clean`,
   `Say whether Stripe shows the payment`, `Enter the payment id from Stripe (it starts with pi_ or re_)`.
@@ -266,6 +315,66 @@ The customer (own rows) and the owner (all). A cleaner reads the rows of their o
 when the job is `payments_mode = 'simulated'` (exactly as before phase 3); for card-paid jobs
 a cleaner gets **no payment rows** — decline messages, Stripe ids and owner notes never reach
 crew. `PaymentHistory` on a crew screen is simply empty for those jobs.
+
+## Account or job deletion
+
+Handled before any cascade runs (so it does not depend on trigger order):
+
+- deposit paid by card on a booking that has **not started** (`open` / `accepted`) → a full
+  refund is queued (a clean already under way keeps its deposit);
+- a checkout that was marked `paid` but never booked → refund queued;
+- a refund not yet sent → kept and still sent;
+- a charge that is with Stripe at that moment → kept; if it succeeded it is refunded in full;
+- an unpaid balance / visit deposit of a **completed** clean → kept as `failed` on
+  `owner_overview().unpaid_detached`, owner notified once; it can only be written off (there
+  is no card or customer left to charge);
+- charges for work that will not happen, and finished tasks → removed.
+
+## Plan visits
+
+In card mode `generate_recurring_visits()` takes the visit's address and coordinates — and so
+its travel fee and the service-area check — from the customer's **baseline job** (the address
+the server confirmed at that checkout), not from `profiles.address / lat / lng`, which the
+customer can edit. A customer who moves needs the owner to book a new baseline. Simulated
+mode still reads the profile, exactly as before (the existing suites depend on it).
+
+## Going from test keys to live keys
+
+Stripe test mode and live mode share nothing: a `cus_…`, a saved card or a `pi_…` made with
+test keys does not exist for the live keys. Before the live keys go into the app:
+
+```sql
+select private.set_payments_mode('simulated');          -- stop new card bookings
+select private.clear_stripe_state();                    -- SQL editor only
+-- refused if card payments or waiting payment tasks are on record; when they are all
+-- test-mode data:
+select private.clear_stripe_state('CLEAR TEST DATA');
+-- put the live keys + live webhook secret in the app, then:
+select private.set_payments_mode('stripe');
+```
+
+It deletes every stored Stripe customer id, card brand / last four / consent, webhook id and
+every checkout session that is not booked, and returns the counts. With `'CLEAR TEST DATA'`
+it also cancels every waiting payment task (their intents cannot be charged or refunded with
+live keys), marks their pending payments cancelled and clears `due / failed / checking` on
+the jobs. Jobs and payment rows are never deleted. Customers then re-enter a card at their
+next checkout or under "Update card"; plan visits wait (`card_needed`) until they do.
+
+## Small amounts
+
+Stripe will not charge under 50 cents. A balance, visit deposit or checkout deposit below
+that is **waived**: no task, the status goes to `'paid'`, and the receipt carries a
+`cancelled` row labelled `Waived (under $0.50)`. Refunds have no minimum.
+
+## Known limits
+
+- **No forfeit before a visit deposit is collected.** A late cancellation or no-show on a plan
+  visit whose deposit is still `due` / `failed` costs the customer nothing; it is recorded as
+  a `Not collected` forfeit row and listed in `owner_overview().uncollected_forfeits`.
+- Baselines booked while the database was simulated carry the address the browser sent then.
+- A refund made by hand in the Stripe dashboard is not mirrored here.
+- A parked refund with no job, and anything on `unpaid_detached`, has no retry: Stripe
+  dashboard or write-off.
 
 ## Tables (no client access; service role should prefer the functions)
 
@@ -313,3 +422,12 @@ to `anon` / `authenticated`), `private.stripe_customers`, `private.payments_conf
     become null; the refund is still claimed and paid.
 17. **Not mirrored:** a refund made by hand in the Stripe dashboard (`charge.refunded`) writes
     nothing here; there is no `pay_record_refund`.
+18. **Call `pay_mark_checkout_paid` before `pay_finalize_checkout`** (new, optional but it is
+    what makes stuck money visible and self-healing).
+19. **`deposit_cents` can be 0 while `deposit` is not** (under 50 cents → SetupIntent).
+20. **`'checking'`** is a fourth value of `jobs.balance_status` / `deposit_status`, and of
+    `unpaid[].status`.
+21. **`payments.note` does not exist**; owner notes are in `payment_owner_notes` (owner-only).
+22. **New owner RPC `owner_write_off_payment(task_id)`** and overview keys `unpaid_detached`,
+    `uncollected_forfeits`.
+23. **Customer retries are capped** at 3 per clean per 24 h.

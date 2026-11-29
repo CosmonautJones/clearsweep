@@ -38,7 +38,6 @@ alter table public.payments
   add column stripe_refund_id text constraint payments_stripe_refund_key unique,
   add column failure_message text,
   add column attempts integer not null default 0,
-  add column note text constraint payments_note_len check (char_length(note) <= 500),
   add column updated_at timestamptz not null default now();
 comment on column public.payments.status is 'Only succeeded rows are money that moved; sums shown to users count only those';
 
@@ -47,9 +46,10 @@ alter table public.jobs
   add column payments_mode text not null default 'simulated'
     constraint jobs_payments_mode_check check (payments_mode in ('simulated', 'stripe')),
   add column balance_status text
-    constraint jobs_balance_status_check check (balance_status in ('due', 'paid', 'failed')),
+    constraint jobs_balance_status_check check (balance_status in ('due', 'paid', 'failed', 'checking')),
   add column deposit_status text
-    constraint jobs_deposit_status_check check (deposit_status in ('due', 'paid', 'failed'));
+    constraint jobs_deposit_status_check check (deposit_status in ('due', 'paid', 'failed', 'checking'));
+comment on column public.jobs.balance_status is 'due | paid | failed | checking (the last charge has an unknown outcome and a person is checking Stripe; nothing for the customer to do)';
 
 -- ---------------------------------------------------------------------------
 -- 2. Tables (no client access at all)
@@ -68,6 +68,12 @@ create table public.checkout_sessions (
   fail_reason text,
   refund_task_id uuid,
   consent_at timestamptz,
+  -- Set by pay_mark_checkout_paid(): Stripe has the money, the booking is not made yet.
+  paid_at timestamptz,
+  paid_amount_cents integer,
+  paid_brand text,
+  paid_last4 text,
+  alerted_at timestamptz,
   job_id uuid references public.jobs (id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -79,8 +85,9 @@ create index checkout_sessions_open_idx on public.checkout_sessions (expires_at)
 
 create table public.payment_tasks (
   id uuid primary key default gen_random_uuid(),
-  -- set null, not cascade: a refund still owed must outlive the job and the account
-  -- (jobs_keep_owed_refunds() removes everything else before a job row goes).
+  -- set null, not cascade: money still owed either way must outlive the job and the account.
+  -- private.release_job_money() detaches or removes every task before a job row goes, so
+  -- these foreign-key actions never have anything left to do.
   job_id uuid references public.jobs (id) on delete set null,
   checkout_session_id uuid references public.checkout_sessions (id) on delete set null,
   customer_id uuid references public.profiles (id) on delete set null,
@@ -97,10 +104,10 @@ create table public.payment_tasks (
   last_error text,
   payment_id uuid references public.payments (id) on delete set null,
   stripe_intent_id text, -- refund: the PaymentIntent to refund
+  customer_retries timestamptz[] not null default '{}', -- when the customer asked for a retry
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint payment_tasks_refund_target check (kind <> 'refund' or stripe_intent_id is not null),
-  constraint payment_tasks_job_or_orphan_refund check (job_id is not null or kind = 'refund')
+  constraint payment_tasks_refund_target check (kind <> 'refund' or stripe_intent_id is not null)
 );
 -- One live charge / refund per job and kind, whatever races.
 create unique index payment_tasks_job_kind_idx on public.payment_tasks (job_id, kind)
@@ -122,20 +129,18 @@ create table public.stripe_events (
 alter table public.checkout_sessions enable row level security;
 alter table public.payment_tasks enable row level security;
 alter table public.stripe_events enable row level security;
--- Deleting a job (account deletion cascades here) removes its charges and finished tasks, but
--- a refund that has not gone out yet stays, detached from the job: money owed back still goes back.
-create function public.jobs_keep_owed_refunds() returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  delete from payment_tasks
-  where job_id = old.id and (kind <> 'refund' or status in ('done', 'cancelled'));
-  -- Detached here, while the job row still exists, rather than by the foreign keys afterwards.
-  update payment_tasks set job_id = null, payment_id = null, updated_at = now()
-  where job_id = old.id;
-  return old;
-end $$;
-create trigger jobs_keep_owed_refunds before delete on public.jobs
-  for each row execute function public.jobs_keep_owed_refunds();
+-- The owner's free-text note on a payment (paid offline). Owner-only: the customer and the
+-- cleaner read payments rows, never this.
+create table public.payment_owner_notes (
+  payment_id uuid primary key references public.payments (id) on delete cascade,
+  note text not null check (char_length(note) between 1 and 500),
+  created_at timestamptz not null default now()
+);
+alter table public.payment_owner_notes enable row level security;
+revoke all on public.payment_owner_notes from anon, authenticated, public;
+grant select on public.payment_owner_notes to authenticated;
+create policy payment_owner_notes_owner_read on public.payment_owner_notes for select to authenticated
+  using ((select public.is_owner()));
 
 -- A cleaner sees the payment rows of their jobs exactly as before for simulated jobs. Rows of
 -- card-paid jobs carry Stripe ids and decline messages: those are for the customer and the
@@ -229,6 +234,87 @@ begin
   return v_id;
 end $$;
 
+-- A job row is about to go (deleted directly, or with its customer's account). Money state
+-- must not go with it:
+--   * deposit paid on a booking that never started          -> a refund is queued;
+--   * a refund not yet sent                                  -> kept, detached from the job;
+--   * a charge that is with Stripe right now (processing)    -> kept, detached; if it turns out
+--     to have succeeded it is recorded and refunded in full (apply_task_result);
+--   * an unpaid balance / deposit of a completed clean       -> kept, detached and failed, on
+--     the owner's list (owner_overview().unpaid_detached; write-off only — there is nobody
+--     left to charge);
+--   * everything else (finished tasks, charges for work that will not happen) -> removed.
+-- Detached tasks carry no job, payment, customer or checkout reference, so nothing here
+-- depends on the order in which the cascades run.
+create function private.release_job_money(p_job_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare j jobs%rowtype; v_intent text; v_owed numeric; r record;
+begin
+  select * into j from jobs where id = p_job_id;
+  if j.id is null then return; end if;
+  if j.payments_mode = 'stripe' and j.status in ('open', 'accepted') and j.deposit_status = 'paid' and j.deposit_amount > 0
+     and not exists (select 1 from payment_tasks where job_id = j.id and kind = 'refund') then
+    select stripe_payment_intent_id into v_intent from payments
+    where job_id = j.id and kind = 'deposit' and status = 'succeeded' and stripe_payment_intent_id is not null;
+    if v_intent is not null then
+      perform private.queue_task(null, null, null, 'refund', j.deposit_amount, v_intent);
+    end if;
+  end if;
+  delete from payment_tasks
+  where job_id = j.id
+    and (status in ('done', 'cancelled')
+         or (kind in ('balance', 'deposit_visit') and status in ('queued', 'failed') and j.status <> 'completed'));
+  select coalesce(sum(amount), 0) into v_owed from payment_tasks
+  where job_id = j.id and kind in ('balance', 'deposit_visit') and status in ('queued', 'failed');
+  if v_owed > 0 then
+    update payment_tasks set status = 'failed', last_error = 'The account was deleted before this was paid', updated_at = now()
+    where job_id = j.id and kind in ('balance', 'deposit_visit') and status in ('queued', 'failed');
+    for r in select id from profiles where role = 'owner' order by id loop
+      perform public.notify(r.id, 'payment_failed', 'An unpaid amount was left behind',
+        format('A clean was removed with %s still unpaid. It is on your unpaid list to write off.', private.money(v_owed)), null);
+    end loop;
+  end if;
+  update payment_tasks set job_id = null, payment_id = null, customer_id = null, checkout_session_id = null, updated_at = now()
+  where job_id = j.id;
+end $$;
+
+create function public.jobs_release_money() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform private.release_job_money(old.id);
+  return old;
+end $$;
+create trigger jobs_release_money before delete on public.jobs
+  for each row execute function public.jobs_release_money();
+
+-- Account deletion: handled before any cascade runs, while every row is still there.
+create function public.profiles_release_money() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare r record;
+begin
+  for r in select id from jobs where customer_id = old.id order by id loop
+    perform private.release_job_money(r.id);
+  end loop;
+  -- Paid at Stripe, never booked: the money goes back.
+  for r in select * from checkout_sessions
+           where customer_id = old.id and status = 'paid' and coalesce(paid_amount_cents, 0) > 0
+                 and stripe_payment_intent_id is not null loop
+    perform private.queue_task(null, null, null, 'refund', r.paid_amount_cents / 100.0, r.stripe_payment_intent_id);
+  end loop;
+  update payment_tasks set checkout_session_id = null, updated_at = now()
+  where checkout_session_id in (select id from checkout_sessions where customer_id = old.id);
+  update payment_tasks set customer_id = null, updated_at = now() where customer_id = old.id;
+  return old;
+end $$;
+create trigger profiles_release_money before delete on public.profiles
+  for each row execute function public.profiles_release_money();
+
+-- Stripe will not charge less than 50 cents. Smaller amounts are waived, never queued.
+create function private.chargeable_cents(p_amount numeric) returns integer
+language sql immutable set search_path = '' as $$
+  select case when round(coalesce(p_amount, 0) * 100) < 50 then 0 else round(p_amount * 100)::integer end;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- 4. Hand-off to /api/payments/run (mirrors the notification hand-off in 20261130000017)
 -- ---------------------------------------------------------------------------
@@ -320,10 +406,11 @@ begin
     update payments set status = 'failed', failure_message = 'We could not confirm this payment and are checking it.',
       attempts = t.attempts + 1, updated_at = now()
     where id = t.payment_id and status <> 'succeeded';
+    -- 'checking' tells the customer's screen there is nothing for them to do yet.
     if t.kind = 'balance' then
-      update jobs set balance_status = 'failed' where id = t.job_id and status <> 'cancelled';
+      update jobs set balance_status = 'checking' where id = t.job_id and status <> 'cancelled';
     elsif t.kind = 'deposit_visit' then
-      update jobs set deposit_status = 'failed' where id = t.job_id and status <> 'cancelled';
+      update jobs set deposit_status = 'checking' where id = t.job_id and status <> 'cancelled';
     end if;
     for r in select id from profiles where role = 'owner' order by id loop
       perform public.notify(r.id, 'payment_failed', 'Check a payment in Stripe',
@@ -336,6 +423,42 @@ begin
   return n;
 end $$;
 
+-- Cron: a checkout marked paid more than 15 minutes ago and still not booked is finalized here
+-- with what was recorded when it was paid: booked if the booking is still valid, otherwise
+-- closed with its refund queued (pay_finalize_checkout decides, as for any other caller).
+-- The owner is told once when it ends in a refund, and once when it cannot be finalized at
+-- all (it is tried again on every run).
+create function private.sweep_paid_checkouts() returns integer
+language plpgsql security definer set search_path = public as $$
+declare s checkout_sessions%rowtype; res jsonb; v_error text; r record; n integer := 0;
+begin
+  for s in select * from checkout_sessions
+           where status = 'paid' and paid_at < now() - interval '15 minutes' order by paid_at, id
+  loop
+    res := null; v_error := null;
+    begin
+      res := public.pay_finalize_checkout(s.id, s.stripe_payment_intent_id, s.paid_amount_cents, s.paid_brand, s.paid_last4);
+    exception when others then
+      v_error := sqlerrm;
+    end;
+    n := n + 1;
+    continue when res ->> 'status' = 'booked' or s.alerted_at is not null;
+    update checkout_sessions set alerted_at = now() where id = s.id;
+    for r in select id from profiles where role = 'owner' order by id loop
+      perform public.notify(r.id, 'payment_failed', 'A paid checkout was not booked',
+        case when res is null
+             then format('A customer paid %s but the booking has not gone through. Look up the payment in Stripe.',
+                         private.money(s.paid_amount_cents / 100.0))
+             else format('A customer paid %s but the clean could no longer be booked. The refund is on its way.',
+                         private.money(s.paid_amount_cents / 100.0)) end, null);
+    end loop;
+  end loop;
+  return n;
+exception when others then
+  raise warning 'clearsweep: paid checkout sweep failed (%)', sqlerrm;
+  return n;
+end $$;
+
 -- Cron, every 5 minutes: close checkout sessions nobody paid, forget old webhook ids, and ask
 -- the app to run while something is due (or stuck in processing).
 create function private.flush_payments() returns boolean
@@ -345,9 +468,11 @@ begin
   where status = 'open' and expires_at < now();
   delete from public.stripe_events where received_at < now() - interval '90 days';
   perform private.park_unknown_tasks();
+  perform private.sweep_paid_checkouts();
   if exists (select 1 from public.payment_tasks
              where (status = 'queued' and next_attempt_at <= now())
-                or (status = 'processing' and claimed_at < now() - interval '10 minutes')) then
+                or (status = 'processing' and claimed_at < now() - interval '10 minutes'
+                    and (job_id is not null or kind = 'refund'))) then
     return private.kick_payments();
   end if;
   return false;
@@ -482,7 +607,8 @@ begin
   perform private.act_restore(v_prev);
 
   -- An intent made for a different amount is never reused.
-  if s.stripe_payment_intent_id is not null and s.deposit is distinct from j.deposit_amount then
+  if s.stripe_payment_intent_id is not null
+     and private.chargeable_cents(s.deposit) is distinct from private.chargeable_cents(j.deposit_amount) then
     v_superseded := s.stripe_payment_intent_id;
   end if;
   update checkout_sessions set
@@ -498,8 +624,8 @@ begin
   return jsonb_build_object(
     'status', 'open', 'request_id', s.id, 'quote', s.quote,
     'total', s.total, 'deposit', s.deposit,
-    'total_cents', private.cents(s.total), 'deposit_cents', private.cents(s.deposit),
-    'intent_type', case when private.cents(s.deposit) > 0 then 'payment' else 'setup' end,
+    'total_cents', private.cents(s.total), 'deposit_cents', private.chargeable_cents(s.deposit),
+    'intent_type', case when private.chargeable_cents(s.deposit) > 0 then 'payment' else 'setup' end,
     'stripe_customer_id', v_customer, 'stripe_payment_intent_id', s.stripe_payment_intent_id,
     'superseded_intent_id', v_superseded, 'email', v_email, 'full_name', v_name, 'expires_at', s.expires_at);
 end $$;
@@ -509,7 +635,7 @@ end $$;
 create function public.pay_checkout(p_user uuid, p_request_id uuid) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object('status', s.status, 'job_id', s.job_id,
-           'stripe_payment_intent_id', s.stripe_payment_intent_id, 'deposit_cents', private.cents(s.deposit))
+           'stripe_payment_intent_id', s.stripe_payment_intent_id, 'deposit_cents', private.chargeable_cents(s.deposit))
   from checkout_sessions s
   where s.id = p_request_id and s.customer_id = p_user;
 $$;
@@ -562,6 +688,25 @@ begin
   return v_task;
 end $$;
 
+-- Called by the routes the moment Stripe says the intent succeeded, in its own transaction,
+-- before pay_finalize_checkout(). It makes "paid, not booked yet" a fact the database knows,
+-- so that if the finalize call never completes, the cron sweep finishes the job (books, or
+-- refunds) and the owner hears about it. A no-op for anything but the session's current
+-- intent on a session that is still open.
+create function public.pay_mark_checkout_paid(
+  p_request_id uuid, p_intent_id text, p_amount_cents integer, p_card_brand text, p_card_last4 text
+) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if p_request_id is null or coalesce(p_intent_id, '') = '' or p_amount_cents is null or p_amount_cents < 0 then
+    raise exception 'Missing payment reference';
+  end if;
+  update checkout_sessions set status = 'paid', paid_at = now(), paid_amount_cents = p_amount_cents,
+    paid_brand = private.clean_brand(p_card_brand),
+    paid_last4 = case when p_card_last4 ~ '^[0-9]{4}$' then p_card_last4 end, updated_at = now()
+  where id = p_request_id and stripe_payment_intent_id = p_intent_id and status in ('open', 'expired');
+end $$;
+
 create function public.pay_finalize_checkout(
   p_request_id uuid, p_intent_id text, p_amount_cents integer, p_card_brand text, p_card_last4 text
 ) returns jsonb
@@ -598,7 +743,7 @@ begin
   end if;
   if s.status = 'booked' then raise exception 'Checkout not found'; end if; -- its job was deleted
 
-  if s.deposit is null or private.cents(s.deposit) <> p_amount_cents then
+  if s.deposit is null or private.chargeable_cents(s.deposit) <> p_amount_cents then
     v_fail := 'amount_mismatch';
     v_reason := 'The amount paid does not match the deposit';
   else
@@ -608,7 +753,7 @@ begin
     begin
       v_job := private.checkout_book(s.id, s.payload, s.total, s.deposit, (s.quote ->> 'cancel_free_hours')::numeric);
       select * into strict j from jobs where id = v_job;
-      if private.cents(j.deposit_amount) <> p_amount_cents then
+      if private.chargeable_cents(j.deposit_amount) <> p_amount_cents then
         raise exception using errcode = 'CS001', message = 'Your quote changed. Review the updated estimate before confirming.';
       end if;
     exception when others then
@@ -634,9 +779,12 @@ begin
     card_consent_at = coalesce(s.consent_at, now())
   where id = s.customer_id;
   update jobs set payments_mode = 'stripe', deposit_status = 'paid' where id = v_job;
-  update payments set status = 'succeeded',
+  -- A deposit under 50 cents cannot be charged: it is waived (shown, never counted as paid).
+  update payments set
+    status = case when p_amount_cents = 0 and amount > 0 then 'cancelled' else 'succeeded' end,
     stripe_payment_intent_id = case when p_amount_cents > 0 then p_intent_id end,
-    method_label = private.card_label(s.customer_id), updated_at = now()
+    method_label = case when p_amount_cents = 0 and amount > 0 then 'Waived (under $0.50)' else private.card_label(s.customer_id) end,
+    updated_at = now()
   where job_id = v_job and kind = 'deposit';
   get diagnostics n = row_count;
   if n <> 1 then raise exception 'Booking did not record exactly one deposit'; end if;
@@ -666,9 +814,30 @@ begin
     end if;
   else
     update jobs set status = 'completed', completed_at = now(), approved_at = now(), auto_approve_at = null,
-      balance_status = case when v_balance > 0 then 'due' else 'paid' end
+      balance_status = case when private.chargeable_cents(v_balance) > 0 then 'due' else 'paid' end
     where id = p_job_id;
-    if v_balance > 0 then
+    if v_balance > 0 and private.chargeable_cents(v_balance) = 0 then
+      -- Under 50 cents cannot be charged: waived, shown on the receipt, never counted as paid.
+      insert into payments (job_id, customer_id, amount, kind, status, method_label)
+      values (p_job_id, v_job.customer_id, v_balance, 'balance', 'cancelled', 'Waived (under $0.50)');
+    elsif v_balance < 0 and v_job.deposit_status is distinct from 'paid' then
+      -- The price ended below a deposit that has not been collected yet: collect the price, not
+      -- the deposit. (A charge already with Stripe is trimmed when its result arrives.)
+      update payments set status = 'cancelled', method_label = 'Waived (under $0.50)', updated_at = now()
+      where private.chargeable_cents(v_job.estimated_price) = 0 and status in ('pending', 'failed')
+        and id in (select payment_id from payment_tasks
+                   where job_id = p_job_id and kind = 'deposit_visit' and status in ('queued', 'failed'));
+      update payment_tasks set status = 'cancelled', updated_at = now()
+      where job_id = p_job_id and kind = 'deposit_visit' and status in ('queued', 'failed')
+        and private.chargeable_cents(v_job.estimated_price) = 0;
+      if found then update jobs set deposit_status = 'paid' where id = p_job_id; end if;
+      update payments set amount = v_job.estimated_price, updated_at = now()
+      where status in ('pending', 'failed')
+        and id in (select payment_id from payment_tasks
+                   where job_id = p_job_id and kind = 'deposit_visit' and status in ('queued', 'failed'));
+      update payment_tasks set amount = v_job.estimated_price, updated_at = now()
+      where job_id = p_job_id and kind = 'deposit_visit' and status in ('queued', 'failed');
+    elsif v_balance > 0 then
       v_task := private.queue_task(p_job_id, null, v_job.customer_id, 'balance', v_balance, null);
       if v_task is null then raise exception 'A balance payment already exists for this clean'; end if;
       insert into payments (job_id, customer_id, amount, kind, status, method_label)
@@ -713,7 +882,7 @@ end $$;
 --                  deposit never collected (plan visit still due) -> nothing to record.
 create function private.cancel_deposit(p_job_id uuid, p_refund boolean) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_job jobs%rowtype; v_intent text; v_task uuid; v_payment uuid;
+declare v_job jobs%rowtype; v_intent text; v_task uuid; v_payment uuid; v_taken boolean;
 begin
   select * into v_job from jobs where id = p_job_id;
   if v_job.payments_mode <> 'stripe' then
@@ -722,7 +891,19 @@ begin
             case when p_refund then 'refund' else 'forfeit' end);
     return;
   end if;
-  if v_job.deposit_status is distinct from 'paid' or v_job.deposit_amount <= 0 then
+  if v_job.deposit_amount <= 0 then return; end if;
+  v_taken := v_job.deposit_status = 'paid'
+             and exists (select 1 from payments where job_id = v_job.id and kind in ('deposit', 'adjustment')
+                                                  and status = 'succeeded' and amount > 0);
+  if not v_taken then
+    -- Nothing was collected (a plan visit whose deposit is still due, or a waived deposit), so
+    -- there is nothing to refund. A late cancellation or no-show would have kept the deposit:
+    -- that is recorded as a forfeit that was *not collected*, for the owner to decide about
+    -- (owner_overview().uncollected_forfeits). It is never charged automatically.
+    if not p_refund and v_job.deposit_status in ('due', 'failed', 'checking') then
+      insert into payments (job_id, customer_id, amount, kind, status, method_label)
+      values (v_job.id, v_job.customer_id, v_job.deposit_amount, 'forfeit', 'cancelled', 'Not collected');
+    end if;
     return;
   end if;
   if not p_refund then
@@ -815,8 +996,10 @@ begin
     where (status = 'queued' and next_attempt_at <= now())
        -- An attempt whose result never came back is taken again, as the same attempt — but
        -- only while Stripe still holds its idempotency key (see park_unknown_tasks).
+       -- (A charge whose job is gone has nobody to charge: it only waits for its result.)
        or (status = 'processing' and claimed_at < now() - interval '10 minutes'
-           and coalesce(attempt_started_at, claimed_at) > now() - interval '23 hours')
+           and coalesce(attempt_started_at, claimed_at) > now() - interval '23 hours'
+           and (job_id is not null or kind = 'refund'))
     order by next_attempt_at, id
     limit v_limit
     for update skip locked
@@ -848,7 +1031,7 @@ language plpgsql security definer set search_path = public as $$
 declare
   t payment_tasks%rowtype; j jobs%rowtype; v_job_id uuid; v_label text; v_final boolean; v_step integer;
   v_error text := left(coalesce(nullif(btrim(p_error), ''), 'The payment did not go through'), 300);
-  v_refund uuid; v_payment uuid; r record;
+  v_refund uuid; v_payment uuid; v_excess numeric; r record;
 begin
   select job_id into v_job_id from payment_tasks where id = p_task_id;
   if not found then raise exception 'Payment task not found'; end if;
@@ -861,8 +1044,10 @@ begin
     -- A second, different charge for a task that is already paid (an owner retried after an
     -- unknown outcome and both went through): never kept — it is refunded in full.
     if p_ok and t.kind <> 'refund' and coalesce(p_ref, '') <> ''
-       and exists (select 1 from payments where id = t.payment_id and stripe_payment_intent_id is distinct from p_ref)
-       and not exists (select 1 from payments where stripe_payment_intent_id = p_ref) then
+       and (exists (select 1 from payments where id = t.payment_id and stripe_payment_intent_id is distinct from p_ref)
+            or (t.job_id is null and t.stripe_intent_id is distinct from p_ref))
+       and not exists (select 1 from payments where stripe_payment_intent_id = p_ref)
+       and not exists (select 1 from payment_tasks where kind = 'refund' and stripe_intent_id = p_ref) then
       perform private.queue_task(null, null, t.customer_id, 'refund', t.amount, p_ref);
     end if;
     return;
@@ -882,6 +1067,17 @@ begin
       return;
     end if;
 
+    if t.job_id is null then
+      -- The job (and usually the account) was deleted while this charge was with Stripe. The
+      -- money is recorded on the task itself and goes straight back.
+      update payment_tasks set status = 'done', attempts = attempts + 1, last_error = null, outcome_unknown = false,
+        stripe_intent_id = p_ref, updated_at = now()
+      where id = t.id;
+      if not exists (select 1 from payment_tasks where kind = 'refund' and stripe_intent_id = p_ref) then
+        perform private.queue_task(null, null, t.customer_id, 'refund', t.amount, p_ref);
+      end if;
+      return;
+    end if;
     update payments set status = 'succeeded', stripe_payment_intent_id = p_ref, failure_message = null,
       attempts = t.attempts + 1, updated_at = now()
     where id = t.payment_id;
@@ -908,6 +1104,30 @@ begin
       format('We charged %s to your card for %s. Thank you!', private.money(t.amount),
              case when t.kind = 'balance' then 'the balance of your ' || v_label
                   else 'the deposit on your upcoming ' || v_label end), j.id);
+    -- A finished clean never keeps more than its price: whatever this charge took beyond it
+    -- (a visit deposit collected after the price was approved below it) goes back.
+    if j.status = 'completed' then
+      select (select coalesce(sum(amount), 0) from payments
+              where job_id = j.id and status = 'succeeded' and kind in ('deposit', 'balance', 'adjustment'))
+           + (select coalesce(sum(amount), 0) from payments
+              where job_id = j.id and kind = 'refund' and status in ('pending', 'refunded', 'succeeded'))
+           - j.estimated_price
+        into v_excess;
+      v_excess := least(v_excess, t.amount);
+      if v_excess > 0 then
+        v_refund := private.queue_task(j.id, null, t.customer_id, 'refund', v_excess, p_ref);
+        if v_refund is null then
+          -- the job already has a refund task: this one stands alone
+          v_refund := private.queue_task(null, null, t.customer_id, 'refund', v_excess, p_ref);
+        end if;
+        if v_refund is not null then
+          insert into payments (job_id, customer_id, amount, kind, status, method_label)
+          values (j.id, t.customer_id, -v_excess, 'refund', 'pending', private.card_label(t.customer_id))
+          returning id into v_payment;
+          update payment_tasks set payment_id = v_payment where id = v_refund;
+        end if;
+      end if;
+    end if;
     return;
   end if;
 
@@ -919,6 +1139,12 @@ begin
     where id = t.id;
     update payments set status = 'cancelled', failure_message = v_error, attempts = t.attempts + 1, updated_at = now()
     where id = t.payment_id and status <> 'succeeded';
+    return;
+  end if;
+  if t.kind <> 'refund' and t.job_id is null then
+    -- Its job is gone: nobody to charge again. It stays, failed, for the owner to write off.
+    update payment_tasks set status = 'failed', attempts = attempts + 1, last_error = v_error, updated_at = now()
+    where id = t.id;
     return;
   end if;
   v_final := coalesce(p_retryable, false) is not true or v_step >= 3;
@@ -1005,13 +1231,24 @@ begin
   perform private.kick_payments_once();
 end $$;
 
+-- The customer's own retry (after updating the card): at most three per clean in 24 hours,
+-- so a card that keeps failing is not hammered. The owner's retry is not limited.
 create function public.pay_queue_balance_retry(p_user uuid, p_job_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
+declare n integer;
 begin
-  if p_user is null or not exists (select 1 from jobs where id = p_job_id and customer_id = p_user) then
-    raise exception 'Not your job';
+  perform 1 from jobs where id = p_job_id and customer_id = p_user for update;
+  if p_user is null or not found then raise exception 'Not your job'; end if;
+  select count(*) into n from payment_tasks t, unnest(t.customer_retries) as x(at)
+  where t.job_id = p_job_id and x.at > now() - interval '24 hours';
+  if n >= 3 then
+    raise exception 'That''s the limit for today. Please contact BrightClean and we''ll sort it out.';
   end if;
   perform private.retry_job_payment(p_job_id);
+  update payment_tasks set customer_retries = array_append(customer_retries, now())
+  where id = (select id from payment_tasks
+              where job_id = p_job_id and kind in ('balance', 'deposit_visit') and status = 'queued'
+              order by updated_at desc, id limit 1);
 end $$;
 
 create function public.owner_retry_payment(p_job_id uuid) returns void
@@ -1026,7 +1263,7 @@ end $$;
 create function public.owner_mark_paid_offline(p_job_id uuid, p_note text) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  j jobs%rowtype; t payment_tasks%rowtype; n integer := 0;
+  j jobs%rowtype; t payment_tasks%rowtype; n integer := 0; v_payment uuid;
   v_note text := nullif(left(btrim(coalesce(p_note, ''), E' \t\r\n'), 500), '');
 begin
   if not public.is_owner() then raise exception 'Owners only'; end if;
@@ -1042,8 +1279,12 @@ begin
   loop
     update payment_tasks set status = 'cancelled', outcome_unknown = false, updated_at = now() where id = t.id;
     update payments set status = 'cancelled', updated_at = now() where id = t.payment_id and status <> 'succeeded';
-    insert into payments (job_id, customer_id, amount, kind, status, method_label, note)
-    values (j.id, j.customer_id, t.amount, 'adjustment', 'succeeded', 'Paid offline', v_note);
+    insert into payments (job_id, customer_id, amount, kind, status, method_label)
+    values (j.id, j.customer_id, t.amount, 'adjustment', 'succeeded', 'Paid offline')
+    returning id into v_payment;
+    if v_note is not null then
+      insert into payment_owner_notes (payment_id, note) values (v_payment, v_note);
+    end if;
     if t.kind = 'balance' then
       update jobs set balance_status = 'paid' where id = j.id;
     else
@@ -1052,6 +1293,18 @@ begin
     n := n + 1;
   end loop;
   if n = 0 then raise exception 'Nothing is owed on this clean'; end if;
+end $$;
+
+-- An unpaid amount whose clean (and usually whose customer) no longer exists can only be
+-- written off: there is no job to mark paid and nobody to charge.
+create function public.owner_write_off_payment(p_task_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_owner() then raise exception 'Owners only'; end if;
+  update payment_tasks set status = 'cancelled', outcome_unknown = false,
+    last_error = left(coalesce(last_error || ' — ', '') || 'Written off', 300), updated_at = now()
+  where id = p_task_id and job_id is null and kind in ('balance', 'deposit_visit') and status = 'failed';
+  if not found then raise exception 'Nothing to write off'; end if;
 end $$;
 
 -- A parked task (outcome unknown) moves again only on the owner's word, after looking in Stripe:
@@ -1120,7 +1373,7 @@ begin
   end if;
   if s.id is not null then
     return jsonb_build_object('type', 'checkout', 'request_id', s.id, 'user_id', s.customer_id, 'status', s.status,
-      'job_id', s.job_id, 'deposit_cents', private.cents(s.deposit),
+      'job_id', s.job_id, 'deposit_cents', private.chargeable_cents(s.deposit),
       'superseded', s.stripe_payment_intent_id is distinct from p_intent_id);
   end if;
   select * into p from payments where stripe_payment_intent_id = p_intent_id;
@@ -1195,6 +1448,7 @@ declare
   c record; me profiles%rowtype; b jobs%rowtype; q jsonb;
   v_cadence integer; v_last date; v_date date; v_start timestamp; w timestamptz; e timestamptz;
   v_job uuid; v_task uuid; v_payment uuid; n integer := 0;
+  v_address text; v_lat double precision; v_lng double precision;
 begin
   perform pg_advisory_xact_lock(784122); -- cron and the owner's button never overlap
   for c in
@@ -1212,6 +1466,16 @@ begin
                  or me.visit_weekday is null or me.visit_window is null
                  or v_cadence is null or b.id is null
                  or me.lat is null or me.lng is null or coalesce(btrim(me.address), '') = '';
+      -- Card mode: where the visit is — and so its travel fee and whether it is in the service
+      -- area — comes from the baseline clean (the address confirmed by the server at that
+      -- checkout), never from the profile: profiles.address / lat / lng are the customer's to
+      -- edit. Simulated mode keeps reading the profile, exactly as before this migration.
+      if v_stripe then
+        v_address := b.address; v_lat := b.lat; v_lng := b.lng;
+      else
+        v_address := me.address; v_lat := me.lat; v_lng := me.lng;
+      end if;
+      continue when v_lat is null or v_lng is null or coalesce(btrim(v_address), '') = '';
       continue when exists (select 1 from jobs j
                             where j.customer_id = me.id and j.booking_type = 'subscription_maintenance'
                               and j.scheduled_window > now() and j.status not in ('cancelled', 'completed'));
@@ -1232,7 +1496,7 @@ begin
       q := public.compute_quote('subscription_maintenance', 'standard',
              coalesce(me.home_sqft, b.sqft), coalesce(me.home_bedrooms, b.bedrooms),
              coalesce(me.home_bathrooms, b.bathrooms), coalesce(nullif(me.home_flooring, '{}'), b.flooring, '{}'),
-             'light', me.lat, me.lng, null, me.subscription_plan);
+             'light', v_lat, v_lng, null, me.subscription_plan);
       continue when (q ->> 'serviceable')::boolean is not true;
 
       -- The card itself is the Stripe customer's default payment method; a wallet payment
@@ -1253,7 +1517,7 @@ begin
         payments_mode, deposit_status)
       values (me.id, 'subscription_maintenance', q ->> 'tier', w, e,
         (q ->> 'total')::numeric, round((q ->> 'labor_hours')::numeric * 60), (q ->> 'crew_payout')::numeric, 0,
-        me.address, me.lat, me.lng,
+        v_address, v_lat, v_lng,
         nullif(q ->> 'hub_id', '')::uuid, (q ->> 'distance_miles')::numeric, (q ->> 'clean_subtotal')::numeric,
         (q ->> 'travel_fee')::numeric, (q ->> 'travel_fee_cleaner')::numeric, (q ->> 'rush')::boolean, (q ->> 'rush_fee')::numeric,
         (q ->> 'deposit')::numeric,
@@ -1261,7 +1525,7 @@ begin
         coalesce(nullif(me.home_flooring, '{}'), b.flooring, '{}'), 'light',
         (q ->> 'labor_hours')::numeric, me.subscription_plan, q, true,
         case when v_stripe then 'stripe' else 'simulated' end,
-        case when not v_stripe then null when (q ->> 'deposit')::numeric > 0 then 'due' else 'paid' end)
+        case when not v_stripe then null when private.chargeable_cents((q ->> 'deposit')::numeric) > 0 then 'due' else 'paid' end)
       returning id into v_job;
 
       -- Photo values are references already stored on the baseline job; they are copied as is
@@ -1274,6 +1538,9 @@ begin
       if not v_stripe then
         insert into payments (job_id, customer_id, amount, kind)
         values (v_job, me.id, (q ->> 'deposit')::numeric, 'deposit');
+      elsif (q ->> 'deposit')::numeric > 0 and private.chargeable_cents((q ->> 'deposit')::numeric) = 0 then
+        insert into payments (job_id, customer_id, amount, kind, status, method_label)
+        values (v_job, me.id, (q ->> 'deposit')::numeric, 'deposit', 'cancelled', 'Waived (under $0.50)');
       elsif (q ->> 'deposit')::numeric > 0 then
         v_task := private.queue_task(v_job, null, me.id, 'deposit_visit', (q ->> 'deposit')::numeric, null);
         insert into payments (job_id, customer_id, amount, kind, status, method_label)
@@ -1306,15 +1573,34 @@ begin
   res := public.owner_overview_base();
   return res || jsonb_build_object(
     'payments_mode', private.payments_mode(),
-    'collected', (select coalesce(sum(amount), 0) from payments
-                  where (status = 'succeeded' and kind in ('deposit', 'balance', 'adjustment', 'refund'))
-                     or (status = 'refunded' and kind = 'refund')),
+    -- In a live database only card-mode jobs are real money; the demo counts its simulated rows.
+    'collected', (select coalesce(sum(p.amount), 0) from payments p join jobs j on j.id = p.job_id
+                  where ((p.status = 'succeeded' and p.kind in ('deposit', 'balance', 'adjustment', 'refund'))
+                         or (p.status = 'refunded' and p.kind = 'refund'))
+                    and (j.payments_mode = 'stripe' or not (select live from app_settings where id = 1))),
+    -- Unpaid amounts whose clean was deleted (account deletion): write-off only.
+    'unpaid_detached', (select coalesce(jsonb_agg(jsonb_build_object(
+                          'task_id', t.id, 'kind', t.kind, 'amount', t.amount, 'status', t.status,
+                          'outcome_unknown', t.outcome_unknown, 'last_error', t.last_error, 'created_at', t.created_at)
+                          order by t.created_at, t.id), '[]'::jsonb)
+                        from payment_tasks t
+                        where t.job_id is null and t.kind in ('balance', 'deposit_visit') and t.status in ('processing', 'failed')),
+    -- Late cancellations / no-shows on plan visits whose deposit had not been collected yet:
+    -- nothing was kept. Listed for 60 days so the owner can decide what to do.
+    'uncollected_forfeits', (select coalesce(jsonb_agg(jsonb_build_object(
+                               'job_id', p.job_id, 'customer_id', p.customer_id, 'amount', p.amount,
+                               'cancelled_at', j.cancelled_at, 'cancel_reason', j.cancel_reason)
+                               order by p.created_at, p.id), '[]'::jsonb)
+                             from payments p join jobs j on j.id = p.job_id
+                             where p.kind = 'forfeit' and p.status = 'cancelled' and j.payments_mode = 'stripe'
+                               and p.created_at > now() - interval '60 days'),
     'unpaid_balances', (select coalesce(sum(t.amount), 0) from payment_tasks t join jobs j on j.id = t.job_id
                         where t.kind in ('balance', 'deposit_visit') and t.status in ('queued', 'processing', 'failed')
                           and j.status <> 'cancelled'),
     'unpaid', (select coalesce(jsonb_agg(jsonb_build_object(
                         'job_id', t.job_id, 'customer_id', t.customer_id, 'kind', t.kind, 'amount', t.amount,
-                        'status', case when t.status = 'failed' or t.schedule_step > 0 then 'failed' else 'due' end,
+                        'status', case when t.outcome_unknown then 'checking'
+                                       when t.status = 'failed' or t.schedule_step > 0 then 'failed' else 'due' end,
                         'attempts', t.attempts, 'outcome_unknown', t.outcome_unknown,
                         'next_attempt_at', case when t.status = 'queued' then t.next_attempt_at end,
                         'last_error', t.last_error) order by t.created_at, t.id), '[]'::jsonb)
@@ -1341,6 +1627,9 @@ declare
     '55555555-5555-4555-8555-555555555555', '66666666-6666-4666-8666-666666666666',
     '77777777-7777-4777-8777-777777777777']::uuid[];
 begin
+  -- Before the jobs go, so nothing of the demo's is "kept as owed" by release_job_money().
+  -- (If the caller is not allowed, reset_demo_base() raises and this is rolled back with it.)
+  delete from payment_tasks where customer_id = any (demo_ids);
   perform public.reset_demo_base(); -- refuses unless demo account + not live
   delete from payment_tasks where customer_id = any (demo_ids);
   delete from checkout_sessions where customer_id = any (demo_ids);
@@ -1373,6 +1662,49 @@ begin
   end if;
 end $$;
 
+-- SQL editor only. Stripe's test mode and live mode are separate worlds: a customer id, a saved
+-- card or a PaymentIntent made with test keys does not exist for the live keys. Run this
+-- after the last test and before the live keys go in. It forgets every stored Stripe customer
+-- id, card brand / last four / consent, and every checkout session that is not booked.
+-- If card payments are recorded that still matter (a succeeded or pending Stripe payment that
+-- was not refunded, or a payment task still waiting), it refuses unless called with
+-- 'CLEAR TEST DATA' — and then also cancels those waiting tasks, because the intents they
+-- point at cannot be charged or refunded with the new keys.
+create function private.clear_stripe_state(p_confirm text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_payments integer; v_tasks integer; n_customers integer; n_cards integer; n_sessions integer; n_cancelled integer := 0;
+begin
+  perform pg_advisory_xact_lock(784121);
+  select count(*) into v_payments from payments p
+  where p.stripe_payment_intent_id is not null and p.status in ('succeeded', 'pending')
+    and not exists (select 1 from payments r where r.job_id = p.job_id and r.kind = 'refund' and r.status = 'refunded');
+  select count(*) into v_tasks from payment_tasks where status in ('queued', 'processing', 'failed');
+  if (v_payments > 0 or v_tasks > 0) and p_confirm is distinct from 'CLEAR TEST DATA' then
+    raise exception 'There are % card payment(s) and % waiting payment task(s) on record. If they are all test-mode data, run private.clear_stripe_state(''CLEAR TEST DATA'').', v_payments, v_tasks;
+  end if;
+  if v_tasks > 0 then
+    update payments set status = 'cancelled', failure_message = 'Cleared with test-mode data', updated_at = now()
+    where status in ('pending', 'failed')
+      and id in (select payment_id from payment_tasks where status in ('queued', 'processing', 'failed'));
+    update payment_tasks set status = 'cancelled', outcome_unknown = false, last_error = 'Cleared with test-mode data', updated_at = now()
+    where status in ('queued', 'processing', 'failed');
+    get diagnostics n_cancelled = row_count;
+    update jobs set balance_status = case when balance_status in ('due', 'failed', 'checking') then null else balance_status end,
+                    deposit_status = case when deposit_status in ('due', 'failed', 'checking') then null else deposit_status end
+    where balance_status in ('due', 'failed', 'checking') or deposit_status in ('due', 'failed', 'checking');
+  end if;
+  delete from private.stripe_customers where true;
+  get diagnostics n_customers = row_count;
+  update profiles set card_brand = null, card_last4 = null, card_consent_at = null
+  where card_brand is not null or card_last4 is not null or card_consent_at is not null;
+  get diagnostics n_cards = row_count;
+  delete from checkout_sessions where status <> 'booked';
+  get diagnostics n_sessions = row_count;
+  delete from stripe_events where true;
+  return jsonb_build_object('stripe_customers', n_customers, 'cards', n_cards, 'checkout_sessions', n_sessions,
+                            'tasks_cancelled', n_cancelled);
+end $$;
+
 do $$
 begin
   if to_regclass('cron.job') is not null and to_regprocedure('cron.unschedule(bigint)') is not null then
@@ -1395,6 +1727,7 @@ grant execute on function public.reset_demo() to authenticated; -- refuses unles
 grant execute on function public.owner_retry_payment(uuid) to authenticated;
 grant execute on function public.owner_mark_paid_offline(uuid, text) to authenticated;
 grant execute on function public.owner_resolve_unknown_payment(uuid, boolean, text) to authenticated;
+grant execute on function public.owner_write_off_payment(uuid) to authenticated;
 grant execute on function public.crew_can_view_payments(uuid) to authenticated; -- payments policy runs as the caller
 
 -- The server routes (service role only; never anon or authenticated):
@@ -1402,6 +1735,7 @@ revoke execute on function
   public.pay_prepare_checkout(uuid, uuid, jsonb),
   public.pay_checkout(uuid, uuid),
   public.pay_attach_checkout_intent(uuid, uuid, text, text),
+  public.pay_mark_checkout_paid(uuid, text, integer, text, text),
   public.pay_finalize_checkout(uuid, text, integer, text, text),
   public.pay_claim_payment_tasks(integer),
   public.pay_complete_payment_task(uuid, boolean, text, text, boolean),
@@ -1418,6 +1752,7 @@ grant execute on function
   public.pay_prepare_checkout(uuid, uuid, jsonb),
   public.pay_checkout(uuid, uuid),
   public.pay_attach_checkout_intent(uuid, uuid, text, text),
+  public.pay_mark_checkout_paid(uuid, text, integer, text, text),
   public.pay_finalize_checkout(uuid, text, integer, text, text),
   public.pay_claim_payment_tasks(integer),
   public.pay_complete_payment_task(uuid, boolean, text, text, boolean),
@@ -1431,4 +1766,4 @@ grant execute on function
   public.pay_set_card(uuid, text, text, boolean)
   to service_role;
 -- No API role: confirm_clean_checked, owner_overview_base, reset_demo_base, go_live_base,
--- jobs_cancel_payment_tasks, jobs_keep_owed_refunds, everything in `private` (set_payments_mode, set_payments_config, …).
+-- jobs_cancel_payment_tasks, jobs_release_money, profiles_release_money, everything in `private` (set_payments_mode, set_payments_config, …).
