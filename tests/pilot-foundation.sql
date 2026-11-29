@@ -499,7 +499,7 @@ declare
     'set_visit_preference',
     -- 20261201000019 (pilot payments)
     'crew_can_view_payments', 'owner_mark_paid_offline', 'owner_resolve_unknown_payment', 'owner_retry_payment',
-    'owner_write_off_payment'];
+    'owner_payment_notes', 'owner_write_off_payment'];
   got text[]; hubs_before int; q jsonb;
 begin
   -- Signed-out visitors: exactly one function.
