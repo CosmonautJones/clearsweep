@@ -498,7 +498,8 @@ declare
     'owner_cancel_job', 'release_job', 'report_no_show', 'reschedule_job', 'save_push_subscription', 'set_owner_note',
     'set_visit_preference',
     -- 20261201000019 (pilot payments)
-    'crew_can_view_payments', 'owner_mark_paid_offline', 'owner_resolve_unknown_payment', 'owner_retry_payment'];
+    'crew_can_view_payments', 'owner_mark_paid_offline', 'owner_resolve_unknown_payment', 'owner_retry_payment',
+    'owner_write_off_payment'];
   got text[]; hubs_before int; q jsonb;
 begin
   -- Signed-out visitors: exactly one function.
