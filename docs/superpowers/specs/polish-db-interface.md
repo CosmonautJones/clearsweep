@@ -108,11 +108,16 @@ Refusals, all with code **`CS010`** (show the message as it is), checked in this
 | --- | --- |
 | a payment task of the user is `queued` / `processing`, or a checkout of theirs is `paid` and not yet booked | `A payment is in progress. You can remove your card once it has finished.` |
 | a payment task is parked (`failed` with unknown outcome) | `We are checking a payment made with this card. You can remove it once that is settled.` |
-| a card-mode job of theirs is `open` / `accepted` / `in_progress` / `pending_review` | `You have a clean booked. You can remove your card once it is finished and paid.` |
+| a card-mode job of theirs is not finished: any status except `completed` / `cancelled` (so also `touch_up` and `scope_adjustment_pending`) | `You have a clean booked. You can remove your card once it is finished and paid.` |
 | a card-mode job of theirs has a balance or visit deposit `due` / `failed` / `checking` | `You have a payment outstanding. You can remove your card once it is paid.` |
 | an active plan that is not paused (`subscription_status = 'active'` and not `recurring_paused`) | `Pause your plan before removing your card.` |
 
 Also `Account not found` (no profile for `p_user`; plain P0001).
+
+Not reasons to refuse: cleans booked in simulated mode, finished or cancelled payment tasks,
+a plan that is paused, anything belonging to another customer. A finally-declined balance
+(task `failed`, not unknown) is covered by the "payment outstanding" row through
+`jobs.balance_status = 'failed'`.
 
 ## A3. Booking horizon
 
@@ -164,20 +169,37 @@ accepted, revoked or expired); code **`CS011`**
 `Too many invite emails. Try again in an hour.` when this owner already had 20 invites
 emailed in the last hour, or `This invite has already been emailed 5 times.` (also `CS011`).
 The limit is enforced here, in the database, so it holds across serverless instances.
+The hourly count is over invites whose `invited_by` is `p_owner` (other than the one being
+sent) with `emailed_at` in the last 60 minutes; an invite that was emailed and then replaced
+by a re-invite still counts. Calling this function does not count as sending.
 
 ### `invite_mark_emailed(p_invite_id uuid) returns void` — service
 
 Call after the mail provider accepted the message. Sets `emailed_at = now()` and counts it.
 `Invite not found` for an unknown, accepted or revoked invite.
 
-## A5. Saved-card checkout
+Suggested route flow after `invite_crew` returned `{id, token, …}` to the owner's request:
+`invite_for_email(owner, id)` -> send -> `invite_mark_emailed(id)`; on `CS011` or when no
+mail provider is configured, answer truthfully and keep showing the link. "Send again" is the
+same three steps with the invite id from `list_crew().invites[]`. Re-inviting an address
+(`invite_crew` again) makes a new invite with a new link and `emailed_at` null.
 
-Waiting for `/home/claude/wt4-pay/docs/superpowers/specs/polish-pay-needs.md`. Nothing in
-`pay_prepare_checkout` / `pay_attach_checkout_intent` / `pay_finalize_checkout` depends on
-*how* the PaymentIntent was confirmed (new card or the saved payment method): they only see
-the intent id, the amount and the card brand / last four. `pay_prepare_checkout` already
-returns `stripe_customer_id`; `pay_customer(p_user)` returns `card_brand`, `card_last4`,
-`card_consent_at`.
+## A5. Saved-card checkout — answer to `polish-pay-needs.md`
+
+Read `/home/claude/wt4-pay/docs/superpowers/specs/polish-pay-needs.md` (commit 8ac50f9); every
+point is met, nothing in the checkout functions had to change:
+
+1. `pay_clear_card` is the only gate, a refusal changes nothing (tested: card and consent
+   still there after each refusal), refusals are `CS010` with customer wording, it is
+   repeatable (`cleared: false`, same `stripe_customer_id`), returns an object, refuses while
+   a checkout is `paid` and not booked, keeps the Stripe customer id.
+2. `pay_customer(p_user)` is unchanged: `card_brand` / `card_last4` are null after a removal
+   and are whatever `pay_finalize_checkout` / `pay_set_card` last wrote otherwise.
+3. Paying with the card on file: same session, same intent, same
+   `pay_mark_checkout_paid` -> `pay_finalize_checkout`. Tested: with a card on file,
+   `pay_prepare_checkout` returns the stored `stripe_customer_id`; finalizing with the same
+   brand / last four books, leaves the card label as it was and renews `card_consent_at`.
+   While that session is `paid` and not yet booked `pay_clear_card` refuses.
 
 ## Privileges (tested)
 
@@ -188,6 +210,17 @@ returns `stripe_customer_id`; `pay_customer(p_user)` returns `card_brand`, `card
 - no API role: the renamed inner functions and everything in schema `private`.
 - `crew_vetting`: RLS on, select for the owner only, no client writes.
 
+## Changes to existing answers (for whoever has tests on them)
+
+- A window further out than the horizon used to raise `Choose a new arrival window` (fixed 120
+  days). It now raises `CS009` `Pick a date within the next N days`, and with the default the
+  limit is 90 Detroit calendar days, not 120 x 24 hours. Every other `Choose a new arrival
+  window` case (missing, past, infinite, shorter than 1 h, longer than 8 h) is unchanged.
+- `list_crew()` has the extra keys shown above; nothing was removed or renamed.
+- `quote_job()` has the extra key `max_days_ahead`.
+- `tests/pilot-operations.sql`, `tests/pilot-foundation.sql` and `tests/pilot-payments.sql`
+  were updated for exactly these three points and the new function allowlists.
+
 ## Deviations from the 0.7 spec
 
 1. `owner_crew_vetting()` does not exist: the checklist is in `list_crew()` (the spec allowed either).
@@ -197,3 +230,7 @@ returns `stripe_customer_id`; `pay_customer(p_user)` returns `card_brand`, `card
 4. The horizon is counted in Detroit calendar days (not 24-hour periods from now), so the
    calendar's last enabled day and the database agree all day long.
 5. `invite_for_email` returns the token (it is stored) and enforces the per-owner rate limit.
+6. `crew_invites.email_count` is an extra column (the per-invite limit needs it).
+7. `list_assignable_crew()` is not filtered by the gate; `assign_job` refuses with `CS008`.
+8. `go_live()` (first run) also puts `max_days_ahead` back to 90; `reset_demo()` leaves the
+   demo owner's rate card alone, as it always has.

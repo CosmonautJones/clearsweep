@@ -858,6 +858,15 @@ begin
   update jobs set deposit_status = 'due' where id = jr;
   perform pg_temp.fails(format('select public.pay_clear_card(%L)', ravi), c_owed, 'CS010');
   update jobs set deposit_status = 'paid', balance_status = 'paid' where id = jr;
+  -- Other people's money is no reason: Dee has a refund waiting, a charge nobody heard back
+  -- from, a checkout paid and not booked, and a deposit still owed.
+  insert into payment_tasks (customer_id, kind, amount, stripe_intent_id) values (dee, 'refund', 5, 'pi_dee_refund');
+  insert into payment_tasks (customer_id, kind, amount, status, outcome_unknown) values (dee, 'balance', 7, 'failed', true);
+  insert into checkout_sessions (id, customer_id, payload, status, stripe_payment_intent_id, paid_at, paid_amount_cents)
+  values (gen_random_uuid(), dee, '{}', 'paid', 'pi_dee_paid', now(), 4500);
+  insert into jobs (customer_id, status, booking_type, service_tier, scheduled_window, scheduled_end, address, lat, lng, sqft, bedrooms, bathrooms, flooring, condition, payments_mode, deposit_status)
+  values (dee, 'cancelled', 'one_time', 'standard', pg_temp.day(3), pg_temp.day(3) + interval '3 hours', '2 Opal Way, Ypsilanti, MI', 42.25, -83.6, 1200, 2, 1, '{}', 'moderate', 'stripe', 'failed');
+  perform pg_temp.fails(format('select public.pay_clear_card(%L)', dee), c_busy, 'CS010');
   r := public.pay_clear_card(ravi);
   assert r = '{"stripe_customer_id": "cus_ravi", "cleared": true, "card_brand": "mastercard", "card_last4": "5454"}'::jsonb, format('ravi: %s', r);
   -- Somebody else's unpaid clean or waiting payment is nobody else's problem.
