@@ -8,6 +8,24 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.7.4 — 2026-12-03
+
+No database change. Map improvements, Uber-style.
+
+- **Find yourself again.** Every map (cleaner radar, owner overview, hubs) has a locate button in the
+  bottom corner. The first tap asks the browser for your location and shows a blue "you are here"
+  dot with an accuracy halo (and a direction cone while moving); later taps fly back to it. If
+  location is off, it goes to your base (cleaners) or the main hub (owner) and says so. Nothing
+  asks for location on page load; if the browser already allowed it, the dot just appears.
+- **Re-center pill.** Pan or zoom away until you (or your base) are off the map and a blue
+  "Re-center" button appears at the bottom.
+- **The map stops fighting you.** Once you pan or zoom, new jobs arriving no longer snap the view
+  back. Swiping offer cards slides the selected job into view instead. A "Show everything" button
+  puts back the automatic view.
+- **Zoom buttons on computers.** + / − appear on mouse-driven screens only; phones keep pinch.
+- **Directions.** The cleaner's active job now opens driving directions from where they are
+  (Google Maps) instead of just a search for the address.
+
 ## 0.7.3 — 2026-12-03
 
 PR #13. No database change.

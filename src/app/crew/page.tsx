@@ -309,6 +309,7 @@ export default function CrewRadarPage() {
           onSelect={selectPin}
           insetTop={primaryActive ? 196 : 100}
           insetBottom={32}
+          homeLabel="your base"
           className="absolute! inset-0"
         />
 

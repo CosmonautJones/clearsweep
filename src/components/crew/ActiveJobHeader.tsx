@@ -7,7 +7,7 @@ import type { Job } from "@/lib/types";
 import { bedBath, cleanShareOf, mapsUrl, payoutOf, sqftLabel, travelShareOf } from "./crewData";
 import { OfferBadges } from "./RadarJobCard";
 
-/** Active-job header: customer, address + Open in Maps, window, payout split, deposit badge, home facts, notes. */
+/** Active-job header: customer, address + Directions, window, payout split, deposit badge, home facts, notes. */
 export function ActiveJobHeader({ job, customerName, roomCount }: { job: Job; customerName: string; roomCount: number }) {
   const travel = travelShareOf(job);
   const facts = [sqftLabel(job.sqft), bedBath(job), job.condition && `${CONDITION_LABEL[job.condition]} condition`].filter(Boolean);
@@ -41,12 +41,13 @@ export function ActiveJobHeader({ job, customerName, roomCount }: { job: Job; cu
           href={mapsUrl(job.address)}
           target="_blank"
           rel="noopener noreferrer"
+          aria-label={`Directions to ${job.address}`}
           className="flex items-center gap-2 rounded-xl bg-surface px-3 py-2.5 text-sm font-semibold active:bg-surface-2"
         >
           <MapPin className="h-4 w-4 shrink-0 text-brand" />
           <span className="min-w-0 flex-1 truncate">{job.address}</span>
           <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-brand">
-            Open in Maps <ExternalLink className="h-3.5 w-3.5" />
+            Directions <ExternalLink className="h-3.5 w-3.5" />
           </span>
         </a>
 

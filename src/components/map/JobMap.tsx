@@ -34,6 +34,10 @@ export interface JobMapProps {
   /** Pixels covered by overlays at the top / bottom (floating bars, sheets) — kept clear when fitting pins. */
   insetTop?: number;
   insetBottom?: number;
+  /** What the red center dot is, in words ("your base", "the BrightClean hub"). Used by the locate fallback. */
+  homeLabel?: string;
+  /** Distance in px from the bottom edge for the locate / zoom buttons (defaults to insetBottom + 12). */
+  controlsBottom?: number;
 }
 
 // Leaflet touches `window` at import time, so the real map is client-only.
@@ -42,7 +46,10 @@ const LeafletMap = dynamic(() => import("./LeafletMap"), {
   loading: () => <div className="h-full w-full animate-pulse bg-surface-2" />,
 });
 
-/** Crew radar map: base location (pulsing dot), radius circle, hubs and price-tag job pins over OSM tiles. */
+/**
+ * Crew radar / owner map: base location (pulsing dot), radius circle, hubs and price-tag job pins over OSM tiles,
+ * plus the device's own position (blue dot), a locate / re-center button, "show everything" and desktop zoom.
+ */
 export function JobMap({ className, dark, ...props }: JobMapProps) {
   return (
     <div className={clsx("relative isolate overflow-hidden", dark ? "cs-dark bg-[#16181d]" : "bg-surface-2", className)}>

@@ -39,7 +39,9 @@ export function areaOf(address?: string | null) {
   return parts[1] ?? parts[0];
 }
 
-export const mapsUrl = (address: string) => `https://maps.google.com/?q=${encodeURIComponent(address)}`;
+/** Turn-by-turn directions from wherever the cleaner is now (opens the Google Maps app on phones that have it). */
+export const mapsUrl = (address: string) =>
+  `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}&travelmode=driving`;
 
 /** Total crew payout (clean share + travel share). */
 export const payoutOf = (j: Pick<Job, "crew_payout">) => num(j.crew_payout);

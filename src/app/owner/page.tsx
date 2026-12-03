@@ -121,7 +121,16 @@ export default function OwnerOverview() {
           </span>
         </div>
         <div className="relative">
-          <JobMap center={center} radiusMiles={radius} pins={pins} selectedId={sel} onSelect={(id) => setSel((s) => (s === id ? null : id))} className="h-72 md:h-96" />
+          <JobMap
+            center={center}
+            radiusMiles={radius}
+            pins={pins}
+            selectedId={sel}
+            onSelect={(id) => setSel((s) => (s === id ? null : id))}
+            homeLabel={hub ? `the ${hub.name} hub` : "the map's center"}
+            controlsBottom={selected ? 96 : 12}
+            className="h-72 md:h-96"
+          />
           {selected && (
             <div className="absolute inset-x-3 bottom-3 z-[400] flex items-center gap-3 rounded-2xl bg-white p-3 shadow-2xl animate-fade-in">
               <div className="min-w-0 flex-1">
