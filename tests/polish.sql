@@ -857,8 +857,14 @@ begin
   values (ravi, 'cancelled', 'one_time', 'standard', pg_temp.day(3), pg_temp.day(3) + interval '3 hours', '1 Opal Way, Ypsilanti, MI', 42.25, -83.6, 1200, 2, 1, '{}', 'moderate', 'stripe', 'checking')
   returning id into jr;
   perform pg_temp.fails(format('select public.pay_clear_card(%L)', ravi), c_owed, 'CS010');
+  -- Due or failed on a cancelled clean is not (nothing is owed there, 20261203000021); the card
+  -- goes, and is put back for what follows.
   update jobs set deposit_status = 'due' where id = jr;
-  perform pg_temp.fails(format('select public.pay_clear_card(%L)', ravi), c_owed, 'CS010');
+  assert (public.pay_clear_card(ravi) ->> 'cleared')::boolean, 'a cancelled clean with a deposit due must not hold the card';
+  perform public.pay_set_card(ravi, 'mastercard', '5454', true);
+  update jobs set deposit_status = 'failed' where id = jr;
+  assert (public.pay_clear_card(ravi) ->> 'cleared')::boolean, 'a cancelled clean with a failed deposit must not hold the card';
+  perform public.pay_set_card(ravi, 'mastercard', '5454', true);
   update jobs set deposit_status = 'paid', balance_status = 'paid' where id = jr;
   -- Other people's money is no reason: Dee has a refund waiting, a charge nobody heard back
   -- from, a checkout paid and not booked, and a deposit still owed.
