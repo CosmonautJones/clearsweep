@@ -22,3 +22,9 @@
   fill: #10b981;
   stroke-dasharray: 6 6;
 }
+
+/* GPS accuracy halo around the blue "you are here" dot. */
+.cs-accuracy {
+  stroke: #2563eb;
+  fill: #2563eb;
+}

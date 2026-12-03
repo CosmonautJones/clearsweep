@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import { Circle, MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
 import type { JobMapProps, MapHub, MapPin } from "./JobMap";
+import { LiveDot, MapControls } from "./MapControls";
+import { useLiveLocation } from "./useLiveLocation";
 import "./map.css";
 
 const METERS_PER_MILE = 1609.344;
@@ -137,6 +139,9 @@ function FitRadius({
   selectedId,
   insetTop,
   insetBottom,
+  follow,
+  nonce,
+  programmaticUntil,
 }: {
   center: [number, number];
   radiusMiles: number;
@@ -144,6 +149,11 @@ function FitRadius({
   selectedId?: string | null;
   insetTop: number;
   insetBottom: number;
+  /** Off once the user has panned / zoomed: new jobs then no longer yank the view away from where they are looking. */
+  follow: boolean;
+  /** Bumped by "Show everything" to re-frame even when nothing else changed. */
+  nonce: number;
+  programmaticUntil: React.MutableRefObject<number>;
 }) {
   const map = useMap();
   const [lat, lng] = center;
@@ -156,6 +166,8 @@ function FitRadius({
     .sort()
     .join("|");
   useEffect(() => {
+    if (!follow) return;
+    programmaticUntil.current = Date.now() + 300;
     const pts = key ? key.split("|").map((s) => s.split(",").map(Number) as [number, number]) : [];
     // Horizontal padding > half a price tag (~40px) so edge pins are never clipped by the map frame.
     const opts = { paddingTopLeft: [48, 36 + insetTop] as L.PointTuple, paddingBottomRight: [48, 16 + insetBottom] as L.PointTuple };
@@ -169,7 +181,36 @@ function FitRadius({
         animate: false,
       });
     }
-  }, [map, lat, lng, radiusMiles, key, insetTop, insetBottom]);
+  }, [map, lat, lng, radiusMiles, key, insetTop, insetBottom, follow, nonce, programmaticUntil]);
+  return null;
+}
+
+/** While the user is driving the map, a newly selected pin (card swipe) is slid into view instead of re-framing everything. */
+function KeepSelectedInView({
+  pin,
+  follow,
+  insetTop,
+  insetBottom,
+  programmaticUntil,
+}: {
+  pin: MapPin | undefined;
+  follow: boolean;
+  insetTop: number;
+  insetBottom: number;
+  programmaticUntil: React.MutableRefObject<number>;
+}) {
+  const map = useMap();
+  const lat = pin?.lat;
+  const lng = pin?.lng;
+  // Read the rest through a ref: this must fire only when the selection moves, never just because the user started dragging.
+  const opts = useRef({ follow, insetTop, insetBottom });
+  opts.current = { follow, insetTop, insetBottom };
+  useEffect(() => {
+    const o = opts.current;
+    if (o.follow || lat == null || lng == null) return;
+    programmaticUntil.current = Date.now() + 1000;
+    map.panInside([lat, lng], { paddingTopLeft: [56, 56 + o.insetTop], paddingBottomRight: [72, 24 + o.insetBottom] });
+  }, [map, lat, lng, programmaticUntil]);
   return null;
 }
 
@@ -227,7 +268,29 @@ function HubMarker({ hub }: { hub: MapHub }) {
   );
 }
 
-export default function LeafletMap({ center, radiusMiles, pins, selectedId, onSelect, dark = false, hubs = [], insetTop = 0, insetBottom = 0 }: Omit<JobMapProps, "className">) {
+export default function LeafletMap({
+  center,
+  radiusMiles,
+  pins,
+  selectedId,
+  onSelect,
+  dark = false,
+  hubs = [],
+  insetTop = 0,
+  insetBottom = 0,
+  homeLabel = "the map's center",
+  controlsBottom,
+}: Omit<JobMapProps, "className">) {
+  const live = useLiveLocation();
+  const [follow, setFollow] = useState(true);
+  const [nonce, setNonce] = useState(0);
+  const programmaticUntil = useRef(0);
+  const onUserMove = useCallback(() => setFollow(false), []);
+  const onOverview = useCallback(() => {
+    setFollow(true);
+    setNonce((n) => n + 1);
+  }, []);
+  const selectedPin = pins.find((p) => p.id === selectedId);
   return (
     <MapContainer
       center={center}
@@ -249,9 +312,33 @@ export default function LeafletMap({ center, radiusMiles, pins, selectedId, onSe
       {hubs.map((h) => (
         <HubMarker key={`${h.lat},${h.lng},${h.label}`} hub={h} />
       ))}
-      <Marker position={center} icon={baseIcon} interactive={false} zIndexOffset={-100} />
+      <Marker position={center} icon={baseIcon} interactive={false} zIndexOffset={-100} title={homeLabel} />
       <Pins pins={pins} selectedId={selectedId} hubs={hubs} center={center} dark={dark} onSelect={onSelect} />
-      <FitRadius center={center} radiusMiles={radiusMiles} pins={pins} selectedId={selectedId} insetTop={insetTop} insetBottom={insetBottom} />
+      {live.pos && <LiveDot pos={live.pos} />}
+      <FitRadius
+        center={center}
+        radiusMiles={radiusMiles}
+        pins={pins}
+        selectedId={selectedId}
+        insetTop={insetTop}
+        insetBottom={insetBottom}
+        follow={follow}
+        nonce={nonce}
+        programmaticUntil={programmaticUntil}
+      />
+      <KeepSelectedInView pin={selectedPin} follow={follow} insetTop={insetTop} insetBottom={insetBottom} programmaticUntil={programmaticUntil} />
+      <MapControls
+        home={center}
+        homeLabel={homeLabel}
+        live={live}
+        follow={follow}
+        onUserMove={onUserMove}
+        onOverview={onOverview}
+        programmaticUntil={programmaticUntil}
+        insetTop={insetTop}
+        bottom={controlsBottom ?? insetBottom + 12}
+        dark={dark}
+      />
     </MapContainer>
   );
 }

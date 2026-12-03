@@ -172,6 +172,7 @@ export default function OwnerHubs() {
           pins={pins}
           selectedId={sel}
           onSelect={(id) => setSel((s) => (s === id ? null : id))}
+          homeLabel={primary ? `the ${primary.name} hub` : "the map's center"}
           className="h-64 md:h-80"
         />
         <p className="px-4 py-2.5 text-xs text-ink-3">
