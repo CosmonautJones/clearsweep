@@ -30,6 +30,12 @@ export interface PaymentsDb {
   /** Stores the Stripe customer unless one is stored already; returns the stored id. */
   setCustomer(userId: string, stripeCustomerId: string): Promise<string>;
   setCard(userId: string, brand: string, last4: string, consent: boolean): Promise<void>;
+  /**
+   * Forgets the card label and consent — or throws the database's refusal (a clean booked, a
+   * payment in progress, an active plan…) having changed nothing. Repeatable: it answers the
+   * stored Stripe customer id again when nothing was left to clear.
+   */
+  clearCard(userId: string): Promise<{ stripeCustomerId: string | null }>;
   queueBalanceRetry(userId: string, jobId: string): Promise<void>;
 }
 
@@ -84,6 +90,9 @@ export interface CustomerRow {
   stripeCustomerId: string | null;
   email: string | null;
   fullName: string | null;
+  /** The card label the app shows the customer (`profiles.card_brand` / `card_last4`); null = no card on file. */
+  cardBrand: string | null;
+  cardLast4: string | null;
 }
 
 type Row = Record<string, unknown>;
@@ -254,6 +263,8 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
         stripeCustomerId: str(d.stripe_customer_id),
         email: str(d.email, 320),
         fullName: str(d.full_name, 200),
+        cardBrand: str(d.card_brand, 40),
+        cardLast4: typeof d.card_last4 === "string" && /^\d{4}$/.test(d.card_last4) ? d.card_last4 : null,
       };
     },
     async setCustomer(userId, stripeCustomerId) {
@@ -264,6 +275,16 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
     },
     async setCard(userId, brand, last4, consent) {
       await call("pay_set_card", { p_user: userId, p_brand: brand, p_last4: last4, p_consent: consent });
+    },
+    async clearCard(userId) {
+      const fn = "pay_clear_card";
+      const d = await call(fn, { p_user: userId });
+      // Documented: a JSON object with `stripe_customer_id`. A bare id is understood too. Anything
+      // else — including nothing at all — is not proof the card was cleared.
+      if (typeof d === "string") return { stripeCustomerId: str(d) };
+      if (!isRow(d) || !("stripe_customer_id" in d)) throw bad(fn);
+      if (d.stripe_customer_id !== null && str(d.stripe_customer_id) === null) throw bad(fn);
+      return { stripeCustomerId: str(d.stripe_customer_id) };
     },
     async queueBalanceRetry(userId, jobId) {
       await call("pay_queue_balance_retry", { p_user: userId, p_job_id: jobId });

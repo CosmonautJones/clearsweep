@@ -34,8 +34,50 @@ says "Online booking is being set up".
 - Open the endpoint → **Reveal signing secret** → put it in `STRIPE_WEBHOOK_SECRET` → redeploy.
   (The secret printed by `stripe listen` is a different one, for local use only.)
 
-The app asks Stripe for **cards only** on every payment and saved card, whatever is switched on
-under Settings → Payments → Payment methods; nothing needs changing there.
+## 2a. Cards only: switch Link off (required)
+
+**Why this is needed.** The app asks Stripe for cards only on every payment and saved card
+(`allowed_payment_method_types: ["card"]` on the server, `allowedPaymentMethodTypes: ["card"]` in
+the form). That is not enough on its own: in a card integration **Link is part of `card`**
+(Stripe: "To include Link in a card integration, pass `card` in the
+`allowed_payment_method_types` parameter"), and Link is switched on for new accounts. With Link
+come the things seen in the first live test on 2026-12-03: the **Bank** tab (Link's "Instant
+Bank Payments", enabled automatically with Link, with Stripe's own cash-back badge such as
+"$5 back") and the **"Secure, fast checkout with Link"** box. A payment made that way arrives
+as a payment method of type `card` with wallet `link` (a bank account even shows as brand `link`,
+last four `0000`), so nothing on the server can tell it apart beforehand.
+
+**What the code does (0.7.0).** Every card form is created with
+`wallets: { link: "never", applePay: "never", googlePay: "never" }` — Stripe.js's documented switch
+for hiding Link and the two wallets in the Payment Element. The server also refuses to put a Link
+payment method on file through "Update card", never offers one as the "card on file" at checkout,
+and writes `payments: complete: paid through Link, not a typed card` to the log if a checkout
+was nevertheless paid through Link (that booking stands; the money is real).
+
+**What you must do in the dashboard** (in the same mode you are testing — test/sandbox now, and
+again in live mode before going live; the two have separate settings):
+
+1. Stripe dashboard → **Settings → Payments → Payment methods**
+   (`https://dashboard.stripe.com/settings/payment_methods`; test mode:
+   `https://dashboard.stripe.com/test/settings/payment_methods`).
+2. If the page shows more than one **configuration**, do this for each of them (Stripe: Link is
+   switched per payment method configuration).
+3. Under **Wallets**, find **Link** and turn it **off**. This is the only switch for the Bank tab
+   too: Stripe documents no way to keep Link but drop Instant Bank Payments.
+4. Leave **Cards** on. Apple Pay and Google Pay may stay as they are (the form hides them).
+5. Optional, only matters while Link is on: **Settings → Link**
+   (`https://dashboard.stripe.com/settings/link`) has the switch for showing cash-back offers.
+6. Wait a few minutes (Stripe says the change can take that long), then hard-reload the checkout.
+
+**Check** (this has not been verified by the developer against a real account — please look):
+open the checkout sheet and "Update card". Each must show **only** card number, expiry, CVC and
+ZIP/country: no tabs, no "Bank", no "$5 back", no Link box, no Apple Pay / Google Pay button.
+If a tab or the Link box is still there with Link off in the dashboard, send a screenshot to the
+developer together with the mode (test/live) you were in.
+
+Doc pages this is based on: `docs.stripe.com/payments/link/link-payment-integrations`,
+`docs.stripe.com/payments/link/instant-bank-payments`, `docs.stripe.com/payments/link/link-payment-methods`,
+`docs.stripe.com/payments/link/checkout-link` (disabling), `docs.stripe.com/js` (Payment Element `wallets`).
 
 ## 3. Database (Supabase SQL editor)
 
@@ -77,6 +119,20 @@ Any future expiry, any CVC, any ZIP. Use a fresh customer account (or a new book
 | 3 | `4000 0000 0000 9995` | Same | "Your card has insufficient funds." No job, no payment. Retry with 4242 on the same screen → booked once. |
 | 4 | `4000 0000 0000 0341` | Pay the deposit (succeeds, card is saved), then finish the clean and approve it | The balance charge **fails**: job shows balance **failed** with "Update card and retry", customer and owner get a "payment failed" notification. Update the card to 4242, press retry → balance **paid**. |
 
+## 5a. Card on file at checkout, and "Remove card"
+
+Use the customer from row 1 (visa •••• 4242 on file) once that clean is finished and paid.
+
+| # | Do this | Expect |
+| --- | --- | --- |
+| 1 | Book another clean. At checkout "Pay with Visa •••• 4242" is preselected and there is **no card form**. Tick the box, pay. | Booked. Stripe → Payments: one payment for exactly the deposit on the same customer. In Developers → Logs the confirm request (`POST /v1/payment_intents/pi_…/confirm`) shows `payment_method: pm_…` and `use_stripe_sdk: true`, and **no** `off_session`. |
+| 2 | Save `4000 0027 6000 3184` (always asks for 3-D Secure) with "Update card", then book and pay with the card on file. | Stripe's bank-check window opens on the page → **Complete** → booked. **Fail** → "Your bank didn't approve that payment…", the card form appears on the same screen, nothing is charged; pay with 4242 there → booked once. |
+| 3 | Save `4000 0000 0000 0341` (attaches, then declines when charged) with "Update card", then pay with the card on file. | The bank's decline sentence, then the card form on the same screen. Pay with 4242 → booked once; the account menu now shows visa •••• 4242 and Stripe → Customers shows **one** card (the 0341 card is gone). |
+| 4 | At checkout choose "Use a different card" and pay with `5555 5555 5555 4444`. | Booked; card on file is now Mastercard •••• 4444; Stripe → Customers shows only that card. |
+| 5 | Account menu → **Remove card** while that clean is still open. | Refused with the reason ("You have a clean booked…"). Nothing changes in Stripe. |
+| 6 | Finish and pay that clean (or cancel it), then **Remove card** → confirm. | "Your card was removed." Account menu: "No card on file". Stripe → Customers → that customer: **no payment methods** (the customer itself stays). The next checkout shows the card form only. |
+| 7 | With a card on file, delete the card in Stripe (Customers → the customer → payment method → ⋯ → Delete), then pay with the card on file in the app. | "Your saved card can't be used for this payment. Enter a card to continue." with the card form; nothing charged; paying with a typed card books once. |
+
 ## 6. Balance charge and refund
 
 - **Balance:** on a job booked with card 1, crew completes the clean, customer approves the
@@ -111,6 +167,8 @@ must be cleared before the first real booking. In this order:
   (`checkout_session`, or `task_id` / `job` / `kind` / `attempt` — `attempt` is the database's key for
   that one charge attempt).
 - **Customers** — one per ClearSweep customer, with the saved card (the default payment method).
+  There is never more than one card: saving or paying with a new card detaches the old one, and
+  "Remove card" detaches it.
 - **Developers → Webhooks → your endpoint → Event deliveries** — every delivery should be `200`.
   A `400` means the signing secret is wrong; a `500` is retried by Stripe automatically.
 - **Developers → Logs** — every API request the app made, with its idempotency key. Filter by

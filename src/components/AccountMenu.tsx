@@ -16,7 +16,7 @@ import { formatPhone, initialsOf, nameError, normalizePhone, phoneError, rpcErro
 import { errMsg } from "@/lib/format";
 import { APP_VERSION } from "@/lib/version";
 import { LazyCardSheet } from "@/components/checkout/lazy";
-import { saveCard } from "@/lib/payments/client";
+import { removeCard, saveCard } from "@/lib/payments/client";
 import { CARD_NOT_SAVED, cardOutcome, setupReturn } from "@/lib/payments/cardFlow";
 import { STRIPE_RETURN_PARAMS } from "@/lib/payments/checkoutMachine";
 import { cardLabel } from "@/lib/payments/receipt";
@@ -38,6 +38,9 @@ export function AccountMenu() {
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cardOpen, setCardOpen] = useState(false);
+  // "Remove card": asked twice (button, then confirm); the server decides whether it may go.
+  const [removeAsk, setRemoveAsk] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const payMode = usePaymentsMode();
   // Absent before the payments migration, and for anyone who has never paid by card.
   const card = cardLabel(profile?.card_brand, profile?.card_last4);
@@ -85,6 +88,7 @@ export function AccountMenu() {
     setTouched(false);
     setSaved(false);
     setError(null);
+    setRemoveAsk(false);
   }, [open, storedName, storedPhone]);
 
   const email = session?.user.email ?? "";
@@ -114,6 +118,18 @@ export function AccountMenu() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const doRemoveCard = async () => {
+    if (removing) return;
+    setRemoving(true);
+    const result = await removeCard();
+    setRemoving(false);
+    setRemoveAsk(false);
+    // A refusal carries the reason in the server's own words (a clean booked, a plan to pause…).
+    if (result.kind === "error") return setCardNotice({ ok: false, text: result.message });
+    await refreshProfile();
+    setCardNotice({ ok: true, text: "Your card was removed." });
   };
 
   const doSignOut = async () => {
@@ -232,6 +248,34 @@ export function AccountMenu() {
                   {card ? "Update card" : "Add a card"}
                 </Button>
               )}
+              {payMode === "stripe" &&
+                card &&
+                (removeAsk ? (
+                  <div role="group" aria-label="Remove card" className="space-y-2 rounded-xl bg-surface-2 p-3">
+                    <p className="text-sm text-ink-2">
+                      Remove {card}? It won&apos;t be charged again. You&apos;ll enter a card the next time you book.
+                    </p>
+                    <div className="flex gap-2">
+                      <Button variant="secondary" className="min-w-0 flex-1" disabled={removing} onClick={() => setRemoveAsk(false)}>
+                        Keep card
+                      </Button>
+                      <Button variant="danger" className="min-w-0 flex-1" loading={removing} onClick={doRemoveCard}>
+                        Remove card
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="flex min-h-11 w-full items-center justify-center rounded-full text-[15px] font-semibold text-red-700 hover:bg-surface-2"
+                    onClick={() => {
+                      setCardNotice(null);
+                      setRemoveAsk(true);
+                    }}
+                  >
+                    Remove card
+                  </button>
+                ))}
             </section>
           )}
 

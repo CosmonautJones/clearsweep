@@ -1,6 +1,6 @@
 // Imported only by the lazily loaded Stripe components: nothing here reaches a simulated-mode page.
 import { loadStripe } from "@stripe/stripe-js/pure";
-import type { Appearance, Stripe } from "@stripe/stripe-js";
+import type { Appearance, Stripe, StripePaymentElementOptions } from "@stripe/stripe-js";
 import { cleanKey } from "@/lib/payments/mode";
 import { STRIPE_PUBLISHABLE_KEY } from "@/lib/payments/usePaymentsMode";
 
@@ -31,3 +31,18 @@ export const STRIPE_LOAD_ERROR = "The secure card form couldn't load. Check your
  * `allowedPaymentMethodTypes`; there is no `paymentMethodTypes` on deferred-mode options).
  */
 export const CARD_ONLY: string[] = ["card"];
+
+/**
+ * Options of every Payment Element in the app. `allowedPaymentMethodTypes: ["card"]` alone is not
+ * card-only: in a card integration Link is part of `card` (Stripe: "To include Link in a card
+ * integration, pass `card` in `allowed_payment_method_types`"), and with Link come its "Bank" tab
+ * (Instant Bank Payments, with Stripe's cash-back badge) and the "checkout with Link" sign-up —
+ * whenever Link is switched on for the Stripe account, which it is by default. The Payment Element
+ * has no payment-method-type switch for that; what it has is `wallets`, the documented way to hide
+ * Link, Apple Pay and Google Pay ("set its property in `wallets` to `never`").
+ * The account-side switch is described in scripts/stripe-testmode.md §2a.
+ */
+export const PAYMENT_ELEMENT_OPTIONS: StripePaymentElementOptions = {
+  layout: "tabs",
+  wallets: { applePay: "never", googlePay: "never", link: "never" },
+};
