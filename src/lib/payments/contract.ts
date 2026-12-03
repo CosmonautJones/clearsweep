@@ -26,6 +26,10 @@ export const PAYMENT_ROUTES = {
  * - `not_found` 404 — no such checkout / job for this user.
  * - `payment_incomplete` 409 — the intent has not been paid (needs a card, 3-D Secure not finished, cancelled).
  * - `card_error` 402 — the card was refused; `error` is Stripe's customer-facing message.
+ * - `saved_card_unavailable` 402 — `use_saved_card` was sent but there is no card on file the server
+ *   may charge (removed in Stripe, not the card the app shows, or not a card). Nothing was charged
+ *   and the checkout is still open: show the card form and call start again WITHOUT
+ *   `use_saved_card`, same `request_id`.
  * - `CS001` 409 — the quote changed (or the booking can no longer be made as paid for). Refresh the
  *   quote and start again with a NEW `request_id`. What happened to the money is in `refunded`
  *   (see `PaymentsError.refunded`): never guess it from which route answered.
@@ -42,6 +46,12 @@ export const PAYMENT_ROUTES = {
  * created without a client secret (deferred mode) must match with
  * `allowedPaymentMethodTypes: ["card"]` — not `paymentMethodTypes`, which Stripe.js rejects on
  * this API version.
+ *
+ * Link: `card` includes Link (and Link's "Bank" option) whenever Link is switched on for the
+ * Stripe account — it is not a separate payment method type in a card integration. Every
+ * Payment Element must therefore also be created with
+ * `wallets: {applePay: "never", googlePay: "never", link: "never"}` (see `stripeLoader.ts`),
+ * and Link should be off in the dashboard (scripts/stripe-testmode.md §2a).
  */
 export type PaymentsErrorCode =
   | "unauthorized"
@@ -52,6 +62,7 @@ export type PaymentsErrorCode =
   | "not_found"
   | "payment_incomplete"
   | "card_error"
+  | "saved_card_unavailable"
   | "CS001"
   | "CS004"
   | "CS005"
@@ -119,6 +130,14 @@ export interface CheckoutStartRequest {
   location_token: string;
   /** Must be literally `true`: the customer ticked the authorisation checkbox. */
   consent: true;
+  /**
+   * `true`: pay with the card on file instead of a typed card. Only this yes/no is sent — never a
+   * payment method id, brand or last four: the server finds the card in Stripe by the signed-in
+   * user's own Stripe customer and refuses (`saved_card_unavailable`) unless it is the card the
+   * app shows as on file. Everything else about the request is unchanged (same `request_id`
+   * rules, same amount from the database, consent still required).
+   */
+  use_saved_card?: boolean;
 }
 
 /**
@@ -132,6 +151,16 @@ export interface CheckoutStartPending {
   deposit: number;
   deposit_cents: number;
   quote: Quote;
+  /**
+   * Only on a `use_saved_card` request, and only when the bank wants the customer to approve the
+   * payment (3-D Secure): the server has already confirmed the intent with the saved card, so do
+   * NOT call `confirmPayment` / `confirmSetup`. Call `stripe.handleNextAction({clientSecret})`,
+   * then `/api/checkout/complete`. (A saved-card payment that needs no approval answers
+   * `{job_id}` or 202 straight away.)
+   */
+  next_action?: "authenticate";
+  /** With `next_action`: the card being authenticated, as Stripe has it. */
+  saved_card?: CardOnFile;
 }
 /** 200 when this request id is already booked (lost response, double tap, paid in another tab). */
 export interface CheckoutBooked {
@@ -161,6 +190,11 @@ export interface CardOnFile {
  * - `{}` → `CardSetupResponse`: confirm with `stripe.confirmSetup`, then
  * - `{setup_intent: "seti_…"}` → `CardSavedResponse` (the card is now the one charged later).
  *   The second call is optional (a webhook does the same) but makes the new card show immediately.
+ *   Saving a card detaches every other card of the customer in Stripe: one card on file.
+ * - `{remove: true}` → `CardRemovedResponse`: the card is detached in Stripe and the label and
+ *   consent are cleared. 409 `rejected` with the database's own sentence while the card is still
+ *   needed (a clean booked, a payment in progress or outstanding, an active plan). 502
+ *   `unavailable` = not finished (the label may already be gone): send the same call again.
  */
 export interface CardRequest {
   setup_intent?: string;
@@ -169,6 +203,12 @@ export interface CardRequest {
    * checkout; it is recorded as their consent to later charges on the new card.
    */
   consent?: boolean;
+  /** Must be literally `true`; cannot be combined with `setup_intent`. */
+  remove?: true;
+}
+/** 200 from `{remove: true}`. Also the answer when there was no card to remove. */
+export interface CardRemovedResponse {
+  removed: true;
 }
 export interface CardSetupResponse {
   client_secret: string;

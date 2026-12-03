@@ -12,11 +12,19 @@ export interface RequestOpts {
 export interface ApiCard {
   brand?: string | null;
   last4?: string | null;
+  /** `type: "link"` = paid through a Link account (a card kept in Link, or a bank account). */
+  wallet?: { type?: string | null } | null;
 }
 export interface ApiPaymentMethod {
   id: string;
   card?: ApiCard | null;
 }
+/** What a server-side confirmation sends: the saved card, and "the browser's Stripe.js finishes any bank check". */
+export type ConfirmSavedParams = {
+  payment_method: string;
+  /** With this, 3-D Secure comes back as `next_action.type = "use_stripe_sdk"` for `stripe.handleNextAction`; no `return_url`. */
+  use_stripe_sdk: true;
+};
 export interface ApiCharge {
   amount_refunded?: number | null;
   refunded?: boolean | null;
@@ -32,6 +40,7 @@ export interface ApiPaymentIntent {
   payment_method?: string | ApiPaymentMethod | null;
   latest_charge?: string | ApiCharge | null;
   last_payment_error?: { code?: string | null; message?: string | null } | null;
+  next_action?: { type?: string | null } | null;
 }
 export interface ApiSetupIntent {
   id: string;
@@ -40,6 +49,7 @@ export interface ApiSetupIntent {
   customer?: string | { id: string } | null;
   metadata?: Metadata | null;
   payment_method?: string | ApiPaymentMethod | null;
+  next_action?: { type?: string | null } | null;
 }
 export interface ApiCustomer {
   id: string;
@@ -86,6 +96,8 @@ export interface StripeApi {
     ): Promise<ApiPaymentIntent>;
     retrieve(id: string, params?: { expand: string[] }, opts?: RequestOpts): Promise<ApiPaymentIntent>;
     cancel(id: string, params?: Record<string, never>, opts?: RequestOpts): Promise<ApiPaymentIntent>;
+    /** On-session payment with the card on file: the customer is present and can be asked to authenticate. */
+    confirm(id: string, params: ConfirmSavedParams, opts?: RequestOpts): Promise<ApiPaymentIntent>;
     /** Newest first, at most 100; there is no metadata filter, so callers match metadata themselves. */
     list(params: { customer: string; limit: number }, opts?: RequestOpts): Promise<{ data: ApiPaymentIntent[] }>;
   };
@@ -101,9 +113,13 @@ export interface StripeApi {
     ): Promise<ApiSetupIntent>;
     retrieve(id: string, params?: { expand: string[] }, opts?: RequestOpts): Promise<ApiSetupIntent>;
     cancel(id: string, params?: Record<string, never>, opts?: RequestOpts): Promise<ApiSetupIntent>;
+    confirm(id: string, params: ConfirmSavedParams, opts?: RequestOpts): Promise<ApiSetupIntent>;
   };
   paymentMethods: {
+    /** Only payment methods attached to that customer, newest first. */
     list(params: { customer: string; type: "card"; limit: number }, opts?: RequestOpts): Promise<{ data: ApiPaymentMethod[] }>;
+    /** Removes the card from its customer for good: a detached payment method can never be charged or re-attached. */
+    detach(id: string, params?: Record<string, never>, opts?: RequestOpts): Promise<ApiPaymentMethod>;
   };
   refunds: {
     create(params: { payment_intent: string; amount: number; metadata?: Metadata }, opts?: RequestOpts): Promise<ApiRefund>;
@@ -147,6 +163,10 @@ export interface Intent {
   metadata: Metadata;
   paymentMethod: string | null;
   card: { brand: string; last4: string } | null;
+  /** The payment method came out of a Link account (possibly a bank account dressed as a card), not a typed card. */
+  viaLink: boolean;
+  /** `next_action.type` while the intent `requires_action` (3-D Secure through Stripe.js = `use_stripe_sdk`). */
+  nextAction: string | null;
   /** Stripe's customer-facing reason for the last failed attempt. */
   lastError: string | null;
 }
@@ -162,6 +182,13 @@ const cardOf = (pm: string | ApiPaymentMethod | null | undefined) => {
   // Brand and last four digits are the only card details that ever leave this function.
   return card?.brand && card.last4 && /^\d{4}$/.test(card.last4) ? { brand: String(card.brand).slice(0, 40), last4: card.last4 } : null;
 };
+/**
+ * Link rides along with `card`: its payment methods have `type: "card"` too — `wallet.type` is
+ * `link`, and one funded by a bank account even has brand `link` and last four `0000`.
+ */
+export const isLinkCard = (card: ApiCard | null | undefined) => card?.wallet?.type === "link" || card?.brand === "link";
+const linkOf = (pm: string | ApiPaymentMethod | null | undefined) => (typeof pm === "object" && pm ? isLinkCard(pm.card) : false);
+const actionOf = (a: { type?: string | null } | null | undefined) => (typeof a?.type === "string" ? a.type.slice(0, 60) : null);
 const cents = (v: number | null | undefined) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0);
 
 export function fromPaymentIntent(pi: ApiPaymentIntent): Intent {
@@ -178,6 +205,8 @@ export function fromPaymentIntent(pi: ApiPaymentIntent): Intent {
     metadata: pi.metadata ?? {},
     paymentMethod: idOf(pi.payment_method),
     card: cardOf(pi.payment_method),
+    viaLink: linkOf(pi.payment_method),
+    nextAction: actionOf(pi.next_action),
     lastError: pi.last_payment_error?.message ?? null,
   };
 }
@@ -195,6 +224,8 @@ export function fromSetupIntent(si: ApiSetupIntent): Intent {
     metadata: si.metadata ?? {},
     paymentMethod: idOf(si.payment_method),
     card: cardOf(si.payment_method),
+    viaLink: linkOf(si.payment_method),
+    nextAction: actionOf(si.next_action),
     lastError: null,
   };
 }
@@ -213,9 +244,17 @@ export async function retrieveIntent(stripe: StripeApi, id: string): Promise<Int
  * `excluded_payment_method_types` and `payment_method_configuration` — so it is sent alone, and
  * `StripeApi` has no field for the others. The browser's Elements must say the same
  * (`allowedPaymentMethodTypes: ["card"]`). No `return_url` is ever sent: the browser confirms
- * checkout intents itself, and the only server-side confirmation is the off-session charge, where
- * nobody is present to be redirected (and a URL taken from configuration would make a re-sent
- * request differ from the original, which Stripe refuses under the same idempotency key).
+ * typed-card intents itself; the off-session charge has nobody present to be redirected (and a URL
+ * taken from configuration would make a re-sent request differ from the original, which Stripe
+ * refuses under the same idempotency key); and the on-session confirmation of the card on file
+ * sends `use_stripe_sdk: true`, so a bank check is finished by Stripe.js on the page.
+ *
+ * `card` is not quite "typed cards only": while Link is switched on for the Stripe account, Link
+ * (and its bank payments) is offered inside a card integration and arrives as a `card` payment
+ * method with `wallet.type = "link"`. No intent parameter turns that off while
+ * `allowed_payment_method_types` is used; the Payment Element hides it (`wallets.link: "never"`,
+ * see components/checkout/stripeLoader.ts) and the account must have Link switched off
+ * (scripts/stripe-testmode.md §2a). `isLinkCard` is how the server recognises one afterwards.
  */
 export const CARD_ONLY: ["card"] = ["card"];
 
@@ -241,6 +280,118 @@ export async function savedPaymentMethod(stripe: StripeApi, customer: string, op
   if (preferred) return preferred;
   const cards = await stripe.paymentMethods.list({ customer, type: "card", limit: 1 }, opts);
   return cards.data[0]?.id ?? null;
+}
+
+export interface SavedCard {
+  /** Never leaves the server. */
+  id: string;
+  brand: string;
+  last4: string;
+}
+
+/** How many cards of one customer are looked at. With one card on file there is normally exactly one. */
+const CARD_PAGE = 20;
+
+/**
+ * The card on file as Stripe has it, for a payment the customer is making right now. Only payment
+ * methods Stripe lists as ATTACHED TO THIS CUSTOMER are considered — the id is never taken from a
+ * request, a database row or an old intent — so a card removed in the dashboard, or one that
+ * belongs to somebody else, cannot be charged. The customer's default wins, else the newest card.
+ * Null when there is none, the customer is gone, or the "card" is a Link account.
+ */
+export async function savedCard(stripe: StripeApi, customer: string, opts?: RequestOpts): Promise<SavedCard | null> {
+  let preferred: string | null;
+  let cards: ApiPaymentMethod[];
+  try {
+    const found = await stripe.customers.retrieve(customer, {}, opts);
+    if (found.deleted) return null;
+    preferred = idOf(found.invoice_settings?.default_payment_method);
+    cards = (await stripe.paymentMethods.list({ customer, type: "card", limit: CARD_PAGE }, opts)).data;
+  } catch (e) {
+    // "No such customer" is an answer (no card); anything else is not known and must not read as "no card".
+    if (classifyStripeError(e).kind === "invalid") return null;
+    throw e;
+  }
+  const pm = cards.find((c) => c.id === preferred) ?? cards[0];
+  const card = cardOf(pm);
+  if (!pm || !card || isLinkCard(pm.card) || !isStripeId(pm.id, "pm_")) return null;
+  return { id: pm.id, ...card };
+}
+
+/** `private.clean_brand` in the database: how a brand is stored on the profile. */
+export const cleanBrand = (brand: string | null | undefined) =>
+  (brand ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_ ]/g, "")
+    .trim()
+    .slice(0, 20);
+
+/** The card the app shows the customer as on file (`profiles.card_brand` / `card_last4`). */
+export interface CardLabel {
+  brand: string | null;
+  last4: string | null;
+}
+
+/**
+ * THE rule for charging a stored card, on-session or off: the card must be attached to this
+ * customer in Stripe right now AND be the card the app shows (same last four; same brand unless
+ * the profile only says "card"). Stripe's default is merely preferred among cards that match — a
+ * default that was never updated, or a card whose removal did not reach Stripe, is not chargeable.
+ * No label (card removed, or never saved) → null, whatever Stripe still has attached.
+ */
+export async function cardOnFile(stripe: StripeApi, customer: string, label: CardLabel, opts?: RequestOpts): Promise<SavedCard | null> {
+  if (!label.last4 || !/^\d{4}$/.test(label.last4)) return null;
+  let preferred: string | null;
+  let cards: ApiPaymentMethod[];
+  try {
+    const found = await stripe.customers.retrieve(customer, {}, opts);
+    if (found.deleted) return null;
+    preferred = idOf(found.invoice_settings?.default_payment_method);
+    cards = (await stripe.paymentMethods.list({ customer, type: "card", limit: CARD_PAGE }, opts)).data;
+  } catch (e) {
+    if (classifyStripeError(e).kind === "invalid") return null;
+    throw e;
+  }
+  const shown = cleanBrand(label.brand);
+  const matching = cards.flatMap((pm) => {
+    const card = cardOf(pm);
+    if (!card || isLinkCard(pm.card) || !isStripeId(pm.id, "pm_")) return [];
+    if (card.last4 !== label.last4 || (shown && shown !== "card" && shown !== cleanBrand(card.brand))) return [];
+    return [{ id: pm.id, ...card }];
+  });
+  return matching.find((c) => c.id === preferred) ?? matching[0] ?? null;
+}
+
+/**
+ * Detaches every card of the customer except `keep` (null = all of them). Returns how many were
+ * detached. Throws when Stripe could not be asked or a detach has an unknown outcome — the caller
+ * decides whether that matters; running it again is always safe.
+ */
+export async function detachCards(stripe: StripeApi, customer: string, keep: string | null, opts?: RequestOpts): Promise<number> {
+  let detached = 0;
+  // Bounded: a second page only exists for a customer with more than CARD_PAGE cards.
+  for (let page = 0; page < 3; page++) {
+    let cards: ApiPaymentMethod[];
+    try {
+      cards = (await stripe.paymentMethods.list({ customer, type: "card", limit: CARD_PAGE }, opts)).data;
+    } catch (e) {
+      if (classifyStripeError(e).kind === "invalid") return detached; // the customer no longer exists: nothing is attached
+      throw e;
+    }
+    const doomed = cards.filter((c) => c.id !== keep && isStripeId(c.id, "pm_"));
+    for (const pm of doomed) {
+      try {
+        await stripe.paymentMethods.detach(pm.id, {}, opts);
+        detached++;
+      } catch (e) {
+        // Already detached by a concurrent call is the outcome wanted; anything else is not known.
+        if (classifyStripeError(e).kind !== "invalid") throw e;
+      }
+    }
+    if (cards.length < CARD_PAGE) return detached;
+    if (doomed.length === 0) return detached;
+  }
+  return detached;
 }
 
 export type StripeFailure =

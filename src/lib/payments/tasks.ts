@@ -8,7 +8,7 @@ import {
   fromPaymentIntent,
   isIdempotencyMismatch,
   isStripeId,
-  savedPaymentMethod,
+  cardOnFile,
   type Intent,
   type RequestOpts,
   type StripeApi,
@@ -93,7 +93,7 @@ type Verdict =
 async function settle(deps: Deps, task: PaymentTask): Promise<TaskOutcome["result"]> {
   let verdict: Verdict;
   try {
-    verdict = task.kind === "refund" ? await refund(deps.stripe, task) : await charge(deps.stripe, task);
+    verdict = task.kind === "refund" ? await refund(deps.stripe, task) : await charge(deps, task);
   } catch {
     logPayments(`run: ${task.kind} task threw`);
     verdict = null;
@@ -117,23 +117,69 @@ const NO_CARD = "No card on file";
 const NOT_PROCESSED = "Payment could not be processed";
 
 /** Off-session charge of the saved card for a balance or a scheduled visit's deposit. */
-async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
+async function charge({ stripe, db }: Deps, task: PaymentTask): Promise<Verdict> {
   // Every request parameter except the saved card comes straight from the claimed task row and
   // nothing comes from configuration or the clock, so a re-sent attempt is the same request.
   // The amount is the database's, in whole cents, and so is the idempotency key — this code never
   // makes one up. A re-claimed task re-sends the identical request and Stripe returns the first
   // result instead of charging again; a task that arrives without a key is failed, not sent.
   if (task.amountCents <= 0 || !task.idempotencyKey) return final(NOT_PROCESSED);
-  if (!isStripeId(task.stripeCustomerId, "cus_")) return final(NO_CARD);
+  if (!isStripeId(task.stripeCustomerId, "cus_") || !task.customerId) return final(NO_CARD);
+  const customer = task.stripeCustomerId;
   const opts: RequestOpts = { timeout: TASK_TIMEOUT_MS, maxNetworkRetries: 0 };
+  // Which card: never "whatever Stripe has as default". Only the attached card that is the one the
+  // app shows this customer (profile label) is charged; with no label — the card was removed —
+  // nothing is, even if Stripe still has a card attached (a detach that never arrived).
+  let label: { brand: string | null; last4: string | null };
   try {
-    const paymentMethod = await savedPaymentMethod(stripe, task.stripeCustomerId, opts);
-    if (!paymentMethod) return final(NO_CARD);
+    const profile = await db.customer(task.customerId);
+    if (!profile || profile.stripeCustomerId !== customer || !profile.cardLast4) return final(NO_CARD);
+    label = { brand: profile.cardBrand, last4: profile.cardLast4 };
+  } catch (e) {
+    // Not an answer about the card. Nothing was sent to Stripe; the task is handed out again.
+    logPayments(`run: ${task.kind} card label not read`, e instanceof DbError ? e.code : undefined);
+    return null;
+  }
+  let tried: string | null = null;
+  try {
+    const card = await cardOnFile(stripe, customer, label, opts);
+    if (!card) return final(NO_CARD);
+    tried = card.id;
+    return await send(card.id);
+  } catch (first) {
+    // Stripe rejected the request itself, so nothing was charged. The usual reason is that the card
+    // was replaced between the lookup and the charge (the payment method is gone or detached): one
+    // fresh lookup, and if the card on file is now a DIFFERENT one it is tried, under the same key. If Stripe did keep the first request under that key it
+    // answers an idempotency conflict instead, which `recover` turns into "unknown" — never a
+    // second charge.
+    let e = first;
+    const rejected = classifyStripeError(first);
+    if (!isIdempotencyMismatch(first) && rejected.kind === "invalid") {
+      try {
+        const card = await cardOnFile(stripe, customer, label, opts);
+        if (!card) return final(NO_CARD);
+        if (card.id !== tried) return await send(card.id);
+      } catch (second) {
+        e = second;
+      }
+    }
+    if (isIdempotencyMismatch(e)) return recover(stripe, task, opts);
+    const failure = classifyStripeError(e);
+    if (failure.kind === "card") return { ok: false, reference: failure.intentId, error: failure.message, retryable: true };
+    if (failure.kind === "invalid") {
+      logPayments(`run: ${task.kind} rejected by stripe`, failure.code);
+      return final(failure.code === "resource_missing" ? NO_CARD : NOT_PROCESSED);
+    }
+    logPayments(`run: ${task.kind} outcome unknown`, failure.code);
+    return null;
+  }
+
+  async function send(paymentMethod: string): Promise<Verdict> {
     const created = await stripe.paymentIntents.create(
       {
         amount: task.amountCents,
         currency: task.currency,
-        customer: task.stripeCustomerId,
+        customer,
         payment_method: paymentMethod,
         off_session: true,
         confirm: true,
@@ -153,16 +199,6 @@ async function charge(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
     // A replayed response can be older than the truth, so anything not final is read again.
     if (intent.status !== "succeeded") intent = fromPaymentIntent(await stripe.paymentIntents.retrieve(intent.id, undefined, opts));
     return verdictOf(stripe, intent);
-  } catch (e) {
-    if (isIdempotencyMismatch(e)) return recover(stripe, task, opts);
-    const failure = classifyStripeError(e);
-    if (failure.kind === "card") return { ok: false, reference: failure.intentId, error: failure.message, retryable: true };
-    if (failure.kind === "invalid") {
-      logPayments(`run: ${task.kind} rejected by stripe`, failure.code);
-      return final(failure.code === "resource_missing" ? NO_CARD : NOT_PROCESSED);
-    }
-    logPayments(`run: ${task.kind} outcome unknown`, failure.code);
-    return null;
   }
 }
 

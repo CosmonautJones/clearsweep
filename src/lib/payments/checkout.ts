@@ -1,7 +1,19 @@
 import { verifyLocation } from "@/lib/geocode/token";
-import type { CheckoutBooked, CheckoutProcessing, CheckoutStartResponse } from "./contract";
+import type { CheckoutBooked, CheckoutProcessing, CheckoutStartPending, CheckoutStartResponse } from "./contract";
 import { DbError, PayError, logPayments } from "./errors";
-import { CARD_ONLY, cancelIntent, fromPaymentIntent, fromSetupIntent, retrieveIntent, type Intent, type StripeApi } from "./stripe";
+import {
+  CARD_ONLY,
+  cancelIntent,
+  classifyStripeError,
+  detachCards,
+  fromPaymentIntent,
+  fromSetupIntent,
+  retrieveIntent,
+  cardOnFile,
+  cleanBrand,
+  type Intent,
+  type StripeApi,
+} from "./stripe";
 import { runTasks, type Deps } from "./tasks";
 
 export const RETRY_AFTER_MS = 2500;
@@ -20,6 +32,8 @@ export interface StartInput {
   locationToken: string;
   /** `confirm_clean` arguments (`p_…`) — everything except the location, which the token decides. */
   booking: Record<string, unknown>;
+  /** Pay with the card on file. A yes/no only: which card that is, is the server's to find out. */
+  useSavedCard: boolean;
 }
 
 /**
@@ -31,6 +45,7 @@ export function parseStart(raw: unknown): StartInput {
   if (!isRow(raw)) throw invalid("the request");
   if (!isUuid(raw.request_id)) throw invalid("the request");
   if (raw.consent !== true) throw new PayError(400, "consent_required", "Please authorise the card to continue.");
+  if (!(raw.use_saved_card === undefined || typeof raw.use_saved_card === "boolean")) throw invalid("the request");
   if (typeof raw.location_token !== "string" || !raw.location_token)
     throw new PayError(400, "location_invalid", "Pick your address from the suggestions again.");
   const b = raw.booking;
@@ -47,6 +62,7 @@ export function parseStart(raw: unknown): StartInput {
   return {
     requestId: raw.request_id.toLowerCase(),
     locationToken: raw.location_token,
+    useSavedCard: raw.use_saved_card === true,
     booking: {
       p_expected_total: b.expected_total,
       p_expected_deposit: b.expected_deposit,
@@ -130,7 +146,7 @@ export async function startCheckout(
     return done.status === 200 ? { status: 200, body: done.body } : done;
   }
 
-  const pending = (intent: Intent): { status: 200; body: CheckoutStartResponse } => {
+  const pending = (intent: Intent): { status: 200; body: CheckoutStartPending } => {
     if (!intent.clientSecret) throw new PayError(502, "unavailable", "We couldn't reach the payment provider. Try again.");
     return {
       status: 200,
@@ -143,8 +159,11 @@ export async function startCheckout(
       },
     };
   };
+  // Paying with the card on file confirms that same intent here, on the server, instead of
+  // handing it to the card form: the request id, the intent and its idempotency key are the same.
+  const offer = (intent: Intent) => (input.useSavedCard ? payWithSavedCard(deps, userId, input.requestId, intent, pending) : pending(intent));
   if (existing && PAYABLE.has(existing.status) && existing.kind === prepared.intentType && existing.amount === prepared.depositCents)
-    return pending(existing);
+    return offer(existing);
 
   // The stored intent no longer fits (other amount or kind, or cancelled): retire it BEFORE a new
   // one exists, so there is never a moment with two payable intents for one checkout.
@@ -181,7 +200,59 @@ export async function startCheckout(
           ),
         );
   await deps.db.attachCheckoutIntent(input.requestId, userId, intent.id, customer);
-  return pending(intent);
+  return offer(intent);
+}
+
+const SAVED_CARD_UNAVAILABLE = () =>
+  new PayError(402, "saved_card_unavailable", "Your saved card can't be used for this payment. Enter a card to continue.");
+
+
+/**
+ * Pays an open checkout intent with the customer's card on file, with the customer present.
+ *
+ * - WHICH card: the one Stripe lists as attached to this user's own Stripe customer. Nothing the
+ *   browser sent is used, and the card must be the one the app shows as on file (same last four
+ *   and brand as the profile) — otherwise nothing is charged and the customer types a card.
+ * - HOW MUCH: the intent's amount, which is the database's deposit; untouched here.
+ * - It is an on-session confirmation (no `off_session`): the bank may ask for 3-D Secure, and then
+ *   the intent comes back `requires_action` for the browser's `stripe.handleNextAction`.
+ * - A decline answers 402 with Stripe's sentence and leaves the same intent payable, so the
+ *   customer can type another card on the same screen under the same request id.
+ */
+async function payWithSavedCard(
+  deps: Deps,
+  userId: string,
+  requestId: string,
+  intent: Intent,
+  pending: (intent: Intent) => { status: 200; body: CheckoutStartPending },
+): Promise<{ status: 200; body: CheckoutStartResponse } | { status: 202; body: CheckoutProcessing }> {
+  const profile = await deps.db.customer(userId);
+  if (!profile?.stripeCustomerId || !profile.cardLast4 || intent.customer !== profile.stripeCustomerId) throw SAVED_CARD_UNAVAILABLE();
+  // The same resolution as the off-session runner: attached to this customer AND the card the app shows.
+  const card = await cardOnFile(deps.stripe, profile.stripeCustomerId, { brand: profile.cardBrand, last4: profile.cardLast4 });
+  if (!card) throw SAVED_CARD_UNAVAILABLE();
+
+  const params = { payment_method: card.id, use_stripe_sdk: true } as const;
+  let now: Intent;
+  try {
+    now =
+      intent.kind === "setup"
+        ? fromSetupIntent(await deps.stripe.setupIntents.confirm(intent.id, params))
+        : fromPaymentIntent(await deps.stripe.paymentIntents.confirm(intent.id, params));
+  } catch (e) {
+    // A decline is the bank's answer: it goes to the customer as it is (402).
+    if (classifyStripeError(e).kind === "card") throw e;
+    // Anything else (a second tap confirmed it first, a timeout) says nothing about the payment:
+    // Stripe's current state does. Only a state that is not paid and not waiting re-throws.
+    now = await retrieveIntent(deps.stripe, intent.id);
+    if (now.status !== "succeeded" && now.status !== "processing" && !(now.status === "requires_action" && now.paymentMethod === card.id)) throw e;
+  }
+  if (now.status === "succeeded" || now.status === "processing") return completeCheckout(deps, requestId, now.id);
+  if (now.status === "requires_action") {
+    const answer = pending(now);
+    return { status: 200, body: { ...answer.body, next_action: "authenticate", saved_card: { brand: card.brand, last4: card.last4 } } };
+  }
+  throw new PayError(402, "card_error", "Your card was declined. Try again or use another card.");
 }
 
 /**
@@ -284,14 +355,8 @@ export async function completeCheckout(
   }
   const result = await deps.db.finalizeCheckout(requestId, intent.id, held, brand, last4);
   if (result.status === "booked" && result.jobId) {
-    if (intent.customer && intent.paymentMethod) {
-      try {
-        // The card just used becomes the one charged for the balance and later visits.
-        await deps.stripe.customers.update(intent.customer, { invoice_settings: { default_payment_method: intent.paymentMethod } });
-      } catch {
-        logPayments("complete: default card not set"); // the runner falls back to the newest saved card
-      }
-    }
+    if (intent.viaLink) logPayments("complete: paid through Link, not a typed card"); // the form asks for cards only; see scripts/stripe-testmode.md
+    await keepOnlyThisCard(deps, intent);
     return { status: 200, body: { job_id: result.jobId } };
   }
   // No booking for this payment.
@@ -310,6 +375,32 @@ export async function completeCheckout(
     }
   }
   throw notBooked(sent ? "refunded" : "refund_queued", result.reason);
+}
+
+/**
+ * After a booking: the card just used becomes the one charged for the balance and later visits,
+ * and every other card of the customer is detached (one card on file). Best effort — the booking
+ * stands whatever happens here, and both the webhook and the browser's call run it.
+ *
+ * It only acts while the card on the profile is this intent's card. The database writes that label
+ * when it makes the booking, so on a first completion they always agree; when a much later replay
+ * of an old checkout arrives (a re-delivered webhook, a stored request id) the customer may have
+ * changed card since, and their current card must not be replaced by, or detached for, an old one.
+ */
+async function keepOnlyThisCard(deps: Deps, intent: Intent) {
+  // `metadata.user` was written by this server when it created the intent (and its checkout was just matched above).
+  const userId = intent.metadata.user;
+  if (!intent.customer || !intent.paymentMethod || !intent.card || !isUuid(userId)) return;
+  try {
+    const profile = await deps.db.customer(userId);
+    if (profile?.stripeCustomerId !== intent.customer || profile.cardLast4 !== intent.card.last4 || cleanBrand(profile.cardBrand) !== cleanBrand(intent.card.brand)) return;
+    await deps.stripe.customers.update(intent.customer, { invoice_settings: { default_payment_method: intent.paymentMethod } });
+    await detachCards(deps.stripe, intent.customer, intent.paymentMethod);
+  } catch {
+    // Nothing is lost: the runner charges only the attached card that matches the profile's label,
+    // whatever Stripe's default says, and the next save or removal detaches the leftovers.
+    logPayments("complete: default card not set");
+  }
 }
 
 const STOCK = "Your quote changed. Review the updated estimate before confirming.";

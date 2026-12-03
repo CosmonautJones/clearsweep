@@ -57,7 +57,8 @@ describe("POST /api/checkout/complete", () => {
     const order: string[] = [];
     world.db.onCall = (fn) => order.push(fn);
     await complete();
-    expect(order).toEqual(["pay_checkout", "pay_mark_checkout_paid", "pay_finalize_checkout"]);
+    // …and only after the booking, the read that decides whether this card replaces the others.
+    expect(order).toEqual(["pay_checkout", "pay_mark_checkout_paid", "pay_finalize_checkout", "pay_customer"]);
     expect(world.db.last("pay_mark_checkout_paid")).toEqual(world.db.last("pay_finalize_checkout"));
     expect(world.db.last("pay_mark_checkout_paid")).toEqual({ p_request_id: REQUEST, p_intent_id: intent, p_amount_cents: 4500, p_card_brand: "visa", p_card_last4: "4242" });
   });
@@ -409,5 +410,80 @@ describe("POST /api/checkout/complete", () => {
     // Nothing was lost: the next call books.
     expect((await complete()).status).toBe(200);
     expect(world.db.jobs).toHaveLength(1);
+  });
+
+  describe("one card on file", () => {
+    /** Alex booked before with a visa that is still attached and shown on the profile. */
+    function onFile() {
+      const old = world.stripe.customerWithCard("cus_saved").paymentMethod;
+      world.db.stripeCustomers.set(ALEX, "cus_saved");
+      world.db.cards.set(ALEX, { brand: "visa", last4: "4242", consent: true });
+      return old;
+    }
+
+    it("paying with a different card makes it the only card: the old one is detached in Stripe", async () => {
+      const old = onFile();
+      const intent = await started();
+      const fresh = world.stripe.confirm(intent, "succeeded", { brand: "mastercard", last4: "4444" });
+      expect((await complete()).status).toBe(200);
+      expect(world.stripe.attached("cus_saved")).toEqual([fresh]);
+      expect(world.stripe.people.get("cus_saved")!.invoice_settings).toEqual({ default_payment_method: fresh });
+      expect(world.stripe.calls.filter((c) => c.op === "paymentMethods.detach").map((c) => c.params)).toEqual([old]);
+      expect(world.db.cards.get(ALEX)).toMatchObject({ brand: "mastercard", last4: "4444" });
+    });
+
+    it("the webhook does the same when the browser never came back, and doing it twice changes nothing", async () => {
+      onFile();
+      const intent = await started();
+      const fresh = world.stripe.confirm(intent, "succeeded", { brand: "mastercard", last4: "4444" });
+      const event = world.stripe.signed({ id: "evt_one_card", type: "payment_intent.succeeded", data: { object: { id: intent, metadata: {} } } });
+      const hook = await WEBHOOK(new Request("http://localhost/api/stripe/webhook", { method: "POST", headers: { "stripe-signature": event.header }, body: event.payload }));
+      expect(hook.status).toBe(200);
+      expect(world.stripe.attached("cus_saved")).toEqual([fresh]);
+      expect((await complete()).status).toBe(200);
+      expect(world.stripe.attached("cus_saved")).toEqual([fresh]);
+      expect(world.stripe.count("paymentMethods.detach")).toBe(1);
+    });
+
+    it("a late replay of an old checkout never replaces or detaches the card the customer has now", async () => {
+      onFile();
+      const intent = await started();
+      world.stripe.confirm(intent, "succeeded", { brand: "mastercard", last4: "4444" });
+      expect((await complete()).status).toBe(200);
+      // Later the customer saves another card (as "Update card" would leave things).
+      const current = world.stripe.attach("cus_saved", { brand: "amex", last4: "0005" });
+      world.stripe.people.get("cus_saved")!.invoice_settings = { default_payment_method: current };
+      world.db.cards.set(ALEX, { brand: "amex", last4: "0005", consent: true });
+      const detached = world.stripe.count("paymentMethods.detach");
+      // The stored request id is asked about again, and Stripe delivers the old payment's event late.
+      expect((await complete()).status).toBe(200);
+      expect((await post(START, startBody())).json).toEqual({ job_id: world.db.jobs[0].id });
+      const event = world.stripe.signed({ id: "evt_late", type: "payment_intent.succeeded", data: { object: { id: intent, metadata: {} } } });
+      const hook = await WEBHOOK(new Request("http://localhost/api/stripe/webhook", { method: "POST", headers: { "stripe-signature": event.header }, body: event.payload }));
+      expect(hook.status).toBe(200);
+      expect(world.db.count("pay_finalize_checkout")).toBe(2); // the late event did go down the booking path
+      expect(world.stripe.people.get("cus_saved")!.invoice_settings).toEqual({ default_payment_method: current });
+      expect(world.stripe.attached("cus_saved")).toContain(current);
+      expect(world.stripe.count("paymentMethods.detach")).toBe(detached);
+    });
+
+    it("books all the same when the old card cannot be detached just now", async () => {
+      const old = onFile();
+      const intent = await started();
+      const fresh = world.stripe.confirm(intent, "succeeded", { brand: "mastercard", last4: "4444" });
+      world.stripe.failures["paymentMethods.detach"] = [stripeError("StripeAPIError", "api_error", "down", { statusCode: 500 })];
+      const res = await complete();
+      expect([res.status, res.json]).toEqual([200, { job_id: world.db.jobs[0].id }]);
+      expect(world.stripe.people.get("cus_saved")!.invoice_settings).toEqual({ default_payment_method: fresh });
+      expect(world.stripe.attached("cus_saved")).toContain(old); // the next save or removal detaches it
+    });
+
+    it("paying with the card on file detaches nothing", async () => {
+      const old = onFile();
+      const res = await post(START, startBody({ use_saved_card: true }));
+      expect(res.status).toBe(200);
+      expect(world.stripe.attached("cus_saved")).toEqual([old]);
+      expect(world.stripe.count("paymentMethods.detach")).toBe(0);
+    });
   });
 });

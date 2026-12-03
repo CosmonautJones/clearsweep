@@ -1,7 +1,7 @@
-import type { CardSavedResponse, CardSetupResponse, CheckoutProcessing } from "./contract";
+import type { CardRemovedResponse, CardSavedResponse, CardSetupResponse, CheckoutProcessing } from "./contract";
 import { ensureCustomer, RETRY_AFTER_MS } from "./checkout";
-import { PayError } from "./errors";
-import { CARD_ONLY, fromSetupIntent, retrieveIntent, type Intent } from "./stripe";
+import { PayError, logPayments } from "./errors";
+import { CARD_ONLY, detachCards, fromSetupIntent, retrieveIntent, type Intent } from "./stripe";
 import type { Deps } from "./tasks";
 
 const NOT_FOUND = () => new PayError(404, "not_found", "We couldn't find that.");
@@ -42,11 +42,35 @@ export async function applyCardSetup(deps: Deps, userId: string, intent: Intent)
   if (intent.status === "processing") return null;
   if (intent.status !== "succeeded" || !intent.paymentMethod)
     throw new PayError(409, "payment_incomplete", "This card has not been saved yet.");
-  if (!intent.card) throw new PayError(409, "rejected", "Only cards can be saved for later payments.");
+  // A Link account (possibly a bank account) arrives dressed as a card; the form asks for cards only.
+  if (!intent.card || intent.viaLink) throw new PayError(409, "rejected", "Only cards can be saved for later payments.");
   // Stripe first: the card shown in the app must be the card that will actually be charged.
   await deps.stripe.customers.update(profile.stripeCustomerId, { invoice_settings: { default_payment_method: intent.paymentMethod } });
   await deps.db.setCard(userId, intent.card.brand, intent.card.last4, intent.metadata.consent === "1");
+  try {
+    // One card on file: the card this one replaces is detached, so it can never be charged again.
+    await detachCards(deps.stripe, profile.stripeCustomerId, intent.paymentMethod);
+  } catch {
+    logPayments("card: old card not detached"); // the new card is the default either way; the next save or removal detaches it
+  }
   return { card: intent.card };
+}
+
+/**
+ * "Remove card". The database decides first, and alone, whether the card may go (it refuses while
+ * a clean is booked, a payment is running or owed, or a plan is active) and clears the label and
+ * the consent; only then is every card of the user's own Stripe customer detached, which makes
+ * them unchargeable for good. If Stripe cannot be reached at that point the answer is an error
+ * the customer can retry — never "removed" — and the retry runs both steps again.
+ */
+export async function removeCard(deps: Deps, userId: string): Promise<CardRemovedResponse> {
+  const profile = await deps.db.customer(userId);
+  if (!profile) throw NOT_FOUND();
+  const cleared = await deps.db.clearCard(userId);
+  // The customer id is the database's, looked up by the signed-in user; nothing comes from the request.
+  const customer = cleared.stripeCustomerId ?? profile.stripeCustomerId;
+  if (customer) await detachCards(deps.stripe, customer, null);
+  return { removed: true };
 }
 
 /** "Update card", step 2 (optional — the webhook does the same): confirm a SetupIntent the browser just completed. */

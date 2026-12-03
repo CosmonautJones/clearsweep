@@ -63,9 +63,14 @@ export default function Landing() {
   if (!busy && (loading || (session && profile))) return <PageLoader />;
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-md flex-col bg-surface">
-      {/* Hero */}
-      <section className="relative overflow-hidden bg-brand px-6 pb-10 pt-10 text-white">
+    <div className={clsx("mx-auto flex min-h-dvh max-w-md flex-col bg-surface", IS_LIVE && "md:max-w-none md:flex-row")}>
+      {/* Hero. On the live site it becomes a full-height panel beside the content from 768px up. */}
+      <section
+        className={clsx(
+          "relative overflow-hidden bg-brand px-6 pb-10 pt-10 text-white",
+          IS_LIVE && "md:flex md:w-[46%] md:max-w-2xl md:shrink-0 md:flex-col md:justify-center md:px-12 md:py-12 lg:px-16 md:[&>h1]:mt-12 md:[&>h1]:text-[52px] md:[&>p]:max-w-sm md:[&>p]:text-lg",
+        )}
+      >
         <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/10" />
         <div className="pointer-events-none absolute -bottom-20 -left-10 h-48 w-48 rounded-full bg-black/10" />
         <div className="relative flex items-center gap-2">
@@ -89,8 +94,10 @@ export default function Landing() {
         </p>
       </section>
 
+      <div className={clsx("flex flex-1 flex-col", IS_LIVE && "md:items-center md:justify-center md:px-8 md:py-12")}>
+      <div className={clsx("flex flex-1 flex-col", IS_LIVE && "md:w-full md:max-w-md md:flex-none")}>
       {/* Value props */}
-      <section className="-mt-5 px-4">
+      <section className={clsx("-mt-5 px-4", IS_LIVE && "md:mt-0 md:px-0")}>
         <div className="grid grid-cols-2 gap-2.5">
           {PROPS.map((p) => {
             const Icon = p.icon;
@@ -108,10 +115,11 @@ export default function Landing() {
       </section>
 
       {IS_LIVE ? (
-        <section className="mt-auto space-y-2.5 px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-8">
+        <section className="mt-auto space-y-2.5 px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-8 md:mt-0 md:px-0 md:pb-0">
           <ButtonLink href="/signup">
-            Get started <ChevronRight className="h-5 w-5" />
+            Book a clean <ChevronRight className="h-5 w-5" />
           </ButtonLink>
+          <p className="text-center text-xs text-ink-3">Create a free account, get your price, pick a day.</p>
           <ButtonLink href="/login" variant="outline">
             Log in
           </ButtonLink>
@@ -122,6 +130,8 @@ export default function Landing() {
       ) : (
         <DemoEntry busy={busy} go={go} error={error} />
       )}
+      </div>
+      </div>
     </div>
   );
 }

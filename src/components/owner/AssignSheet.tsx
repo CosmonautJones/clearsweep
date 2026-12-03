@@ -7,8 +7,20 @@ import { Check, UserRoundX, Users } from "lucide-react";
 import { Button, ErrorNote, Spinner } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { opsRpc } from "@/components/ops/rpc";
+import { parseVetting } from "@/lib/firstSteps";
 import { activeJobsLabel, opsErrorMessage } from "@/lib/ops";
 import { num, type AssignableCrew, type Job } from "@/lib/types";
+
+/** Ids of cleaners without both checks, when the owner requires them. Empty on a database without vetting. */
+function uncheckedCleaners(list: unknown): Set<string> {
+  const d = (list ?? {}) as { require_vetting?: unknown; members?: unknown };
+  if (d.require_vetting !== true || !Array.isArray(d.members)) return new Set();
+  return new Set(
+    (d.members as { id?: unknown; vetting?: unknown }[])
+      .filter((m) => typeof m.id === "string" && parseVetting(m.vetting)?.cleared === false)
+      .map((m) => m.id as string),
+  );
+}
 
 const first = (name?: string | null) => (name ?? "").split(" · ")[0].trim().split(/\s+/)[0] || "this cleaner";
 
@@ -33,10 +45,13 @@ export function AssignSheet({
   const [unassigning, setUnassigning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Cleaners who can't be assigned while "require checks" is on (the server refuses them): marked, not hidden.
+  const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     setLoadError(null);
-    const { data, error: e } = await opsRpc<AssignableCrew[]>("list_assignable_crew");
+    const [{ data, error: e }, checks] = await Promise.all([opsRpc<AssignableCrew[]>("list_assignable_crew"), opsRpc<unknown>("list_crew")]);
+    setUnchecked(uncheckedCleaners(checks.data));
     if (e) return setLoadError(opsErrorMessage(e));
     setCrew(
       (Array.isArray(data) ? data : [])
@@ -166,6 +181,9 @@ export function AssignSheet({
                         <span className="block text-xs text-ink-3">
                           {c.online ? "Online" : "Offline"} · {activeJobsLabel(c.active_jobs)}
                         </span>
+                        {unchecked.has(c.id) && !isCurrent && (
+                          <span className="mt-0.5 block text-xs font-semibold text-amber-800">ID and background checks not on file yet</span>
+                        )}
                       </span>
                       {isCurrent ? (
                         <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800">Assigned now</span>

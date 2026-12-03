@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDLE, MIN_CHARGE_CENTS, POLL_DELAYS_MS, REDIRECT_FAILED, canPay, chargeCents, dropsRequest, failureState, redirectFailed, isBusy, showsForm, stripStripeParams, toCents, transition, type CheckoutEvent, type CheckoutState } from "./checkoutMachine";
+import { IDLE, MIN_CHARGE_CENTS, POLL_DELAYS_MS, REDIRECT_FAILED, canPay, chargeCents, dropsRequest, failureState, fallsBackToForm, payWith, redirectFailed, isBusy, showsForm, stripStripeParams, toCents, transition, type CheckoutEvent, type CheckoutState } from "./checkoutMachine";
 import { MESSAGES, mapFailure, moneyOf } from "./failures";
 import { CARD_NOT_SAVED, cardOutcome, mayRetry, setupReturn } from "./cardFlow";
 import { lookupToken, matchingToken, tokenExpiry, tokenNeedsRefresh } from "./locationToken";
@@ -522,5 +522,36 @@ describe("database fix round (deviations 19-23)", () => {
     expect(isNotMoney({ status: "cancelled", method_label: "Visa •••• 4242" })).toBe(false);
     expect(statusLabel(waived).text).toBe("Not charged");
     expect(buildReceipt([waived, fee]).totalPaid).toBe(0);
+  });
+});
+
+describe("card on file at checkout", () => {
+  it("defaults to the saved card, lets the customer choose, and drops the option once the server says it can't be used", () => {
+    expect(payWith({ hasSavedCard: true, unusable: false, choice: null })).toBe("saved");
+    expect(payWith({ hasSavedCard: true, unusable: false, choice: "new" })).toBe("new");
+    expect(payWith({ hasSavedCard: true, unusable: false, choice: "saved" })).toBe("saved");
+    expect(payWith({ hasSavedCard: false, unusable: false, choice: "saved" })).toBe("new");
+    expect(payWith({ hasSavedCard: true, unusable: true, choice: "saved" })).toBe("new");
+  });
+
+  it("an unusable saved card is not a spent checkout: same request id, card form on the same screen", () => {
+    const f = mapFailure(402, { code: "saved_card_unavailable", error: "Your saved card can't be used for this payment. Enter a card to continue." }, "start");
+    expect(f).toEqual({ kind: "error", code: "saved_card", message: MESSAGES.savedCard });
+    expect(dropsRequest(f, "start")).toBe(false);
+    expect(failureState(f, "start")).toEqual({ phase: "card_error", message: MESSAGES.savedCard });
+    expect(fallsBackToForm(f)).toBe(true);
+    // From the paying state it lands where the Pay button works again.
+    const s = transition(transition(IDLE, { type: "pay" }), { type: "fail", failure: f, stage: "start" });
+    expect(canPay(s, { consent: true, elementReady: true })).toBe(true);
+  });
+
+  it("a decline of the saved card keeps the request id too, and only card problems fall back to the form", () => {
+    const declined = mapFailure(402, { code: "card_error", error: "Your card has insufficient funds." }, "start");
+    expect(declined).toEqual({ kind: "error", code: "card", message: "Your card has insufficient funds." });
+    expect(dropsRequest(declined, "start")).toBe(false);
+    expect(fallsBackToForm(declined)).toBe(true);
+    expect(fallsBackToForm(mapFailure(502, { code: "unavailable" }, "start"))).toBe(false);
+    expect(fallsBackToForm(mapFailure(409, { code: "CS001" }, "start"))).toBe(false);
+    expect(fallsBackToForm(mapFailure(0, null, "start"))).toBe(false);
   });
 });

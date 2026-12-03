@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { paymentsDb } from "@/lib/payments/db";
 import { AUTH_REQUIRED_MESSAGE } from "@/lib/payments/stripe";
 import { MAX_TASKS, RUN_BUDGET_MS, TASK_WORST_MS, runTasks } from "@/lib/payments/tasks";
-import { SECRETS, cardError, fresh, leaks, resetWorld, stripeError, world } from "@/lib/payments/testing/harness";
+import { ALEX, SECRETS, cardError, fresh, leaks, resetWorld, stripeError, world } from "@/lib/payments/testing/harness";
 
 vi.mock("stripe", async () => (await import("@/lib/payments/testing/harness")).stripeModule());
 vi.mock("@supabase/supabase-js", async () => (await import("@/lib/payments/testing/harness")).supabaseModule());
@@ -25,6 +25,14 @@ async function run(secret: string | null = SECRETS.payments) {
   return { status: res.status, json: JSON.parse(text) as Record<string, unknown> };
 }
 
+/** A customer with a card attached in Stripe and the same card on their profile (tasks are Alex's by default). */
+function onFile(id = "cus_saved", card: { brand: string; last4: string } = { brand: "visa", last4: "4242" }) {
+  const made = world.stripe.customerWithCard(id, card);
+  world.db.stripeCustomers.set(ALEX, id);
+  world.db.cards.set(ALEX, { brand: card.brand, last4: card.last4, consent: true });
+  return made;
+}
+
 describe("POST /api/payments/run", () => {
   it.each(["PAYMENTS_SECRET", "STRIPE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY", "NEXT_PUBLIC_SUPABASE_URL"])("answers 503 without %s", async (name) => {
     world.db.queue({ kind: "balance" });
@@ -41,7 +49,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("charges the saved card off-session for the database's amount with the database's key", async () => {
-    const { customer, paymentMethod } = world.stripe.customerWithCard();
+    const { customer, paymentMethod } = onFile();
     const task = world.db.queue({ kind: "balance", amount_cents: 13500 });
     const res = await run();
     expect(res).toEqual({ status: 200, json: { processed: 1, succeeded: 1, failed: 0, pending: 0 } });
@@ -62,7 +70,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("builds the request from the claimed task row alone: no env, no clock, no request input", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     const task = world.db.queue({ kind: "deposit_visit" });
     const sent: string[] = [];
     vi.useFakeTimers();
@@ -85,7 +93,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("replays cleanly after the database missed the result, whatever changed in the environment meanwhile", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     const task = world.db.queue({ kind: "balance" });
     world.db.broken.add("pay_complete_payment_task");
     vi.stubEnv("APP_URL", "https://a.example.com");
@@ -100,13 +108,13 @@ describe("POST /api/payments/run", () => {
   describe("when Stripe will not replay an attempt (the saved card changed in between)", () => {
     /** First attempt runs, the database never hears, the customer changes card, the task is re-claimed. */
     async function conflicted(first: () => string) {
-      const { customer } = world.stripe.customerWithCard();
+      const { customer } = onFile();
       const task = world.db.queue({ kind: "balance" });
       world.stripe.offSession = first;
       world.db.broken.add("pay_complete_payment_task");
       await run();
       world.db.broken.clear();
-      world.stripe.customerWithCard(customer); // a new default card
+      onFile(customer); // a new default card
       world.stripe.offSession = () => "succeeded";
       task.status = "queued";
       return { task, customer };
@@ -150,7 +158,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("records a decline with Stripe's message, for the database to retry on its schedule", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     const task = world.db.queue({ kind: "balance" });
     world.stripe.offSession = () => {
       throw cardError("card_declined", "Your card has insufficient funds.", "pi_declined");
@@ -160,7 +168,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("treats a bank challenge as a card problem the customer must fix", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     const thrown = world.db.queue({ kind: "deposit_visit" });
     const returned = world.db.queue({ kind: "balance" });
     let call = 0;
@@ -182,7 +190,7 @@ describe("POST /api/payments/run", () => {
     ["a concurrent same-key request", stripeError("StripeInvalidRequestError", "idempotency_key_in_use", "in use", { statusCode: 409 })],
     ["a rejected API key", stripeError("StripeAuthenticationError", "api_key_expired", "expired", { statusCode: 401 })],
   ])("records nothing after %s, then replays the same request instead of charging twice", async (_name, error) => {
-    world.stripe.customerWithCard();
+    onFile();
     const task = world.db.queue({ kind: "balance" });
     world.stripe.failures["paymentIntents.create"] = [error];
     expect((await run()).json).toEqual({ processed: 1, succeeded: 0, failed: 0, pending: 1 });
@@ -197,7 +205,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("does not charge twice when the result could not be recorded", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     const task = world.db.queue({ kind: "balance" });
     world.db.broken.add("pay_complete_payment_task");
     expect((await run()).json).toMatchObject({ pending: 1 });
@@ -222,7 +230,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("sends a refund for the task's amount against the task's intent", async () => {
-    const { customer } = world.stripe.customerWithCard();
+    const { customer } = onFile();
     const paid = await world.stripe.paymentIntents.create({ amount: 9000, currency: "usd", customer, metadata: {} });
     world.stripe.confirm(paid.id);
     const task = world.db.queue({ kind: "refund", amount_cents: 4500, payment_intent_id: paid.id, idempotency_key: "refund:job-1" });
@@ -234,7 +242,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("still refunds when the job and the customer's account are gone", async () => {
-    const { customer } = world.stripe.customerWithCard();
+    const { customer } = onFile();
     const paid = await world.stripe.paymentIntents.create({ amount: 4500, currency: "usd", customer, metadata: {} });
     world.stripe.confirm(paid.id);
     const orphan = world.db.queue({ kind: "refund", amount_cents: 4500, payment_intent_id: paid.id, customer_id: null, stripe_customer_id: null, job_id: null });
@@ -245,7 +253,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("never invents an idempotency key: a task without one is failed, not sent", async () => {
-    const { customer } = world.stripe.customerWithCard();
+    const { customer } = onFile();
     const paid = await world.stripe.paymentIntents.create({ amount: 4500, currency: "usd", customer, metadata: {} });
     world.stripe.confirm(paid.id);
     const before = world.stripe.calls.length;
@@ -265,7 +273,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("leaves a task whose outcome stays unknown to the database (re-issued, then parked): one attempt per run", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     const task = world.db.queue({ kind: "balance" });
     world.stripe.failures["paymentIntents.create"] = [stripeError("StripeConnectionError", "", "timeout")];
     expect((await run()).json).toEqual({ processed: 1, succeeded: 0, failed: 0, pending: 1 });
@@ -275,7 +283,7 @@ describe("POST /api/payments/run", () => {
   });
 
   it("records the existing refund when the charge was already refunded, and fails a refund with nothing to refund", async () => {
-    const { customer } = world.stripe.customerWithCard();
+    const { customer } = onFile();
     const paid = await world.stripe.paymentIntents.create({ amount: 4500, currency: "usd", customer, metadata: {} });
     world.stripe.confirm(paid.id);
     const by_hand = await world.stripe.refunds.create({ payment_intent: paid.id, amount: 4500 });
@@ -288,14 +296,14 @@ describe("POST /api/payments/run", () => {
   });
 
   it("handles at most 20 tasks a run, in order", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     const tasks = Array.from({ length: 23 }, () => world.db.queue({ kind: "balance" }));
     expect((await run()).json).toEqual({ processed: MAX_TASKS, succeeded: 20, failed: 0, pending: 0 });
     expect(tasks.map((t) => t.status)).toEqual([...Array(20).fill("done"), "queued", "queued", "queued"]);
   });
 
   it("stops at the deadline with nothing left claimed and untouched", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     const tasks = Array.from({ length: 10 }, () => world.db.queue({ kind: "balance" }));
     let clock = 0;
     world.db.onCall = (fn) => {
@@ -319,8 +327,112 @@ describe("POST /api/payments/run", () => {
   });
 
   it("answers counts only", async () => {
-    world.stripe.customerWithCard();
+    onFile();
     world.db.queue({ kind: "balance" });
     expect(Object.keys((await run()).json).sort()).toEqual(["failed", "pending", "processed", "succeeded"]);
+  });
+});
+
+describe("POST /api/payments/run — only the card the app shows is ever charged", () => {
+  const charges = () => world.stripe.calls.filter((c) => c.op === "paymentIntents.create");
+
+  it("charges the card on the profile even when Stripe's default is still the old card", async () => {
+    // The customer paid with a new card; making it the default in Stripe failed, so the old one is still default.
+    const { customer, paymentMethod: old } = onFile("cus_saved", { brand: "visa", last4: "4242" });
+    const current = world.stripe.attach(customer, { brand: "mastercard", last4: "4444" });
+    world.db.cards.set(ALEX, { brand: "mastercard", last4: "4444", consent: true });
+    const task = world.db.queue({ kind: "balance" });
+    expect((await run()).json).toMatchObject({ succeeded: 1 });
+    expect(charges().map((c) => (c.params as { payment_method: string }).payment_method)).toEqual([current]);
+    expect(world.stripe.people.get(customer)!.invoice_settings).toEqual({ default_payment_method: old });
+    expect(task.status).toBe("done");
+  });
+
+  it("charges nothing when no attached card is the one shown (other last four, other brand)", async () => {
+    onFile("cus_saved", { brand: "visa", last4: "4242" });
+    for (const label of [{ brand: "visa", last4: "1111" }, { brand: "mastercard", last4: "4242" }]) {
+      world.db.cards.set(ALEX, { ...label, consent: true });
+      const task = world.db.queue({ kind: "balance" });
+      await run();
+      expect(task.result).toMatchObject({ ok: false, error: "No card on file", retryable: false });
+    }
+    expect(charges()).toEqual([]);
+  });
+
+  it("charges nothing after the card was removed, even though the detach never reached Stripe", async () => {
+    const { customer, paymentMethod } = onFile();
+    world.db.cards.delete(ALEX); // pay_clear_card ran; the Stripe detach answered 502
+    expect(world.stripe.attached(customer)).toEqual([paymentMethod]);
+    expect(world.stripe.people.get(customer)!.invoice_settings).toEqual({ default_payment_method: paymentMethod });
+    const task = world.db.queue({ kind: "deposit_visit" });
+    expect((await run()).json).toMatchObject({ failed: 1, succeeded: 0 });
+    expect(task.result).toMatchObject({ ok: false, error: "No card on file", retryable: false });
+    expect(charges()).toEqual([]);
+  });
+
+  it("never charges a Link payment method, nor a customer that is not this user's", async () => {
+    world.stripe.customerWithCard("cus_saved", { brand: "visa", last4: "4242", wallet: { type: "link" } });
+    world.db.stripeCustomers.set(ALEX, "cus_saved");
+    world.db.cards.set(ALEX, { brand: "visa", last4: "4242", consent: true });
+    const link = world.db.queue({ kind: "balance" });
+    world.stripe.customerWithCard("cus_other");
+    const foreign = world.db.queue({ kind: "balance", stripe_customer_id: "cus_other" });
+    const nobody = world.db.queue({ kind: "balance", customer_id: null });
+    await run();
+    for (const t of [link, foreign, nobody]) expect(t.result).toMatchObject({ ok: false, error: "No card on file", retryable: false });
+    expect(charges()).toEqual([]);
+  });
+
+  it("when the profile cannot be read, sends nothing and leaves the task to be handed out again", async () => {
+    onFile();
+    const task = world.db.queue({ kind: "balance" });
+    world.db.broken.add("pay_customer");
+    expect((await run()).json).toMatchObject({ pending: 1, succeeded: 0, failed: 0 });
+    expect(task.status).toBe("processing");
+    expect(charges()).toEqual([]);
+  });
+
+  it("a card swapped between the lookup and the charge is looked up once more and charged once", async () => {
+    const { customer, paymentMethod: old } = onFile();
+    const task = world.db.queue({ kind: "balance" });
+    let fresh = "";
+    // Right after the runner read the card list, the customer saves a new card (same label) and the old one is detached.
+    const list = world.stripe.paymentMethods.list;
+    let swapped = false;
+    world.stripe.paymentMethods.list = async (params, opts) => {
+      const answer = await list(params, opts);
+      if (!swapped) {
+        swapped = true;
+        fresh = world.stripe.attach(customer, { brand: "visa", last4: "4242" });
+        await world.stripe.paymentMethods.detach(old);
+      }
+      return answer;
+    };
+    expect((await run()).json).toMatchObject({ succeeded: 1, failed: 0 });
+    expect(charges().map((c) => [(c.params as { payment_method: string }).payment_method, c.opts?.idempotencyKey])).toEqual([
+      [old, task.idempotency_key],
+      [fresh, task.idempotency_key],
+    ]);
+    expect([...world.stripe.intents.values()].filter((pi) => pi.status === "succeeded")).toHaveLength(1);
+    expect(task.result).toMatchObject({ ok: true });
+  });
+
+  it("a card that vanished mid-run with nothing to replace it is 'no card', after exactly one more look", async () => {
+    const { paymentMethod: old } = onFile();
+    const task = world.db.queue({ kind: "balance" });
+    const list = world.stripe.paymentMethods.list;
+    let gone = false;
+    world.stripe.paymentMethods.list = async (params, opts) => {
+      const answer = await list(params, opts);
+      if (!gone) {
+        gone = true;
+        await world.stripe.paymentMethods.detach(old);
+      }
+      return answer;
+    };
+    await run();
+    expect(task.result).toMatchObject({ ok: false, error: "No card on file", retryable: false });
+    expect(charges()).toHaveLength(1);
+    expect(world.stripe.intents.size).toBe(0);
   });
 });
