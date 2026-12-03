@@ -8,7 +8,7 @@ import { WindowPicker } from "@/components/schedule/WindowPicker";
 import { opsRpc } from "@/components/ops/rpc";
 import { windowLabel } from "@/lib/format";
 import { initialSlot, isSameSlot, isTooCloseError, opsErrorMessage, windowForDay, type Slot } from "@/lib/ops";
-import { nextDays, windowISO, type WindowKey } from "@/lib/schedule";
+import { BOOK_AHEAD_DAYS, nextDays, windowISO, type WindowKey } from "@/lib/schedule";
 import { num, type Job } from "@/lib/types";
 
 /**
@@ -32,7 +32,7 @@ export function RescheduleSheet({
   onMessage?: () => void;
 }) {
   const [opened, setOpened] = useState(() => new Date());
-  const days = useMemo(() => nextDays(14, opened), [opened]);
+  const days = useMemo(() => nextDays(BOOK_AHEAD_DAYS, opened), [opened]);
   // Customers need notice for the new time too (rate-card rush hours, snapshotted on the quote).
   const notBefore = useMemo(() => {
     const hours = who === "customer" && job.quote?.rush_hours != null ? num(job.quote.rush_hours) : 0;

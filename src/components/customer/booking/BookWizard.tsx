@@ -32,6 +32,7 @@ import {
   dayKey,
   TIME_WINDOWS,
   firstOpenWindow,
+  BOOK_AHEAD_DAYS,
   nextDays,
   windowAvailable,
   windowISO,
@@ -126,7 +127,7 @@ export function BookWizard() {
   const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? "");
   const [entryNotes, setEntryNotes] = useState(saved?.entry ?? "");
   const [prefilled, setPrefilled] = useState(false);
-  const days = useMemo(() => nextDays(14), []);
+  const days = useMemo(() => nextDays(BOOK_AHEAD_DAYS), []);
   // Default to the first window a full day out, so the first estimate isn't a rush price.
   const [initial] = useState(() => {
     if (saved) {
