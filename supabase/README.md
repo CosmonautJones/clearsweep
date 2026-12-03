@@ -1,4 +1,4 @@
-# ClearSweep database (v0.6.0)
+# ClearSweep database (v0.7.1)
 
 Apply the SQL files in `migrations/` in timestamp order. The demo and production run the same
 migrations in separate Supabase projects; a production database is then finalised with
@@ -25,6 +25,8 @@ migrations in separate Supabase projects; a production database is then finalise
 | `20261130000017_pilot_operations.sql` | Pilot operations: owner dispatch (`assign_job`, `release_job`), reschedule / owner cancel / no-show / private owner notes, recurring visits (`set_visit_preference`, `generate_recurring_visits`), notifications (table, triggers, reminders, push subscriptions, delivery hand-off), three cron jobs |
 | `20261130000018_pilot_operations_fixes.sql` | Review fixes for pilot operations: cancelled jobs close their scope requests, notification flood limit, owner in chat, arrival-window limits, push endpoint allowlist, `go_live` keeps the owner's devices |
 | `20261201000019_pilot_payments.sql` | Real payments: `app_settings.payments_mode`, Stripe checkout sessions (`pay_prepare_checkout` / `pay_finalize_checkout`), payment tasks for balances, refunds and plan-visit deposits, payment statuses, card on file, owner retry / paid-offline, hand-off to `/api/payments/run`, one cron job |
+| `20261203000020_polish.sql` | 0.7.0: pay with the card on file, remove card (`pay_clear_card`), owner booking horizon (`rate_card.max_days_ahead`, `horizon_check`), crew invite emails (`invite_for_email`, `invite_mark_emailed`), cleaner checks (`crew_vetting`, `owner_set_crew_vetting`, `owner_set_require_vetting`, `job_cleaner_badges`) and the optional vetting gate on accept / assign |
+| `20261203000021_review_fixes.sql` | 0.7.1: owner payment alerts (`pay_alert_owner`), no new booking while a charge has failed, live-only start window (2 hours before arrival), card removal after a cancelled clean |
 
 ## Core tables
 
