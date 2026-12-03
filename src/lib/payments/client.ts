@@ -62,14 +62,30 @@ const malformed = (stage: Stage) => mapFailure(500, null, stage);
 
 // ---------- Checkout ----------
 export type StartResult =
-  | { kind: "intent"; clientSecret: string; intentType: "payment" | "setup"; deposit: number; depositCents: number; quote: Quote | null }
+  | {
+      kind: "intent";
+      clientSecret: string;
+      intentType: "payment" | "setup";
+      deposit: number;
+      depositCents: number;
+      quote: Quote | null;
+      /** The server already confirmed with the card on file; the bank wants approval: `stripe.handleNextAction`, never `confirmPayment`. */
+      authenticate: boolean;
+    }
   | { kind: "booked"; jobId: string }
   /** An earlier payment for this request id is still settling: poll `complete`. */
   | { kind: "processing" }
   | Failure;
 
-export async function startCheckout(input: { requestId: string; booking: CheckoutBooking; locationToken: string }): Promise<StartResult> {
-  const payload: CheckoutStartRequest = { request_id: input.requestId, booking: input.booking, location_token: input.locationToken, consent: true };
+export async function startCheckout(input: { requestId: string; booking: CheckoutBooking; locationToken: string; useSavedCard?: boolean }): Promise<StartResult> {
+  const payload: CheckoutStartRequest = {
+    request_id: input.requestId,
+    booking: input.booking,
+    location_token: input.locationToken,
+    consent: true,
+    // Only the choice is sent. Which card that is, the server looks up itself.
+    ...(input.useSavedCard ? { use_saved_card: true } : {}),
+  };
   const a = await post(PAYMENT_ROUTES.checkoutStart, payload);
   if (!ok(a)) return fail(a, "start");
   if (a.status === 202) return { kind: "processing" };
@@ -86,6 +102,7 @@ export async function startCheckout(input: { requestId: string; booking: Checkou
     deposit,
     depositCents: Number.isInteger(cents) ? cents : Math.round(deposit * 100),
     quote: (a.body.quote as Quote | undefined) ?? null,
+    authenticate: a.body.next_action === "authenticate",
   };
 }
 
@@ -122,6 +139,14 @@ export async function saveCard(setupIntentId: string): Promise<{ kind: "saved"; 
   if (a.status === 202) return { kind: "processing" };
   const card = a.body?.card as Partial<CardOnFile> | undefined;
   return { kind: "saved", card: card && typeof card.last4 === "string" ? { brand: String(card.brand ?? ""), last4: card.last4 } : null };
+}
+
+/** "Remove card". A refusal's `message` is the database's own sentence (a clean booked, a plan to pause…). */
+export async function removeCard(): Promise<{ kind: "removed" } | Failure> {
+  const payload: CardRequest = { remove: true };
+  const a = await post(PAYMENT_ROUTES.card, payload);
+  if (!ok(a)) return fail(a, "card");
+  return a.body?.removed === true ? { kind: "removed" } : malformed("card");
 }
 
 /** Re-queue a failed balance (or visit deposit) on the customer's own job, e.g. after a card update. */

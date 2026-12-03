@@ -9,6 +9,7 @@ export type FailureCode =
   | "location" // the signed address token is missing, expired or invalid
   | "not_paid" // Stripe has no successful payment for this request (or no such checkout)
   | "card" // the card was refused: `message` is Stripe's own sentence
+  | "saved_card" // the card on file can't be used (gone, or not the one shown): nothing charged, type a card instead
   | "auth"
   | "not_configured" // 503: the server has no Stripe keys yet
   | "temporary" // Stripe or the database couldn't be reached; the same call is safe to repeat
@@ -57,6 +58,9 @@ export const MESSAGES = {
   location: "Choose your address from the suggestions again",
   notPaid: "That payment didn't go through. Your card was not charged.",
   card: "Your card was declined. Try again or use another card.",
+  savedCard: "Your saved card can't be used for this payment. Enter a card to continue.",
+  /** The bank's check on a saved card did not go through (closed, failed or timed out). */
+  savedCardNotApproved: "Your bank didn't approve that payment, so your card was not charged. Try again or use a different card.",
   /** CS006 with no word about money. True whether or not an earlier payment under this id was refunded. */
   sessionEnded: "That checkout has ended and no new payment was taken. Pay again to book.",
   sessionEndedCharged: "That checkout has ended.",
@@ -112,6 +116,8 @@ function classify(status: number, body: Partial<PaymentsError> | null | undefine
       return stage === "complete" ? f("not_paid", MESSAGES.notPaid) : f("unknown", said ?? MESSAGES.unknown);
     case "card_error":
       return f("card", said ?? MESSAGES.card);
+    case "saved_card_unavailable":
+      return f("saved_card", MESSAGES.savedCard);
     case "unauthorized":
       return f("auth", MESSAGES.auth);
     case "not_configured":

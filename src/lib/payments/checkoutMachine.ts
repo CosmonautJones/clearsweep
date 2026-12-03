@@ -46,6 +46,19 @@ export const isBusy = (s: CheckoutState) => BUSY.has(s.phase);
 /** The Pay button does something only from these states (a second tap while paying is ignored). */
 export const canPay = (s: CheckoutState, ready: { consent: boolean; elementReady: boolean }) =>
   PAYABLE.has(s.phase) && ready.consent && ready.elementReady;
+
+/** How the customer pays at checkout: the card on file, or one typed into the card form. */
+export type PayWith = "saved" | "new";
+/**
+ * Which of the two is in effect. The card on file is the default whenever there is one; it stops
+ * being offered for the rest of this checkout once the server says it cannot be used.
+ */
+export function payWith(input: { hasSavedCard: boolean; unusable: boolean; choice: PayWith | null }): PayWith {
+  if (!input.hasSavedCard || input.unusable) return "new";
+  return input.choice ?? "saved";
+}
+/** After a failed saved-card attempt the card form is shown (same checkout, same request id), unless the failure wasn't about the card. */
+export const fallsBackToForm = (f: Failure) => f.code === "card" || f.code === "saved_card" || f.code === "not_paid";
 /** The card form stays on screen (and keeps what was typed) in these states. */
 export const showsForm = (s: CheckoutState) => PAYABLE.has(s.phase) || s.phase === "starting" || s.phase === "confirming";
 
@@ -62,6 +75,7 @@ export function failureState(f: Failure, stage: "start" | "complete"): CheckoutS
       return f.jobId ? { phase: "earlier", jobId: f.jobId } : { phase: "error", message: f.message };
     case "not_paid":
     case "card":
+    case "saved_card":
       return { phase: "card_error", message: f.message };
     case "session_ended":
       // That checkout is over (any payment under it is refunded) and the caller mints a new request id.

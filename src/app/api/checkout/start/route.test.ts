@@ -317,3 +317,242 @@ describe("POST /api/checkout/start", () => {
     expect((await post(POST, startBody(), { user: BLAKE })).status).not.toBe(429);
   });
 });
+
+describe("POST /api/checkout/start with the card on file", () => {
+  let COMPLETE: (r: Request) => Promise<Response>;
+  beforeEach(async () => {
+    COMPLETE = (await import("../complete/route")).POST;
+  });
+  /** A customer who booked before: a card attached in Stripe, the same card on their profile. */
+  function onFile(user: string = ALEX, customer = "cus_saved", card: { brand: string; last4: string; wallet?: { type: string } } = { brand: "visa", last4: "4242" }) {
+    const saved = world.stripe.customerWithCard(customer, card);
+    world.db.stripeCustomers.set(user, customer);
+    world.db.cards.set(user, { brand: card.brand, last4: card.last4, consent: true });
+    return saved.paymentMethod;
+  }
+  const saved = (over: Record<string, unknown> = {}) => startBody({ use_saved_card: true, ...over });
+  const confirms = () => world.stripe.calls.filter((c) => c.op === "paymentIntents.confirm" || c.op === "setupIntents.confirm");
+
+  it("charges the card Stripe has for this user's customer, on-session, for the database's deposit, and books", async () => {
+    const pm = onFile();
+    const res = await post(POST, saved());
+    expect([res.status, res.json]).toEqual([200, { job_id: world.db.jobs[0].id }]);
+    // The same intent as a typed-card checkout: same parameters, same idempotency key, attached the same way.
+    const created = world.stripe.last("paymentIntents.create")!;
+    expect(created.params).toEqual({
+      amount: 4500,
+      currency: "usd",
+      customer: "cus_saved",
+      setup_future_usage: "off_session",
+      allowed_payment_method_types: ["card"],
+      metadata: { checkout_session: REQUEST, user: ALEX },
+    });
+    expect(created.opts).toEqual({ idempotencyKey: `checkout:${REQUEST}:4500` });
+    expect(world.db.count("pay_attach_checkout_intent")).toBe(1);
+    // Confirmed with the customer present: no off_session, and any bank check goes to Stripe.js.
+    const intent = world.db.jobs[0].intent;
+    expect(confirms().map((c) => c.params)).toEqual([{ id: intent, payment_method: pm, use_stripe_sdk: true }]);
+    expect(world.db.jobs[0]).toMatchObject({ amountCents: 4500, brand: "visa", last4: "4242", request: REQUEST });
+    expect(res.text).not.toContain(pm);
+  });
+
+  it("takes nothing about the card or the amount from the request", async () => {
+    const pm = onFile();
+    const theirs = world.stripe.customerWithCard("cus_other").paymentMethod;
+    const res = await post(POST, saved({ payment_method: theirs, saved_card: { id: theirs, last4: "4242" }, customer: "cus_other", amount: 1, deposit_cents: 1 }));
+    expect(res.status).toBe(200);
+    expect(confirms().map((c) => c.params)).toEqual([{ id: world.db.jobs[0].intent, payment_method: pm, use_stripe_sdk: true }]);
+    expect(world.stripe.intents.get(world.db.jobs[0].intent)).toMatchObject({ amount: 4500, customer: "cus_saved" });
+  });
+
+  it("still needs the consent box and a boolean choice", async () => {
+    onFile();
+    const unticked = await post(POST, saved({ consent: false }));
+    expect([unticked.status, unticked.json.code]).toEqual([400, "consent_required"]);
+    for (const use_saved_card of ["true", 1, null, { yes: true }]) expect((await post(POST, saved({ use_saved_card }))).status).toBe(400);
+    expect(world.stripe.calls).toEqual([]);
+    expect(world.db.calls).toEqual([]);
+  });
+
+  it("hands a bank check (3-D Secure) to the browser and books only after it passed", async () => {
+    onFile();
+    world.stripe.onSession = () => "requires_action";
+    const res = await post(POST, saved());
+    const intent = world.db.sessions.get(REQUEST)!.intentId!;
+    expect([res.status, res.json]).toEqual([
+      200,
+      {
+        client_secret: `${intent}_secret_x`,
+        intent_type: "payment",
+        deposit: 45,
+        deposit_cents: 4500,
+        quote: expect.any(Object),
+        next_action: "authenticate",
+        saved_card: { brand: "visa", last4: "4242" },
+      },
+    ]);
+    expect(world.stripe.intents.get(intent)!.next_action).toEqual({ type: "use_stripe_sdk" });
+    expect(world.db.jobs).toHaveLength(0);
+    const early = await post(COMPLETE, { request_id: REQUEST });
+    expect([early.status, early.json.code]).toEqual([409, "payment_incomplete"]);
+
+    world.stripe.authenticate(intent);
+    const done = await post(COMPLETE, { request_id: REQUEST });
+    expect([done.status, done.json]).toEqual([200, { job_id: world.db.jobs[0].id }]);
+    expect(world.stripe.count("paymentIntents.create")).toBe(1);
+  });
+
+  it("asks again on the same intent after a refresh in the middle of the bank check", async () => {
+    onFile();
+    world.stripe.onSession = () => "requires_action";
+    const first = await post(POST, saved());
+    const again = await post(POST, saved());
+    expect(again.json).toEqual(first.json);
+    expect(world.stripe.count("paymentIntents.create")).toBe(1);
+    expect(world.db.jobs).toHaveLength(0);
+  });
+
+  it("after a failed bank check the same checkout takes a typed card", async () => {
+    onFile();
+    world.stripe.onSession = () => "requires_action";
+    const first = await post(POST, saved());
+    const intent = world.db.sessions.get(REQUEST)!.intentId!;
+    world.stripe.authenticate(intent, false);
+    const unpaid = await post(COMPLETE, { request_id: REQUEST });
+    expect([unpaid.status, unpaid.json.code]).toEqual([409, "payment_incomplete"]);
+    const typed = await post(POST, startBody());
+    expect(typed.json.client_secret).toBe(first.json.client_secret);
+    expect(typed.json).not.toHaveProperty("next_action");
+    expect(world.stripe.count("paymentIntents.create")).toBe(1);
+  });
+
+  it("a decline answers 402 with the bank's sentence and leaves the same checkout open for a typed card", async () => {
+    onFile();
+    world.stripe.onSession = () => {
+      throw cardError("card_declined", "Your card has insufficient funds.");
+    };
+    const declined = await post(POST, saved());
+    expect([declined.status, declined.json]).toEqual([402, { error: "Your card has insufficient funds.", code: "card_error" }]);
+    expect(world.db.jobs).toHaveLength(0);
+    expect(world.db.sessions.get(REQUEST)!.status).toBe("open");
+
+    // Same request id, no saved card this time: the same intent comes back for the card form.
+    const intent = world.db.sessions.get(REQUEST)!.intentId!;
+    const typed = await post(POST, startBody());
+    expect([typed.status, typed.json.client_secret]).toEqual([200, `${intent}_secret_x`]);
+    expect(world.stripe.count("paymentIntents.create")).toBe(1);
+    world.stripe.confirm(intent, "succeeded", { brand: "mastercard", last4: "4444" });
+    expect((await post(COMPLETE, { request_id: REQUEST })).status).toBe(200);
+    expect(world.db.jobs).toHaveLength(1);
+    expect(world.db.jobs[0]).toMatchObject({ intent, last4: "4444" });
+  });
+
+  it("refuses, charging nothing, when the card was removed in Stripe behind the app's back", async () => {
+    const pm = onFile();
+    await world.stripe.paymentMethods.detach(pm);
+    const res = await post(POST, saved());
+    expect([res.status, res.json]).toEqual([402, { error: "Your saved card can't be used for this payment. Enter a card to continue.", code: "saved_card_unavailable" }]);
+    expect(confirms()).toEqual([]);
+    expect(world.db.jobs).toHaveLength(0);
+    // The checkout is still open under the same request id.
+    expect((await post(POST, startBody())).json.client_secret).toMatch(/^pi_\d+_secret_/);
+    expect(world.stripe.count("paymentIntents.create")).toBe(1);
+  });
+
+  it("refuses when the customer no longer exists in Stripe", async () => {
+    onFile();
+    world.stripe.people.get("cus_saved")!.deleted = true;
+    const res = await post(POST, saved());
+    expect([res.status, res.json.code]).toEqual([402, "saved_card_unavailable"]);
+    expect(confirms()).toEqual([]);
+  });
+
+  it.each([
+    ["Stripe's card is not the card the app shows (other last four)", { brand: "visa", last4: "1111" }, { brand: "visa", last4: "4242" }],
+    ["Stripe's card is not the card the app shows (other brand)", { brand: "mastercard", last4: "4242" }, { brand: "visa", last4: "4242" }],
+    ["the profile shows no card at all", { brand: "visa", last4: "4242" }, null],
+    ["the saved payment method is a Link account, not a card", { brand: "link", last4: "0000", wallet: { type: "link" } }, { brand: "link", last4: "0000" }],
+    ["the saved card sits in a Link wallet", { brand: "visa", last4: "4242", wallet: { type: "link" } }, { brand: "visa", last4: "4242" }],
+  ])("never charges when %s", async (_name, inStripe, label) => {
+    onFile(ALEX, "cus_saved", inStripe);
+    if (label) world.db.cards.set(ALEX, { ...label, consent: true });
+    else world.db.cards.delete(ALEX);
+    const res = await post(POST, saved());
+    expect([res.status, res.json.code]).toEqual([402, "saved_card_unavailable"]);
+    expect(confirms()).toEqual([]);
+    expect(world.db.jobs).toHaveLength(0);
+  });
+
+  it("only ever looks at the signed-in user's own Stripe customer", async () => {
+    const alexCard = onFile();
+    // Blake has no card; asking for "the saved card" must not find Alex's.
+    const res = await post(POST, saved({ request_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), { user: BLAKE });
+    expect([res.status, res.json.code]).toEqual([402, "saved_card_unavailable"]);
+    expect(confirms()).toEqual([]);
+    expect(world.stripe.calls.filter((c) => c.op === "paymentMethods.list").map((c) => (c.params as { customer: string }).customer)).not.toContain("cus_saved");
+    expect(world.stripe.attached("cus_saved")).toEqual([alexCard]);
+  });
+
+  it("uses the default card when several are attached, and the newest when the default is gone", async () => {
+    const first = onFile();
+    const newer = world.stripe.attach("cus_saved", { brand: "visa", last4: "4242" });
+    world.stripe.onSession = () => "requires_action"; // nothing is booked, so the next request confirms again
+    await post(POST, saved());
+    expect(confirms()[0].params).toMatchObject({ payment_method: first });
+    await world.stripe.paymentMethods.detach(first);
+    await post(POST, saved());
+    expect(confirms()[1].params).toMatchObject({ payment_method: newer });
+  });
+
+  it("books once when the button is pressed twice", async () => {
+    onFile();
+    const [a, b] = await Promise.all([post(POST, saved()), post(POST, saved())]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.json).toEqual(b.json);
+    expect(world.db.jobs).toHaveLength(1);
+    // Both requests asked Stripe under the same idempotency key, so there is one intent and one charge.
+    expect(world.stripe.intents.size).toBe(1);
+    expect([...world.stripe.intents.values()].filter((pi) => pi.status === "succeeded")).toHaveLength(1);
+    // And a third press after it is booked changes nothing.
+    expect((await post(POST, saved())).json).toEqual(a.json);
+    expect(world.db.jobs).toHaveLength(1);
+  });
+
+  it("when the confirm call itself is lost, answers by what Stripe says happened — never by guessing", async () => {
+    onFile();
+    world.stripe.failures["paymentIntents.confirm"] = [stripeError("StripeConnectionError", "", "socket hang up")];
+    const lost = await post(POST, saved());
+    expect([lost.status, lost.json.code]).toEqual([502, "unavailable"]); // not paid, not waiting: the customer may try again
+    expect(world.db.jobs).toHaveLength(0);
+    const retry = await post(POST, saved());
+    expect(retry.status).toBe(200);
+    expect(world.db.jobs).toHaveLength(1);
+    expect(world.stripe.count("paymentIntents.create")).toBe(1);
+  });
+
+  it("answers 202 while the bank is still processing the saved-card payment", async () => {
+    onFile();
+    world.stripe.onSession = () => "processing";
+    const res = await post(POST, saved());
+    expect([res.status, res.json]).toEqual([202, { status: "processing", retry_after_ms: 2500 }]);
+    expect(world.db.jobs).toHaveLength(0);
+  });
+
+  it("with nothing due today, confirms the SetupIntent with the card on file", async () => {
+    const pm = onFile();
+    world.db.depositCents = 0;
+    const res = await post(POST, startBody({ use_saved_card: true }, { expected_deposit: 0 }));
+    expect(res.status).toBe(200);
+    expect(confirms().map((c) => [c.op, c.params])).toEqual([["setupIntents.confirm", { id: world.db.jobs[0].intent, payment_method: pm, use_stripe_sdk: true }]]);
+    expect(world.db.jobs[0]).toMatchObject({ amountCents: 0, last4: "4242" });
+    expect(world.stripe.count("paymentIntents.create")).toBe(0);
+  });
+
+  it("a quote that moved is refused before any card is touched", async () => {
+    onFile();
+    world.db.depositCents = 5000;
+    const res = await post(POST, saved());
+    expect([res.status, res.json.code]).toEqual([409, "CS001"]);
+    expect(world.stripe.calls).toEqual([]);
+  });
+});

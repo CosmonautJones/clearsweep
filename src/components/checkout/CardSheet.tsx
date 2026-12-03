@@ -15,7 +15,7 @@ import { cardOutcome, mayRetry } from "@/lib/payments/cardFlow";
 import { cardLabel } from "@/lib/payments/receipt";
 import { ConsentBox } from "./ConsentBox";
 import { StripeTestTag } from "./ModeTag";
-import { APPEARANCE, CARD_ONLY, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
+import { APPEARANCE, CARD_ONLY, PAYMENT_ELEMENT_OPTIONS, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
 
 export interface CardSheetProps {
   open: boolean;
@@ -211,7 +211,7 @@ function Inner({ open, onClose, current, retry, onSaved, loadError, retryLoad }:
                 <Spinner className="h-5 w-5" /> Loading secure card form…
               </div>
             )}
-            <PaymentElement key={elementKey} options={{ layout: "tabs" }} onReady={() => setReady(true)} onLoadError={() => setElementFailed(true)} />
+            <PaymentElement key={elementKey} options={PAYMENT_ELEMENT_OPTIONS} onReady={() => setReady(true)} onLoadError={() => setElementFailed(true)} />
           </div>
         )}
         <ConsentBox checked={consent} onChange={setConsent} />

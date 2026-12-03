@@ -44,6 +44,11 @@ export class FakeStripe implements StripeApi {
   made: ApiRefund[] = [];
   /** What an off-session charge does: return a status or throw. Default: succeeds. */
   offSession: (params: Row) => string = () => "succeeded";
+  /**
+   * What the bank says when a saved card is confirmed with the customer present: a status
+   * (`succeeded`, `requires_action` = 3-D Secure, `processing`) or a thrown card error. Default: succeeds.
+   */
+  onSession: (paymentMethod: string, intentId: string) => string = () => "succeeded";
   /** Errors to throw from the next calls of an operation, in order. */
   failures: Record<string, unknown[]> = {};
   private idem = new Map<string, { params: string; result: unknown; error?: unknown }>();
@@ -104,6 +109,9 @@ export class FakeStripe implements StripeApi {
       this.run("customers.update", { id, ...params }, opts, () => {
         const c = this.people.get(id);
         if (!c) throw stripeError("StripeInvalidRequestError", "resource_missing", "No such customer", { statusCode: 404 });
+        // The real API answers 400 when the payment method is not attached to this customer.
+        const pm = this.methods.get(params.invoice_settings.default_payment_method) as (ApiPaymentMethod & { customer?: string | null }) | undefined;
+        if (!pm || pm.customer !== id) throw stripeError("StripeInvalidRequestError", "resource_missing", "No such PaymentMethod", { statusCode: 400 });
         c.invoice_settings = { default_payment_method: params.invoice_settings.default_payment_method };
         return c;
       }),
@@ -157,6 +165,8 @@ export class FakeStripe implements StripeApi {
         pi.status = "canceled";
         return pi;
       }),
+    confirm: (id: string, params: Row, opts?: RequestOpts) =>
+      this.run("paymentIntents.confirm", { id, ...params }, opts, () => this.confirmSaved(this.intents.get(id), params, "payment_intent")),
   };
   setupIntents = {
     create: (params: Row, opts?: RequestOpts) =>
@@ -187,11 +197,86 @@ export class FakeStripe implements StripeApi {
         si.status = "canceled";
         return si;
       }),
+    confirm: (id: string, params: Row, opts?: RequestOpts) =>
+      this.run("setupIntents.confirm", { id, ...params }, opts, () => this.confirmSaved(this.setups.get(id), params, "setup_intent")),
   };
   paymentMethods = {
-    list: (params: { customer: string }, opts?: RequestOpts) =>
-      this.run("paymentMethods.list", params, opts, () => ({ data: [...this.methods.values()].filter((m) => (m as unknown as Row).customer === params.customer).slice(0, 1) })),
+    // Attached to that customer only, newest first, at most `limit`.
+    list: (params: { customer: string; limit: number }, opts?: RequestOpts) =>
+      this.run("paymentMethods.list", params, opts, () => {
+        if (!this.people.has(params.customer)) throw stripeError("StripeInvalidRequestError", "resource_missing", "No such customer", { statusCode: 400 });
+        return { data: [...this.methods.values()].filter((m) => (m as unknown as Row).customer === params.customer).reverse().slice(0, params.limit) };
+      }),
+    detach: (id: string, _p?: Row, opts?: RequestOpts) =>
+      this.run("paymentMethods.detach", id, opts, () => {
+        const pm = this.methods.get(id) as (ApiPaymentMethod & { customer?: string | null }) | undefined;
+        if (!pm) throw stripeError("StripeInvalidRequestError", "resource_missing", "No such PaymentMethod", { statusCode: 404 });
+        if (!pm.customer) throw stripeError("StripeInvalidRequestError", "payment_method_unexpected_state", "not attached to a customer", { statusCode: 400 });
+        // Stripe also forgets it as the customer's default.
+        const owner = this.people.get(pm.customer);
+        if (owner?.invoice_settings?.default_payment_method === id) owner.invoice_settings = { default_payment_method: null };
+        pm.customer = null;
+        return pm;
+      }),
   };
+
+  /**
+   * `POST /v1/payment_intents/:id/confirm` (and the SetupIntent twin) with a saved payment method,
+   * as the real API treats it: only an intent still waiting for payment can be confirmed, only
+   * with a payment method attached to the intent's own customer, and a bank check can only be
+   * handed to Stripe.js (`use_stripe_sdk`) or a `return_url`.
+   */
+  private confirmSaved<T extends ApiPaymentIntent | ApiSetupIntent>(intent: T | undefined, params: Row, name: string): T {
+    const bad = (code: string, message: string, statusCode = 400) => stripeError("StripeInvalidRequestError", code, message, { statusCode });
+    if (!intent) throw bad("resource_missing", `No such ${name}`, 404);
+    if ("off_session" in params || "confirm" in params) throw bad("parameter_unknown", "not a confirm parameter");
+    if (!["requires_payment_method", "requires_confirmation", "requires_action"].includes(intent.status)) throw bad(`${name}_unexpected_state`, "cannot confirm");
+    const pm = this.methods.get(String(params.payment_method)) as (ApiPaymentMethod & { customer?: string | null }) | undefined;
+    if (!pm) throw bad("resource_missing", "No such PaymentMethod");
+    if (!pm.customer || pm.customer !== intent.customer) throw bad("payment_method_unexpected_state", "The payment method does not belong to this customer");
+    let status: string;
+    try {
+      status = this.onSession(pm.id, intent.id);
+    } catch (e) {
+      // A decline: the intent goes back to waiting for a payment method and remembers why.
+      const err = e as { code?: string; message?: string; payment_intent?: { id: string } };
+      intent.status = "requires_payment_method";
+      intent.payment_method = null;
+      intent.next_action = null;
+      if (name === "payment_intent") {
+        (intent as ApiPaymentIntent).last_payment_error = { code: err.code ?? null, message: err.message ?? null };
+        if (err.payment_intent === undefined) err.payment_intent = { id: intent.id };
+      }
+      throw e;
+    }
+    if (status === "requires_action" && !params.use_stripe_sdk && !params.return_url) throw bad("parameter_missing", "return_url");
+    intent.status = status;
+    intent.payment_method = pm.id;
+    intent.next_action = status === "requires_action" ? { type: params.use_stripe_sdk ? "use_stripe_sdk" : "redirect_to_url" } : null;
+    if (name === "payment_intent" && status === "succeeded") {
+      (intent as ApiPaymentIntent).amount_received = (intent as ApiPaymentIntent).amount;
+      (intent as ApiPaymentIntent).latest_charge = { amount_refunded: 0, refunded: false };
+    }
+    return intent;
+  }
+  /** The customer finished (or failed) the bank's check that `stripe.handleNextAction` showed. */
+  authenticate(intentId: string, ok = true) {
+    const setup = intentId.startsWith("seti_");
+    const intent = setup ? this.setups.get(intentId)! : this.intents.get(intentId)!;
+    if (intent.status !== "requires_action") throw new Error("nothing to authenticate");
+    intent.next_action = null;
+    if (!ok) {
+      intent.status = "requires_payment_method";
+      intent.payment_method = null;
+      if (!setup) (intent as ApiPaymentIntent).last_payment_error = { code: "payment_intent_authentication_failure", message: "We are unable to authenticate your payment method." };
+      return;
+    }
+    intent.status = "succeeded";
+    if (!setup) {
+      (intent as ApiPaymentIntent).amount_received = (intent as ApiPaymentIntent).amount;
+      (intent as ApiPaymentIntent).latest_charge = { amount_refunded: 0, refunded: false };
+    }
+  }
   refunds = {
     create: (params: { payment_intent: string; amount: number }, opts?: RequestOpts) =>
       this.run("refunds.create", params, opts, () => {
@@ -214,7 +299,7 @@ export class FakeStripe implements StripeApi {
   };
 
   /** What Stripe does when the browser confirms: the card is attached and the intent moves on. */
-  confirm(intentId: string, status = "succeeded", card: { brand: string; last4: string } = { brand: "visa", last4: "4242" }) {
+  confirm(intentId: string, status = "succeeded", card: ApiPaymentMethod["card"] = { brand: "visa", last4: "4242" }) {
     const setup = intentId.startsWith("seti_");
     const intent = setup ? this.setups.get(intentId)! : this.intents.get(intentId)!;
     const pm = { id: `pm_${++this.n}`, card, customer: intent.customer };
@@ -228,12 +313,20 @@ export class FakeStripe implements StripeApi {
     return pm.id;
   }
   /** A customer with a saved default card, as left behind by an earlier checkout. */
-  customerWithCard(id = "cus_saved") {
-    const pm = { id: `pm_${++this.n}`, card: { brand: "visa", last4: "4242" }, customer: id };
+  customerWithCard(id = "cus_saved", card: ApiPaymentMethod["card"] = { brand: "visa", last4: "4242" }) {
+    const pm = { id: `pm_${++this.n}`, card, customer: id };
     this.methods.set(pm.id, pm);
     this.people.set(id, { id, invoice_settings: { default_payment_method: pm.id } });
     return { customer: id, paymentMethod: pm.id };
   }
+  /** One more card attached to a customer (not the default). */
+  attach(customer: string, card: ApiPaymentMethod["card"] = { brand: "mastercard", last4: "4444" }) {
+    const pm = { id: `pm_${++this.n}`, card, customer };
+    this.methods.set(pm.id, pm);
+    return pm.id;
+  }
+  /** Ids of the cards Stripe still has attached to the customer. */
+  attached = (customer: string) => [...this.methods.values()].filter((m) => (m as unknown as Row).customer === customer).map((m) => m.id);
   /** A signed webhook request body + header, exactly as Stripe would send it. */
   signed(event: Row, secret: string = SECRETS.webhook) {
     const payload = JSON.stringify(event);
@@ -267,6 +360,14 @@ export interface Task {
   result?: Row;
 }
 
+/** `private.clean_brand`. */
+const cleanBrand = (v: unknown): string | null =>
+  (typeof v === "string" ? v : "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_ ]/g, "")
+    .trim()
+    .slice(0, 20) || null;
+
 const raise = (message: string, code = "P0001", details: string | null = null) => ({ data: null, error: { code, message, details } });
 
 export class FakeDb {
@@ -280,6 +381,8 @@ export class FakeDb {
   finalizeBroken = false;
   /** A user-facing `raise exception` from finalize (e.g. the session vanished). */
   finalizeRaises: string | null = null;
+  /** What `pay_clear_card` refuses with (CS010), when set: a clean booked, a payment in progress, an active plan… */
+  clearRefusal: string | null = null;
   /** What `pay_queue_balance_retry` refuses with, when set. */
   retryRefusal: string | null = null;
   /** Whether `pay_checkout` already returns `superseded_intent_ids` (the database is adding it). */
@@ -300,6 +403,8 @@ export class FakeDb {
   calls: { fn: string; args: Row }[] = [];
   /** Functions that fail with an internal (non-user) error. */
   broken = new Set<string>();
+  /** Functions the database does not have yet (migration not applied): PostgREST answers PGRST202. */
+  missing = new Set<string>();
   /** Called at the start of every rpc — lets a test advance a clock or interleave work. */
   onCall: (fn: string) => void = () => {};
   private n = 0;
@@ -332,7 +437,7 @@ export class FakeDb {
     // Internal errors carry things that must never reach a customer or a log line.
     if (this.broken.has(fn)) return { data: null, error: { code: "XX000", message: `boom ${SECRETS.service} alex@example.com` } };
     const handler = (this.fns as Record<string, (a: Row) => { data: unknown; error: unknown }>)[fn];
-    if (!handler) return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } };
+    if (!handler || this.missing.has(fn)) return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } };
     return clone(handler(args)) as never;
   };
 
@@ -447,6 +552,11 @@ export class FakeDb {
       }
       s.status = "booked";
       s.jobId = this.uuid();
+      // `update profiles set card_brand = coalesce(v_brand, card_brand), card_last4 = coalesce(v_last4, card_last4), card_consent_at = …`
+      // — only here, when the booking is made; a replayed finalize never rewrites the label.
+      const had = this.cards.get(s.user) ?? {};
+      const last4 = typeof a.p_card_last4 === "string" && /^\d{4}$/.test(a.p_card_last4) ? a.p_card_last4 : null;
+      this.cards.set(s.user, { brand: cleanBrand(a.p_card_brand) ?? had.brand ?? null, last4: last4 ?? had.last4 ?? null, consent: true });
       this.jobs.push({ id: s.jobId, request: a.p_request_id as string, amountCents: amount, intent, brand: a.p_card_brand, last4: a.p_card_last4 });
       return { data: { job_id: s.jobId, status: "booked", reason: null, refund_task_id: null }, error: null };
     },
@@ -484,7 +594,16 @@ export class FakeDb {
     pay_customer: (a: Row) => ({
       data:
         a.p_user === ALEX || a.p_user === BLAKE
-          ? { user_id: a.p_user, email: "alex@example.com", full_name: "Alex Rivera", stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null, payments_mode: this.mode, live: this.live }
+          ? {
+              user_id: a.p_user,
+              email: "alex@example.com",
+              full_name: "Alex Rivera",
+              stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null,
+              card_brand: this.cards.get(a.p_user as string)?.brand ?? null,
+              card_last4: this.cards.get(a.p_user as string)?.last4 ?? null,
+              payments_mode: this.mode,
+              live: this.live,
+            }
           : null,
       error: null,
     }),
@@ -492,7 +611,26 @@ export class FakeDb {
       if (!this.stripeCustomers.has(a.p_user as string)) this.stripeCustomers.set(a.p_user as string, a.p_stripe_customer_id as string);
       return { data: this.stripeCustomers.get(a.p_user as string), error: null };
     },
-    pay_set_card: (a: Row) => (this.cards.set(a.p_user as string, { brand: a.p_brand, last4: a.p_last4, consent: a.p_consent }), { data: null, error: null }),
+    // `card_brand = coalesce(private.clean_brand(p_brand), 'card')`; consent is only ever added here, never taken away.
+    pay_set_card: (a: Row) => (
+      this.cards.set(a.p_user as string, { brand: cleanBrand(a.p_brand) ?? "card", last4: a.p_last4, consent: a.p_consent === true || this.cards.get(a.p_user as string)?.consent === true }),
+      { data: null, error: null }
+    ),
+    // Follows supabase/migrations/20261203000020_polish.sql: every refusal is CS010 and changes
+    // nothing; otherwise the label and consent go, the Stripe customer id stays, and the call
+    // is repeatable (`cleared: false` the second time, same customer id).
+    pay_clear_card: (a: Row) => {
+      if (a.p_user !== ALEX && a.p_user !== BLAKE) return raise("Account not found");
+      if ([...this.sessions.values()].some((s) => s.user === a.p_user && s.status === "paid") || this.tasks.some((t) => t.customer_id === a.p_user && (t.status === "queued" || t.status === "processing")))
+        return raise("A payment is in progress. You can remove your card once it has finished.", "CS010");
+      if (this.clearRefusal) return raise(this.clearRefusal, "CS010");
+      const had = this.cards.get(a.p_user as string);
+      this.cards.delete(a.p_user as string);
+      return {
+        data: { stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null, cleared: !!had, card_brand: had?.brand ?? null, card_last4: had?.last4 ?? null },
+        error: null,
+      };
+    },
     pay_queue_balance_retry: (a: Row) => {
       if (this.retryRefusal) return raise(this.retryRefusal);
       const owner = this.retryable.get(a.p_job_id as string);

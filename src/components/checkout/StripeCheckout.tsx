@@ -9,15 +9,29 @@ import type { Stripe, StripeElementsOptions } from "@stripe/stripe-js";
 import { BellRing, CheckCircle2, Lock, MapPinOff, RefreshCcw, ShieldCheck } from "lucide-react";
 import { Button, ErrorNote, Spinner } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
+import { useAuth } from "@/components/providers/AuthProvider";
 import { money } from "@/lib/format";
 import { completeCheckout, startCheckout } from "@/lib/payments/client";
 import type { CheckoutBooking } from "@/lib/payments/contract";
-import { IDLE, POLL_DELAYS_MS, canPay, isBusy, showsForm, chargeCents, dropsRequest, transition } from "@/lib/payments/checkoutMachine";
+import {
+  IDLE,
+  POLL_DELAYS_MS,
+  canPay,
+  isBusy,
+  showsForm,
+  chargeCents,
+  dropsRequest,
+  fallsBackToForm,
+  payWith,
+  transition,
+  type PayWith,
+} from "@/lib/payments/checkoutMachine";
 import { MESSAGES, MONEY_LINE, type Failure } from "@/lib/payments/failures";
+import { cardLabel } from "@/lib/payments/receipt";
 import { OrderSummary, type CheckoutLine } from "./OrderSummary";
 import { ConsentBox } from "./ConsentBox";
 import { StripeTestTag } from "./ModeTag";
-import { APPEARANCE, CARD_ONLY, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
+import { APPEARANCE, CARD_ONLY, PAYMENT_ELEMENT_OPTIONS, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
 
 export interface StripeCheckoutProps {
   open: boolean;
@@ -111,6 +125,22 @@ function CheckoutSheet({
   const [elementReady, setElementReady] = useState(false);
   const [elementFailed, setElementFailed] = useState(false);
   const [elementKey, setElementKey] = useState(0);
+  // The card on file, as the profile shows it. The label is all the browser ever knows of it:
+  // paying with it sends a yes/no, and the server finds the card in Stripe itself.
+  const { profile, refreshProfile } = useAuth();
+  const savedLabel = cardLabel(profile?.card_brand, profile?.card_last4);
+  const [choice, setChoice] = useState<PayWith | null>(null);
+  const [savedUnusable, setSavedUnusable] = useState(false);
+  const method = payWith({ hasSavedCard: !!savedLabel, unusable: savedUnusable, choice });
+  const offersSaved = !!savedLabel && !savedUnusable;
+  // The card form is only on screen for a typed card; it loads afresh each time it comes back.
+  useEffect(() => {
+    if (method === "saved") {
+      setElementReady(false);
+      setElementFailed(false);
+    }
+  }, [method]);
+  const ready = { consent, elementReady: method === "saved" || elementReady };
   // Double-tap guard that doesn't wait for a render.
   const lock = useRef(false);
   const alive = useRef(true);
@@ -126,6 +156,7 @@ function CheckoutSheet({
     if (!open) return;
     dispatch({ type: "reset" });
     setConsent(false);
+    setChoice(null);
   }, [open]);
 
   // Nothing is taken today: no deposit, or one too small to charge (waived by the server).
@@ -157,9 +188,11 @@ function CheckoutSheet({
   const booked = useCallback(
     async (jobId: string) => {
       await onBooked(jobId);
+      // A card typed here is now the card on file (and the only one): show it everywhere straight away.
+      void refreshProfile();
       if (alive.current) dispatch({ type: "booked", jobId });
     },
-    [onBooked],
+    [onBooked, refreshProfile],
   );
 
   /** Ask the server to book. Polls while the bank settles; never starts a second payment. */
@@ -188,15 +221,23 @@ function CheckoutSheet({
   );
 
   const pay = async () => {
-    if (lock.current || !stripe || !elements || !lines || !canPay(state, { consent, elementReady })) return;
+    if (lock.current || !stripe || !elements || !lines || !canPay(state, ready)) return;
     lock.current = true;
+    const saved = method === "saved";
+    /** A saved-card attempt ended without a payment: show the card form, on this screen, under the same request id. */
+    const toForm = (unusable: boolean) => {
+      setChoice("new");
+      if (unusable) setSavedUnusable(true);
+    };
     // Once Stripe has confirmed, a failure must never read as "pay again".
     let stage: "start" | "complete" = "start";
     dispatch({ type: "pay" });
     try {
       // Card-form validation first: nothing leaves the phone with a half-typed card.
-      const submitted = await elements.submit();
-      if (submitted.error) return dispatch({ type: "card_error", message: submitted.error.message ?? MESSAGES.card });
+      if (!saved) {
+        const submitted = await elements.submit();
+        if (submitted.error) return dispatch({ type: "card_error", message: submitted.error.message ?? MESSAGES.card });
+      }
 
       const booking = buildBooking();
       if (!booking) return failed({ kind: "error", code: "unknown", message: "Pick a time first" }, "start");
@@ -204,7 +245,7 @@ function CheckoutSheet({
       if (!locationToken) return failed({ kind: "error", code: "location", message: MESSAGES.location }, "start");
 
       const requestId = ensureRequest();
-      const started = await startCheckout({ requestId, booking, locationToken });
+      const started = await startCheckout({ requestId, booking, locationToken, useSavedCard: saved });
       if (started.kind === "booked") return void (await booked(started.jobId));
       if (started.kind === "processing") {
         stage = "complete";
@@ -212,19 +253,36 @@ function CheckoutSheet({
         dispatch({ type: "confirmed" });
         return void (await finish(requestId));
       }
-      if (started.kind === "error") return failed(started, "start");
+      if (started.kind === "error") {
+        if (saved && fallsBackToForm(started)) toForm(started.code === "saved_card");
+        return failed(started, "start");
+      }
       // Never charge an amount the customer wasn't shown.
       if (started.depositCents !== chargeCents(total))
         return failed({ kind: "error", code: "quote_changed", money: "not_charged", message: `${MESSAGES.quoteChanged} ${MONEY_LINE.not_charged}` }, "start");
 
       dispatch({ type: "started" });
-      const args = { elements, clientSecret: started.clientSecret, confirmParams: { return_url: returnUrl }, redirect: "if_required" as const };
-      const result = started.intentType === "setup" ? await stripe.confirmSetup(args) : await stripe.confirmPayment(args);
-      if (result.error) {
-        // "Already succeeded" (a retry after a lost answer) is not a failure: let the server decide.
-        const intent = result.error.payment_intent ?? result.error.setup_intent;
-        if (intent?.status !== "succeeded" && intent?.status !== "processing")
-          return dispatch({ type: "card_error", message: result.error.message ?? MESSAGES.card });
+      if (saved) {
+        // The server confirmed the intent with the card on file. All that can be left for the
+        // browser is the bank's own check (3-D Secure), which Stripe.js shows on this page.
+        if (!started.authenticate) return failed({ kind: "error", code: "unknown", message: MESSAGES.unknown }, "start");
+        const result = await stripe.handleNextAction({ clientSecret: started.clientSecret });
+        if (result.error) {
+          const intent = result.error.payment_intent ?? result.error.setup_intent;
+          if (intent?.status !== "succeeded" && intent?.status !== "processing") {
+            toForm(false);
+            return dispatch({ type: "card_error", message: MESSAGES.savedCardNotApproved });
+          }
+        }
+      } else {
+        const args = { elements, clientSecret: started.clientSecret, confirmParams: { return_url: returnUrl }, redirect: "if_required" as const };
+        const result = started.intentType === "setup" ? await stripe.confirmSetup(args) : await stripe.confirmPayment(args);
+        if (result.error) {
+          // "Already succeeded" (a retry after a lost answer) is not a failure: let the server decide.
+          const intent = result.error.payment_intent ?? result.error.setup_intent;
+          if (intent?.status !== "succeeded" && intent?.status !== "processing")
+            return dispatch({ type: "card_error", message: result.error.message ?? MESSAGES.card });
+        }
       }
       stage = "complete";
       paidRequest.current = requestId;
@@ -255,7 +313,7 @@ function CheckoutSheet({
     onClose();
   };
 
-  const payLabel = free ? "Save card & confirm clean" : `Pay deposit ${money(total)}`;
+  const payLabel = free ? (method === "saved" ? "Confirm clean" : "Save card & confirm clean") : `Pay deposit ${money(total)}`;
   const working =
     state.phase === "starting" ? "Processing…" : state.phase === "confirming" ? "Confirming…" : null;
 
@@ -377,13 +435,45 @@ function CheckoutSheet({
         {free && (
           <p className="text-sm text-ink-2">
             {waived ? `Amounts under $0.50 aren't charged, so the ${money(total)} deposit is waived and nothing is taken today. ` : "Nothing is due today. "}
-            We save your card so the balance can be charged after your walk-through.
+            {method === "saved"
+              ? "Your card on file is used for the balance after your walk-through."
+              : "We save your card so the balance can be charged after your walk-through."}
           </p>
         )}
 
         <div>
           <p className="mb-2 text-sm font-bold">Card</p>
-          {loadError || elementFailed ? (
+          {offersSaved && (
+            <div role="radiogroup" aria-label="Card to pay with" className="mb-3 space-y-2">
+              {(
+                [
+                  ["saved", `Pay with ${savedLabel}`],
+                  ["new", "Use a different card"],
+                ] as const
+              ).map(([value, label]) => (
+                <label
+                  key={value}
+                  className="relative flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-line px-3 py-3 has-[:checked]:border-ink-3 has-[:checked]:bg-surface-2 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand"
+                >
+                  <input
+                    type="radio"
+                    name="checkout-card"
+                    value={value}
+                    checked={method === value}
+                    onChange={() => setChoice(value)}
+                    className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                  <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-ink-3 bg-white peer-checked:border-brand">
+                    <span className={clsx("h-2.5 w-2.5 rounded-full", method === value && "bg-brand")} />
+                  </span>
+                  <span className="min-w-0 text-[15px] font-semibold text-ink">{label}</span>
+                </label>
+              ))}
+              {method === "new" && <p className="text-xs text-ink-3">The new card replaces {savedLabel} as your card on file.</p>}
+            </div>
+          )}
+          {/* Stripe.js is needed for the card on file too (the bank's check), so a failed load is said either way. */}
+          {method === "saved" && !loadError ? null : loadError || elementFailed ? (
             <div className="space-y-2">
               <ErrorNote>{STRIPE_LOAD_ERROR}</ErrorNote>
               <Button
@@ -407,7 +497,7 @@ function CheckoutSheet({
               )}
               <PaymentElement
                 key={elementKey}
-                options={{ layout: "tabs" }}
+                options={PAYMENT_ELEMENT_OPTIONS}
                 onReady={() => setElementReady(true)}
                 onLoadError={() => setElementFailed(true)}
               />
@@ -427,7 +517,7 @@ function CheckoutSheet({
     );
     footer = (
       <div className="space-y-2">
-        <Button size="lg" full loading={busy} disabled={!canPay(state, { consent, elementReady }) || !stripe || !lines} onClick={pay}>
+        <Button size="lg" full loading={busy} disabled={!canPay(state, ready) || !stripe || !lines} onClick={pay}>
           {working ?? payLabel}
         </Button>
         {state.phase === "confirming" ? (
