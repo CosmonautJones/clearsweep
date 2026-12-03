@@ -78,7 +78,7 @@ export default function OwnerOverview() {
         <p className="text-xs font-bold uppercase tracking-wider text-brand">BrightClean · Owner</p>
         <h1 className="text-[26px] font-black leading-tight tracking-tight">Business overview</h1>
         <p className="text-sm text-ink-3">
-          {totalJobs} jobs · {hubs?.filter((h) => h.active).length ?? 0} active hub{hubs?.filter((h) => h.active).length === 1 ? "" : "s"} · live
+          {totalJobs} jobs{hubs ? ` · ${hubs.filter((h) => h.active).length} active hub${hubs.filter((h) => h.active).length === 1 ? "" : "s"}` : ""} · live
         </p>
       </div>
       <ErrorNote>{error}</ErrorNote>
@@ -117,7 +117,7 @@ export default function OwnerOverview() {
         <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-4">
           <h2 className="text-[15px] font-extrabold">Where the demand is</h2>
           <span className="text-xs font-semibold text-ink-3">
-            {hub ? `${hub.name} hub · ${radius} mi free` : "No hub yet"}
+            {hub ? `${hub.name} hub · ${radius} mi free` : hubs ? "No hub yet" : ""}
           </span>
         </div>
         <div className="relative">
