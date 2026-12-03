@@ -8,6 +8,13 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.7.3 — 2026-12-03
+
+PR #13. No database change.
+
+- While the hub list was still loading, the owner overview read "0 active hubs" and "No hub yet".
+  Those two spots now stay blank until the list has arrived.
+
 ## 0.7.2 — 2026-12-03
 
 PR #11. No database change.

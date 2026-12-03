@@ -10,7 +10,7 @@ No secrets go in this file. Name an environment variable, never its value.
 
 | Thing | State |
 | --- | --- |
-| App version on production | 0.7.2 (commit `273a082`, merge of PR #11) |
+| App version on production | 0.7.3 (merge of PR #13) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
 | Migrations applied | All 21 in `supabase/migrations/`. 20 and 21 were applied on 2026-12-03; see below |
 | Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
