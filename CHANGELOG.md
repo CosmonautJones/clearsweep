@@ -8,6 +8,13 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.7.2 — 2026-12-03
+
+PR #11. No database change.
+
+- The two top feature cards on the landing page sat underneath the red hero, which cut off their
+  tops. They now sit on top of it, with a little more room at the bottom of the hero.
+
 ## 0.7.1 — 2026-12-03
 
 PR #10. Migration `20261203000021_review_fixes.sql`.

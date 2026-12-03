@@ -6,17 +6,17 @@ applied to live, a setting changes or a production deploy is made by hand.
 
 No secrets go in this file. Name an environment variable, never its value.
 
-## How live is set up (as of 2026-12-03, 5:35 PM Detroit time)
+## How live is set up (as of 2026-12-03, 5:40 PM Detroit time)
 
 | Thing | State |
 | --- | --- |
-| App version on production | 0.7.1 (commit `b0eeb5e`, merge of PR #10) |
+| App version on production | 0.7.2 (commit `273a082`, merge of PR #11) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
 | Migrations applied | All 21 in `supabase/migrations/`. 20 and 21 were applied on 2026-12-03; see below |
 | Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
 | Extensions | `pg_cron` 1.6.4, `pg_net` 0.20.4 |
 | Notification hand-off | `private.notify_config` set to `https://clearsweep-live.vercel.app/api/notify/dispatch` with a 64-character secret that matches `NOTIFY_SECRET` |
-| Push alerts | On: `NEXT_PUBLIC_VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set for Production; the owner's phone is subscribed and a test alert was delivered |
+| Push alerts | On: `NEXT_PUBLIC_VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set for Production; the owner's phone is subscribed and received a test alert |
 | Email alerts | Off: `RESEND_API_KEY` and `NOTIFY_FROM_EMAIL` not set yet (Resend needs a domain we control) |
 | Preview deployments | Point at the demo Supabase project (Preview-only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_MODE`). The live values are Production-only |
 | Leaked-password protection | Off. Supabase offers it on the Pro plan and above; the project is on Free |
@@ -36,9 +36,12 @@ No secrets go in this file. Name an environment variable, never its value.
 
 ### 2026-12-03 (Detroit time)
 
+- **5:39 PM** — Confirmed on the owner's phone that the 5:35 PM test alert arrived.
 - **5:35 PM** — Sent a test alert (`kind = 'test'`, in-app and push) to the owner account with
   `public.notify(...)`. The dispatch route answered 200 and the notification was marked delivered
   about a second later, so the database-to-app-to-push path works end to end.
+- **5:34 PM** — Merged PR #11 (0.7.2, landing page fix, no database change). Production deploy of
+  `273a082` Ready, no runtime errors.
 - **5:15 PM** — Redeployed production with the new alert settings. Deploy Ready, and no runtime errors
   in the hour up to 5:15 PM.
 - **5:10 PM** — Ran `private.set_notify_config(...)` in the SQL Editor with a new secret, and set the
