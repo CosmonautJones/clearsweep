@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import clsx from "clsx";
 import {
+  BadgeCheck,
   ArrowLeft,
   CalendarClock,
   CalendarDays,
@@ -21,6 +22,7 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
+import { badgeLabels, parseBadges } from "@/lib/firstSteps";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, Card, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
 import { ChatButton, ChatDrawer } from "@/components/chat/ChatDrawer";
@@ -70,6 +72,7 @@ export default function JobTrackerPage() {
   const [photos, setPhotos] = useState<JobPhoto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [crewName, setCrewName] = useState<string | null>(null);
+  const [badges, setBadges] = useState<string[]>([]);
   const [baselineRooms, setBaselineRooms] = useState<JobRoom[] | null>(null);
   const [compare, setCompare] = useState(false);
   const [flash, setFlash] = useState<Set<string>>(new Set());
@@ -175,6 +178,22 @@ export default function JobTrackerPage() {
         const people = Array.isArray(data) ? (data as { id: string; full_name: string | null }[]) : [];
         if (alive) setCrewName(people.find((p) => p.id === crewId)?.full_name || "Your crew");
       });
+    return () => {
+      alive = false;
+    };
+  }, [crewId, id]);
+
+  // The cleaner's checks, as recorded by the owner. Nothing is shown when there are none, or on a database without them.
+  useEffect(() => {
+    setBadges([]);
+    if (!crewId || !id) return;
+    let alive = true;
+    supabase()
+      .rpc("job_cleaner_badges", { p_job_id: id })
+      .then(
+        ({ data, error }) => alive && !error && setBadges(badgeLabels(parseBadges(data))),
+        () => {},
+      );
     return () => {
       alive = false;
     };
@@ -298,7 +317,7 @@ export default function JobTrackerPage() {
         (job.crew_id ? (
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
-              <CrewCard name={crewName} status={job.status} />
+              <CrewCard name={crewName} status={job.status} badges={badges} />
             </div>
             {/* Inline (not floating) so it never covers prices or the walk-through on small phones. */}
             {!cancelled && <ChatButton inline jobId={job.id} otherPartyName={crewName ?? "Your crew"} />}
@@ -478,7 +497,7 @@ function CancelNote({ job }: { job: Job }) {
   );
 }
 
-function CrewCard({ name, status }: { name: string | null; status: Job["status"] }) {
+function CrewCard({ name, status, badges }: { name: string | null; status: Job["status"]; badges: string[] }) {
   const [person, company] = (name ?? "Your crew").split(" · ");
   const initials = person
     .split(/\s+/)
@@ -509,6 +528,16 @@ function CrewCard({ name, status }: { name: string | null; status: Job["status"]
           {company ? `${company} · ` : ""}
           {line}
         </p>
+        {badges.length > 0 && (
+          <p className="mt-1.5 flex flex-wrap gap-1.5">
+            <span className="sr-only">Checks on file with BrightClean:</span>
+            {badges.map((b) => (
+              <span key={b} className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                <BadgeCheck className="h-3 w-3" aria-hidden /> {b}
+              </span>
+            ))}
+          </p>
+        )}
       </div>
       <ShieldCheck className="h-5 w-5 shrink-0 text-brand" aria-label="Verified crew" />
     </Card>

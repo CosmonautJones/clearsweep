@@ -7,9 +7,10 @@ import { Button, ErrorNote } from "@/components/ui";
 import { NumField, Panel } from "./OwnerUI";
 import { supabase } from "@/lib/supabase";
 import { CONDITION_LABEL, errMsg, FLOORING_LABEL } from "@/lib/format";
+import { MAX_DAYS_AHEAD, MIN_DAYS_AHEAD } from "@/lib/monthGrid";
 import type { RateCard } from "@/lib/types";
 
-type Kind = "money" | "pct" | "int" | "mult" | "hours" | "miles" | "sqft";
+type Kind = "money" | "pct" | "int" | "mult" | "hours" | "miles" | "sqft" | "days";
 interface FieldDef {
   /** Top-level key, or "flooring_pct.tile" / "condition_mult.heavy". */
   key: string;
@@ -22,6 +23,7 @@ const FLOORS = Object.keys(FLOORING_LABEL) as (keyof typeof FLOORING_LABEL)[];
 const CONDS = Object.keys(CONDITION_LABEL) as (keyof typeof CONDITION_LABEL)[];
 
 const SERVICE_LIMIT = "max_service_miles";
+const DAYS_AHEAD = "max_days_ahead";
 
 export const RATE_GROUPS: { title: string; blurb?: string; fields: FieldDef[] }[] = [
   {
@@ -81,6 +83,7 @@ export const RATE_GROUPS: { title: string; blurb?: string; fields: FieldDef[] }[
       { key: "rush_hours", label: "Rush if booked within", kind: "hours" },
       { key: "rush_pct", label: "Rush surcharge", kind: "pct" },
       { key: "auto_approve_hours", label: "Walk-through auto-approves after", kind: "hours" },
+      { key: DAYS_AHEAD, label: "Days ahead customers can book", kind: "days", hint: `${MIN_DAYS_AHEAD} to ${MAX_DAYS_AHEAD} days. The calendar stops there.` },
     ],
   },
   {
@@ -89,7 +92,7 @@ export const RATE_GROUPS: { title: string; blurb?: string; fields: FieldDef[] }[
   },
 ];
 
-const INT_KEYS = new Set(["base_sqft", "base_bedrooms", "base_bathrooms", "sqft_per_labor_hour", "cancel_free_hours", "rush_hours", "auto_approve_hours"]);
+const INT_KEYS = new Set(["base_sqft", "base_bedrooms", "base_bathrooms", "sqft_per_labor_hour", "cancel_free_hours", "rush_hours", "auto_approve_hours", DAYS_AHEAD]);
 
 function getVal(rate: RateCard, key: string): number {
   const [a, b] = key.split(".");
@@ -113,6 +116,7 @@ const AFFIX: Record<Kind, { prefix?: string; suffix?: string; step: number }> = 
   hours: { suffix: "hrs", step: 1 },
   miles: { suffix: "mi", step: 1 },
   sqft: { suffix: "sq ft", step: 50 },
+  days: { suffix: "days", step: 1 },
 };
 
 function draftFrom(rate: RateCard, fields: FieldDef[]) {
@@ -121,9 +125,14 @@ function draftFrom(rate: RateCard, fields: FieldDef[]) {
 
 /** Keep an edit tied to the version the owner started with. */
 export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSaved: () => Promise<void>; onDirty: (d: boolean) => void }) {
-  // The service-area limit only exists once the database has the column: hidden (and not sent) before that.
+  // The service-area limit and the booking horizon only exist once the database has their columns.
   const hasLimit = rate.max_service_miles != null;
-  const groups = useMemo(() => RATE_GROUPS.map((g) => ({ ...g, fields: g.fields.filter((f) => f.key !== SERVICE_LIMIT || hasLimit) })), [hasLimit]);
+  const hasDaysAhead = rate.max_days_ahead != null;
+  const groups = useMemo(() => {
+    // Hidden (and not sent) until the column exists.
+    const present: Record<string, boolean> = { [SERVICE_LIMIT]: hasLimit, [DAYS_AHEAD]: hasDaysAhead };
+    return RATE_GROUPS.map((g) => ({ ...g, fields: g.fields.filter((f) => present[f.key] !== false) }));
+  }, [hasLimit, hasDaysAhead]);
   const ALL_FIELDS = useMemo(() => groups.flatMap((g) => g.fields), [groups]);
   const base = useMemo(() => draftFrom(rate, ALL_FIELDS), [rate, ALL_FIELDS]);
   const [edit, setEdit] = useState<{ original: typeof base; values: typeof base; version: string } | null>(null);
@@ -150,6 +159,8 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
       if (f.kind === "mult" && v <= 0) return true;
       if (f.key === "sqft_per_labor_hour" && v <= 0) return true;
       if (f.key === SERVICE_LIMIT && (v < 1 || v > 500)) return true;
+      // Whole days only: the typed value itself must be a whole number, not one we rounded.
+      if (f.key === DAYS_AHEAD && (v < MIN_DAYS_AHEAD || v > MAX_DAYS_AHEAD || !/^\s*\d+\s*$/.test(draft[f.key] ?? ""))) return true;
       if (f.kind === "pct" && (f.key === "deposit_pct" || f.key === "cleaner_pay_pct" || f.key === "travel_cleaner_share") && v > 1) return true;
       return false;
     }).map((f) => f.key),

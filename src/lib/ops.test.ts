@@ -125,6 +125,16 @@ describe("reschedule slot math", () => {
     offGrid.setHours(offGrid.getHours() + 2);
     expect(initialSlot({ scheduled_window: offGrid.toISOString() }, days, now)).toEqual({ day: null, win: null });
   });
+  it("with a booking horizon, starts on a slot beyond the day strip (the calendar reaches it)", () => {
+    const far = windowISO(new Date(days[0].getTime() + 40 * 86_400_000), "midday").start;
+    const latest = new Date(now.getTime() + 90 * 86_400_000);
+    const slot = initialSlot({ scheduled_window: far }, days, now, latest);
+    expect(slot.win).toBe("midday");
+    expect(isSameSlot({ scheduled_window: far }, slot)).toBe(true);
+    // Past the horizon nothing is preselected, and the last day only offers windows inside it.
+    expect(initialSlot({ scheduled_window: far }, days, now, new Date(now.getTime() + 30 * 86_400_000))).toEqual({ day: null, win: null });
+    expect(windowForDay(slot.day!, "evening", now, new Date(far))).toBe("morning");
+  });
   it("a different day or window is a change; an unfinished pick is not the same slot", () => {
     const { start } = windowISO(days[3], "afternoon");
     expect(isSameSlot({ scheduled_window: start }, { day: days[3], win: "evening" })).toBe(false);

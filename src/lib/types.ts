@@ -265,6 +265,10 @@ export interface RateCard {
   updated_at: string;
   /** Farthest a home may be from the nearest active hub. Absent until the pilot migration is applied. */
   max_service_miles?: number;
+  /** How many days ahead a clean can be booked (14..365). Absent until the 0.7 migration is applied. */
+  max_days_ahead?: number;
+  /** Who last saved the rates; null until the owner has saved them once (go-live and resets clear it). */
+  updated_by?: string | null;
 }
 
 export interface Hub {
@@ -346,6 +350,25 @@ export interface CrewInviteCreated {
   expires_at: string;
 }
 
+/** The owner's checklist for one cleaner (`list_crew().members[].vetting`). */
+export interface CrewVetting {
+  id_checked: boolean;
+  background_checked: boolean;
+  insured: boolean;
+  note: string | null;
+  checked_at: string | null;
+  /** ID and background both on file: what the "require checks" switch tests. */
+  cleared: boolean;
+}
+
+/** What a customer may see about their cleaner's checks (`job_cleaner_badges`): never the note. */
+export interface CleanerBadges {
+  id_checked: boolean;
+  background_checked: boolean;
+  insured: boolean;
+  checked_at: string | null;
+}
+
 export interface CrewMember {
   id: string;
   full_name: string;
@@ -354,6 +377,8 @@ export interface CrewMember {
   crew_active: boolean;
   online: boolean;
   jobs_completed: number;
+  /** Absent on a database without cleaner vetting: the screen then hides the checklist. */
+  vetting?: CrewVetting;
 }
 
 export interface CrewInvite {
@@ -362,12 +387,16 @@ export interface CrewInvite {
   full_name: string | null;
   created_at: string;
   expires_at: string;
+  /** When the invite email was last sent; null or absent when it never was. */
+  emailed_at?: string | null;
 }
 
 /** `list_crew()`. */
 export interface CrewList {
   members: CrewMember[];
   invites: CrewInvite[];
+  /** The "require checks" switch. Absent on a database without cleaner vetting. */
+  require_vetting?: boolean;
 }
 
 /** Row of `list_assignable_crew()`: active cleaners the owner can assign a job to. */

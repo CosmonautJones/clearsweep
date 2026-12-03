@@ -138,9 +138,18 @@ export default function InvitePage() {
               <p>Owner accounts can&apos;t join as crew. Use a separate email for crew work.</p>
             )}
           </StatusPanel>
+          {confirmed && view === "wrong_email" && (
+            <p role="status" className="flex items-start gap-2 rounded-xl bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-900">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>Your email is confirmed. Switch to that account to finish joining the crew.</span>
+            </p>
+          )}
+          {view === "wrong_email" && (
+            <p className="text-center text-sm text-ink-3">Switching signs this browser out, then you can log in or sign up with the invited email.</p>
+          )}
           <ErrorNote>{error}</ErrorNote>
           <Button full loading={signingOut} onClick={switchAccount}>
-            Sign out and switch account
+            Switch account
           </Button>
           <ButtonLink href={homeFor(profile?.role)} size="md" variant="secondary">
             Back to my account

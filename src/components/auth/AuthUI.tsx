@@ -3,11 +3,21 @@
 import { useId, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
-import { Eye, EyeOff, Lock, Sparkles } from "lucide-react";
+import { Camera, ClipboardCheck, Eye, EyeOff, Lock, Receipt, Sparkles } from "lucide-react";
 import { APP_VERSION } from "@/lib/version";
 import { MIN_PASSWORD } from "@/lib/authLogic";
 
-/** Shared frame for the signed-out screens: compact brand band (same look as the landing hero), then content. */
+const POINTS: { icon: React.ComponentType<{ className?: string }>; text: string }[] = [
+  { icon: Camera, text: "Before and after photos of every room" },
+  { icon: ClipboardCheck, text: "Approve room by room before the balance is charged" },
+  { icon: Receipt, text: "The full price, deposit and cancellation terms up front" },
+];
+
+/**
+ * Shared frame for the signed-out screens. On a phone: a compact brand band (same look as the
+ * landing hero), then the content. From 768px up the band becomes a full-height panel on the left
+ * and the content sits centred beside it, so nothing floats as a phone-width block on a wide screen.
+ */
 export function AuthFrame({
   title,
   subtitle,
@@ -18,10 +28,10 @@ export function AuthFrame({
   children: React.ReactNode;
 }) {
   return (
-    <div className="mx-auto flex min-h-dvh max-w-md flex-col bg-surface">
-      <header className="relative overflow-hidden bg-brand px-6 pb-11 pt-7 text-white">
-        <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-white/10" />
-        <div className="pointer-events-none absolute -bottom-24 -left-10 h-44 w-44 rounded-full bg-black/10" />
+    <div className="mx-auto flex min-h-dvh max-w-md flex-col bg-surface md:max-w-none md:flex-row">
+      <header className="relative overflow-hidden bg-brand px-6 pb-11 pt-7 text-white md:flex md:w-[42%] md:max-w-xl md:shrink-0 md:flex-col md:px-10 md:py-10 lg:px-14">
+        <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-white/10 md:h-72 md:w-72" />
+        <div className="pointer-events-none absolute -bottom-24 -left-10 h-44 w-44 rounded-full bg-black/10 md:h-80 md:w-80" />
         <div className="relative flex items-center gap-2">
           <Link href="/" className="flex min-h-10 items-center gap-2" aria-label={`ClearSweep home, version ${APP_VERSION}`}>
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-brand">
@@ -34,10 +44,26 @@ export function AuthFrame({
           </Link>
           <span className="ml-auto rounded-md bg-white/20 px-1.5 py-0.5 text-[11px] font-bold">v{APP_VERSION}</span>
         </div>
-        <h1 className="relative mt-6 text-[28px] font-black leading-[1.08] tracking-tight">{title}</h1>
-        {subtitle && <p className="relative mt-1.5 text-[15px] leading-snug text-white/90">{subtitle}</p>}
+        <div className="relative md:my-auto md:py-10">
+          <h1 className="mt-6 text-[28px] font-black leading-[1.08] tracking-tight md:mt-0 md:text-[40px] lg:text-[44px]">{title}</h1>
+          {subtitle && <p className="mt-1.5 text-[15px] leading-snug text-white/90 md:mt-3 md:max-w-sm md:text-lg">{subtitle}</p>}
+          {/* Wide screens only: the panel has room to say what ClearSweep is. */}
+          <ul className="mt-9 hidden max-w-sm space-y-3.5 md:block">
+            {POINTS.map(({ icon: Icon, text }) => (
+              <li key={text} className="flex items-center gap-3 text-[15px] font-medium leading-snug text-white/90">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15">
+                  <Icon className="h-[18px] w-[18px]" />
+                </span>
+                {text}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p className="relative hidden text-xs font-medium text-white/70 md:block">Photo-verified home cleaning by BrightClean</p>
       </header>
-      <main className="relative z-10 -mt-5 flex-1 px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))]">{children}</main>
+      <main className="relative z-10 -mt-5 flex-1 px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] md:mt-0 md:flex md:items-center md:justify-center md:px-8 md:py-12">
+        <div className="md:w-full md:max-w-md">{children}</div>
+      </main>
     </div>
   );
 }

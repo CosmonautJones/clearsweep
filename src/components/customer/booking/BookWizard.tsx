@@ -37,6 +37,7 @@ import {
   windowISO,
   type WindowKey,
 } from "@/lib/schedule";
+import { dayFromKey } from "@/lib/monthGrid";
 import { TimeEstimateStep } from "./TimeEstimateStep";
 import { draftPrefix, readDraft, saveDraft, type BookingDraft } from "./draft";
 import { useQuote, type QuoteInput } from "./useQuote";
@@ -130,7 +131,8 @@ export function BookWizard() {
   // Default to the first window a full day out, so the first estimate isn't a rush price.
   const [initial] = useState(() => {
     if (saved) {
-      const restored = days.find(d => dayKey(d) === saved.day);
+      // A day picked in the month calendar is beyond the strip: rebuild it from its key.
+      const restored = days.find(d => dayKey(d) === saved.day) ?? dayFromKey(saved.day);
       const slot = TIME_WINDOWS.find(w => w.key === saved.win);
       if (restored && slot && windowAvailable(restored, slot)) return { day: restored, win: slot.key };
       // An expired date must be chosen again before checkout.

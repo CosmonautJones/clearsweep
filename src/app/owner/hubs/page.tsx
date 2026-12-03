@@ -10,6 +10,7 @@ import { NumField, Panel, TextField, Toggle } from "@/components/owner/OwnerUI";
 import { hubRadius, useHubs, useRateCard } from "@/components/owner/data";
 import { supabase } from "@/lib/supabase";
 import { errMsg } from "@/lib/format";
+import { confirmHubOnDevice } from "@/lib/firstSteps";
 import { AddressInput } from "@/components/AddressInput";
 import { DEFAULT_CENTER } from "@/lib/geo";
 import { IS_DEMO } from "@/lib/mode";
@@ -106,6 +107,8 @@ export default function OwnerHubs() {
         p_active: draft.active,
       });
       if (e) throw e;
+      // Saving a hub is as good as checking its address: the overview's first-steps row goes away.
+      confirmHubOnDevice((await supabase().auth.getSession()).data.session?.user.id);
       setDraft(null);
       reload();
     } catch (e) {

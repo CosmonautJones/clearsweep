@@ -8,7 +8,9 @@ import { WindowPicker } from "@/components/schedule/WindowPicker";
 import { opsRpc } from "@/components/ops/rpc";
 import { windowLabel } from "@/lib/format";
 import { initialSlot, isSameSlot, isTooCloseError, opsErrorMessage, windowForDay, type Slot } from "@/lib/ops";
+import { bookingHorizon } from "@/lib/monthGrid";
 import { nextDays, windowISO, type WindowKey } from "@/lib/schedule";
+import { useMaxDaysAhead } from "@/components/schedule/useMaxDaysAhead";
 import { num, type Job } from "@/lib/types";
 
 /**
@@ -39,6 +41,10 @@ export function RescheduleSheet({
     return new Date(opened.getTime() + hours * 3_600_000);
   }, [who, job.quote?.rush_hours, opened]);
 
+  // The month calendar reaches past the strip, up to the owner's booking horizon.
+  const maxDays = useMaxDaysAhead();
+  const latest = useMemo(() => bookingHorizon(opened, maxDays), [opened, maxDays]);
+
   const [slot, setSlot] = useState<Slot>({ day: null, win: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +61,7 @@ export function RescheduleSheet({
     setMoved(null);
   }, [open]);
   useEffect(() => {
-    if (open) setSlot(initialSlot(job, days, notBefore));
+    if (open) setSlot(initialSlot(job, days, notBefore, latest));
     // Only when the sheet (re)opens: a realtime refresh of the job mustn't reset a half-made choice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, days]);
@@ -131,7 +137,7 @@ export function RescheduleSheet({
             <WindowPicker
               days={days}
               day={slot.day}
-              onDay={(d) => setSlot((s) => ({ day: d, win: s.win ? windowForDay(d, s.win, notBefore) : null }))}
+              onDay={(d) => setSlot((s) => ({ day: d, win: s.win ? windowForDay(d, s.win, notBefore, latest) : null }))}
               win={slot.win}
               onWin={(w: WindowKey) => setSlot((s) => ({ ...s, win: w }))}
               bleed="-mx-5 px-5"

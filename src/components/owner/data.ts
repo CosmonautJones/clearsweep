@@ -41,6 +41,9 @@ export function normalizeRateCard(r: Record<string, unknown>): RateCard {
     updated_at: String(r.updated_at ?? ""),
     // Only on databases with the service-area rule; the form hides the field without it.
     ...(r.max_service_miles == null ? {} : { max_service_miles: num(r.max_service_miles) }),
+    // Only on databases with the booking horizon (0.7); same rule.
+    ...(r.max_days_ahead == null ? {} : { max_days_ahead: num(r.max_days_ahead) }),
+    updated_by: typeof r.updated_by === "string" ? r.updated_by : null,
   };
 }
 

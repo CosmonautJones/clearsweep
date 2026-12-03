@@ -1,6 +1,7 @@
 // Pure rules for the phase 2 operations UI (dispatch, rescheduling, no-shows, recurring visits).
 // No React and no Supabase in here, so every rule is unit-tested in ops.test.ts.
 import { TZDate } from "@date-fns/tz";
+import { serviceDayOf } from "./monthGrid";
 import { SERVICE_ZONE, TIME_WINDOWS, dayKey, firstOpenWindow, windowAvailable, type WindowKey } from "./schedule";
 import type { Job, JobStatus, PlanId } from "./types";
 
@@ -104,13 +105,15 @@ export interface Slot {
 /**
  * Where the reschedule picker starts: on the job's current slot when it's still bookable (so the
  * person sees what they're changing from), otherwise on nothing. A time nobody chose must never
- * be one tap away from being saved.
+ * be one tap away from being saved. With `latest` (the booking horizon) a slot beyond the day strip
+ * counts too: the month calendar can reach it.
  */
-export function initialSlot(job: Pick<Job, "scheduled_window">, days: Date[], now = new Date()): Slot {
+export function initialSlot(job: Pick<Job, "scheduled_window">, days: Date[], now = new Date(), latest?: Date | null): Slot {
   const key = windowKeyOf(job.scheduled_window);
-  const current = days.find((d) => dayKey(d) === dayKey(new Date(job.scheduled_window)));
+  const when = new Date(job.scheduled_window);
+  const current = days.find((d) => dayKey(d) === dayKey(when)) ?? (latest && key ? serviceDayOf(when) : undefined);
   const win = TIME_WINDOWS.find((w) => w.key === key);
-  if (current && win && windowAvailable(current, win, now)) return { day: current, win: win.key };
+  if (current && win && windowAvailable(current, win, now, latest)) return { day: current, win: win.key };
   return { day: null, win: null };
 }
 
@@ -121,9 +124,9 @@ export function isSameSlot(job: Pick<Job, "scheduled_window">, slot: Slot): bool
 }
 
 /** Keep the chosen window when moving to another day if it's still open there, else the day's first open one. */
-export function windowForDay(day: Date, current: WindowKey | null, now = new Date()): WindowKey | null {
+export function windowForDay(day: Date, current: WindowKey | null, now = new Date(), latest?: Date | null): WindowKey | null {
   const w = TIME_WINDOWS.find((x) => x.key === current);
-  return w && windowAvailable(day, w, now) ? w.key : firstOpenWindow(day, now);
+  return w && windowAvailable(day, w, now, latest) ? w.key : firstOpenWindow(day, now, latest);
 }
 
 // ---------- Recurring visits ----------
