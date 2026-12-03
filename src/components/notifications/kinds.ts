@@ -12,6 +12,7 @@ import {
   CreditCard,
   ReceiptText,
   RotateCcw,
+  ShieldAlert,
   TriangleAlert,
   ListChecks,
   ListPlus,
@@ -54,6 +55,7 @@ const KINDS: Record<string, { icon: Icon; tone: KindTone }> = {
   payment_succeeded: { icon: ReceiptText, tone: "good" },
   refund_issued: { icon: RotateCcw, tone: "good" },
   card_needed: { icon: CreditCard, tone: "warn" },
+  payment_alert: { icon: ShieldAlert, tone: "bad" },
 };
 
 /** Headline to show when a notification row arrives without its own title. */
@@ -62,6 +64,7 @@ const FALLBACK_TITLE: Record<string, string> = {
   payment_succeeded: "Payment received",
   refund_issued: "Refund on its way",
   card_needed: "Add a card to keep your visits",
+  payment_alert: "A payment needs your attention",
 };
 export function kindTitle(kind: string, title: string | null | undefined): string {
   return (title ?? "").trim() || FALLBACK_TITLE[kind] || "Update";

@@ -178,6 +178,34 @@ describe("POST /api/stripe/webhook", () => {
     expect(log.mock.calls.length).toBe(quiet);
   });
 
+  it("puts each dispute and bounced refund in the owner's bell, tied to the payment, with no customer data", async () => {
+    await deliver(event("charge.dispute.created", { id: "dp_2", payment_intent: "pi_77", amount: 4500, evidence: { customer_email_address: "alex@example.com" } }));
+    await deliver(event("refund.failed", { id: "re_20", payment_intent: "pi_78", amount: 2000, status: "failed" }));
+    await deliver(event("charge.refund.updated", { id: "re_21", status: "failed", amount: "lots" }));
+    await deliver(event("refund.updated", { id: "re_22", payment_intent: "pi_79", status: "succeeded" }));
+    expect(world.db.alerts).toEqual([
+      { kind: "dispute", intent: "pi_77", amountCents: 4500 },
+      { kind: "refund_failed", intent: "pi_78", amountCents: 2000 },
+      { kind: "refund_failed", intent: null, amountCents: null },
+    ]);
+    expect(JSON.stringify(world.db.calls.filter((c) => c.fn === "pay_alert_owner"))).not.toContain("alex@example.com");
+  });
+
+  it("keeps answering 200 with a log line when the database has no alert function yet, and retries a real failure", async () => {
+    world.db.missing.add("pay_alert_owner");
+    const log = vi.mocked(console.error);
+    expect(await deliver(event("charge.dispute.created", { id: "dp_3", payment_intent: "pi_80" }))).toEqual({ status: 200, json: { received: true, result: "flagged" } });
+    expect(log.mock.calls.at(-1)![0]).toBe("payments: webhook: owner alert skipped, database not updated (PGRST202)");
+    world.db.missing.clear();
+    world.db.broken.add("pay_alert_owner");
+    const evt = event("charge.dispute.created", { id: "dp_4", payment_intent: "pi_81" });
+    expect((await deliver(evt)).status).toBeGreaterThanOrEqual(500);
+    world.db.broken.clear();
+    // The event was released, so Stripe's next delivery is acted on.
+    expect((await deliver(evt)).json.result).toBe("flagged");
+    expect(world.db.alerts.map((a) => a.intent)).toEqual(["pi_81"]);
+  });
+
   it("names exactly the events the endpoint must be subscribed to, and the checklist lists the same", async () => {
     const { HANDLED_EVENTS } = await import("@/lib/payments/webhook");
     const { readFileSync } = await import("node:fs");
