@@ -1,0 +1,65 @@
+# Live site log
+
+What has been done to the live ClearSweep site (the `clearsweep-live` Vercel project and its
+Supabase database), newest first, and how it is set up now. Add an entry whenever a migration is
+applied to live, a setting changes or a production deploy is made by hand.
+
+No secrets go in this file. Name an environment variable, never its value.
+
+## How live is set up (as of 2026-12-03, 5:35 PM Detroit time)
+
+| Thing | State |
+| --- | --- |
+| App version on production | 0.7.1 (commit `b0eeb5e`, merge of PR #10) |
+| Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
+| Migrations applied | All 21 in `supabase/migrations/`. 20 and 21 were applied on 2026-12-03; see below |
+| Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
+| Extensions | `pg_cron` 1.6.4, `pg_net` 0.20.4 |
+| Notification hand-off | `private.notify_config` set to `https://clearsweep-live.vercel.app/api/notify/dispatch` with a 64-character secret that matches `NOTIFY_SECRET` |
+| Push alerts | On: `NEXT_PUBLIC_VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set for Production; the owner's phone is subscribed and a test alert was delivered |
+| Email alerts | Off: `RESEND_API_KEY` and `NOTIFY_FROM_EMAIL` not set yet (Resend needs a domain we control) |
+| Preview deployments | Point at the demo Supabase project (Preview-only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_MODE`). The live values are Production-only |
+| Leaked-password protection | Off. Supabase offers it on the Pro plan and above; the project is on Free |
+
+### Things to know
+
+- **Migrations on live are not tracked by the Supabase CLI.** Migrations 1–19 were applied as raw
+  SQL, so `supabase_migrations.schema_migrations` doesn't exist. Before applying a new migration,
+  check by hand that the previous one is there (for example, that a function or column it adds exists).
+- **Production deploys build from `main`.** After changing an environment variable, redeploy the
+  newest Production deployment with "Use existing Build Cache" unticked, because `NEXT_PUBLIC_*`
+  values are built into the site.
+- **Payment alerts go to owner accounts only.** Push alerts are per account and per device: an owner
+  turns them on from the account menu on each phone.
+
+## Log
+
+### 2026-12-03 (Detroit time)
+
+- **5:35 PM** — Sent a test alert (`kind = 'test'`, in-app and push) to the owner account with
+  `public.notify(...)`. The dispatch route answered 200 and the notification was marked delivered
+  about a second later, so the database-to-app-to-push path works end to end.
+- **5:15 PM** — Redeployed production with the new alert settings. Deploy Ready, and no runtime errors
+  in the hour up to 5:15 PM.
+- **5:10 PM** — Ran `private.set_notify_config(...)` in the SQL Editor with a new secret, and set the
+  same value as `NOTIFY_SECRET` (Production). Checked afterwards: one row, correct dispatch URL,
+  64-character secret.
+- **4:42 PM** — Generated VAPID keys (`npx web-push generate-vapid-keys`) and added
+  `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (Config) and `VAPID_PRIVATE_KEY` (Secret) for Production.
+- **4:40 PM** — Moved Preview deployments off the live database: added Preview-only
+  `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `NEXT_PUBLIC_APP_MODE` pointing at
+  the demo project. Before this, every branch preview ran against live data.
+- **4:25–4:35 PM** — Applied migration `20261203000020_polish.sql` (0.7.0) and then
+  `20261203000021_review_fixes.sql` (0.7.1) to live. Checked function grants afterwards:
+  `pay_alert_owner`, `pay_clear_card`, `invite_for_email`, `invite_mark_emailed`,
+  `confirm_clean_checked`, `confirm_clean_window`, `go_live`, `go_live_payments` and
+  `reset_demo_payments` are service-role only; nothing new is callable by `anon`.
+- **4:30–4:37 PM** — Merged PR #8 (0.7.0) and PR #10 (0.7.1) into `main`. Production deploy of
+  `b0eeb5e` Ready, showing 0.7.1, no runtime errors.
+- **Earlier the same day** — First end-to-end run of the live site in Stripe test mode, which led
+  to 0.7.0.
+
+### Before 2026-12-03
+
+- `go_live()` run on the live database; `payments_mode` switched to `stripe`.
+- Migrations 1–19 applied as raw SQL.

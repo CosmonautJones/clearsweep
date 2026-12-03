@@ -25,6 +25,12 @@ Enter as **Cleaning Crew** in another browser profile or device. Accept Sam’s 
 
 All accounts and test payments are shared demo data. Sample photos are included for every room type. Uploaded photos have public links. Arrival windows use Michigan local time.
 
+## Releases
+
+Every version is listed in [CHANGELOG.md](CHANGELOG.md). Changes made to the live site (migrations,
+settings, deploys) are logged in [docs/ops/live-log.md](docs/ops/live-log.md), and review and test
+results are in [docs/qa/](docs/qa/).
+
 ## Verify
 
 - `npm test` runs the unit tests.
