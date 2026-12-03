@@ -67,7 +67,7 @@ export default function Landing() {
       {/* Hero. On the live site it becomes a full-height panel beside the content from 768px up. */}
       <section
         className={clsx(
-          "relative overflow-hidden bg-brand px-6 pb-10 pt-10 text-white",
+          "relative overflow-hidden bg-brand px-6 pb-14 pt-10 text-white",
           IS_LIVE && "md:flex md:w-[46%] md:max-w-2xl md:shrink-0 md:flex-col md:justify-center md:px-12 md:py-12 lg:px-16 md:[&>h1]:mt-12 md:[&>h1]:text-[52px] md:[&>p]:max-w-sm md:[&>p]:text-lg",
         )}
       >
@@ -97,7 +97,7 @@ export default function Landing() {
       <div className={clsx("flex flex-1 flex-col", IS_LIVE && "md:items-center md:justify-center md:px-8 md:py-12")}>
       <div className={clsx("flex flex-1 flex-col", IS_LIVE && "md:w-full md:max-w-md md:flex-none")}>
       {/* Value props */}
-      <section className={clsx("-mt-5 px-4", IS_LIVE && "md:mt-0 md:px-0")}>
+      <section className={clsx("relative z-10 -mt-6 px-4", IS_LIVE && "md:mt-0 md:px-0")}>
         <div className="grid grid-cols-2 gap-2.5">
           {PROPS.map((p) => {
             const Icon = p.icon;
