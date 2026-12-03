@@ -95,13 +95,16 @@ export function FirstSteps({ totalJobs, rate, hub }: { totalJobs: number; rate: 
               <div className="min-w-0 flex-1">
                 <p className="font-extrabold leading-snug">Check the hub address</p>
                 <p className="text-sm text-ink-3">Travel fees and the service area are measured from here.</p>
+              </div>
+            </div>
+            <div>
                 {hub ? (
-                  <p className="mt-1.5 rounded-xl bg-surface-2 px-3 py-2 text-sm text-ink-2">
+                  <p className="mt-3 rounded-xl bg-surface-2 px-3.5 py-2.5 text-sm text-ink-2">
                     <span className="font-bold text-ink">{hub.name}</span>
                     <span className="block [overflow-wrap:anywhere]">{hub.address}</span>
                   </p>
                 ) : (
-                  <p className="mt-1.5 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">You don&apos;t have a hub yet.</p>
+                  <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-900">You don&apos;t have a hub yet.</p>
                 )}
                 <div className="mt-2.5 flex gap-2">
                   {hub && (
@@ -111,19 +114,18 @@ export function FirstSteps({ totalJobs, rate, hub }: { totalJobs: number; rate: 
                         confirmHubOnDevice(ownerId);
                         setHubOk(true);
                       }}
-                      className="inline-flex h-10 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-white transition hover:opacity-90 active:scale-[0.98]"
+                      className="inline-flex h-11 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-white transition hover:opacity-90 active:scale-[0.98]"
                     >
                       It&apos;s right
                     </button>
                   )}
                   <Link
                     href="/owner/hubs"
-                    className="inline-flex h-10 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full bg-surface-2 px-4 text-sm font-semibold text-ink transition hover:bg-line"
+                    className="inline-flex h-11 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full bg-surface-2 px-4 text-sm font-semibold text-ink transition hover:bg-line"
                   >
                     {hub ? "Change it" : "Add a hub"}
                   </Link>
                 </div>
-              </div>
             </div>
           </li>
         )}

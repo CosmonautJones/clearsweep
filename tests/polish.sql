@@ -753,6 +753,8 @@ declare
   c_job constant text := 'You have a clean booked. You can remove your card once it is finished and paid.';
   c_owed constant text := 'You have a payment outstanding. You can remove your card once it is paid.';
   c_plan constant text := 'Pause your plan before removing your card.';
+  c_open constant text := 'A payment is in progress. Try again in a few minutes.';
+  s2 uuid := gen_random_uuid();
 begin
   perform pg_temp.as_nobody();
   perform pg_temp.fails(format('select public.pay_clear_card(%L)', gen_random_uuid()), 'Account not found');
@@ -866,6 +868,7 @@ begin
   values (gen_random_uuid(), dee, '{}', 'paid', 'pi_dee_paid', now(), 4500);
   insert into jobs (customer_id, status, booking_type, service_tier, scheduled_window, scheduled_end, address, lat, lng, sqft, bedrooms, bathrooms, flooring, condition, payments_mode, deposit_status)
   values (dee, 'cancelled', 'one_time', 'standard', pg_temp.day(3), pg_temp.day(3) + interval '3 hours', '2 Opal Way, Ypsilanti, MI', 42.25, -83.6, 1200, 2, 1, '{}', 'moderate', 'stripe', 'failed');
+  insert into checkout_sessions (id, customer_id, payload, stripe_payment_intent_id) values (gen_random_uuid(), dee, '{}', 'pi_dee_open');
   perform pg_temp.fails(format('select public.pay_clear_card(%L)', dee), c_busy, 'CS010');
   r := public.pay_clear_card(ravi);
   assert r = '{"stripe_customer_id": "cus_ravi", "cleared": true, "card_brand": "mastercard", "card_last4": "5454"}'::jsonb, format('ravi: %s', r);
@@ -892,6 +895,31 @@ begin
   perform public.set_visit_preference(2::smallint, 'morning', false);
   perform pg_temp.as_nobody();
   assert (select count(*) from jobs where customer_id = pia) = 0;
+
+  -- A checkout that is open with an intent attached may be being paid in another tab right
+  -- now: the card stays until it is booked, abandoned (no intent) or expired.
+  perform public.pay_set_card(pia, 'visa', '4242', true);
+  perform pg_temp.as_user(pia);
+  perform public.set_visit_preference(2::smallint, 'morning', true);
+  perform pg_temp.as_nobody();
+  insert into checkout_sessions (id, customer_id, payload, stripe_payment_intent_id) values (s2, pia, '{}', 'pi_pia_open');
+  perform pg_temp.fails(format('select public.pay_clear_card(%L)', pia), c_open, 'CS010');
+  update checkout_sessions set stripe_payment_intent_id = 'seti_pia_open' where id = s2; -- a zero-deposit checkout
+  perform pg_temp.fails(format('select public.pay_clear_card(%L)', pia), c_open, 'CS010');
+  assert (select card_last4 = '4242' and card_consent_at is not null from profiles where id = pia), 'a refusal clears nothing';
+  -- Open, no intent yet: nothing can be paid on it.
+  update checkout_sessions set stripe_payment_intent_id = null where id = s2;
+  assert (public.pay_clear_card(pia) ->> 'cleared')::boolean, 'an open checkout without an intent does not hold the card';
+  -- Intent attached but the session expired.
+  perform public.pay_set_card(pia, 'visa', '4242', true);
+  update checkout_sessions set stripe_payment_intent_id = 'pi_pia_open', expires_at = now() + interval '1 minute' where id = s2;
+  perform pg_temp.fails(format('select public.pay_clear_card(%L)', pia), c_open, 'CS010');
+  update checkout_sessions set expires_at = now() where id = s2;
+  assert (public.pay_clear_card(pia) ->> 'cleared')::boolean, 'an expired checkout does not hold the card';
+  -- A closed (failed) session with its intent does not either.
+  perform public.pay_set_card(pia, 'visa', '4242', true);
+  update checkout_sessions set status = 'failed', expires_at = now() + interval '1 hour' where id = s2;
+  assert (public.pay_clear_card(pia) ->> 'cleared')::boolean, 'a closed checkout does not hold the card';
 end $$;
 
 rollback;

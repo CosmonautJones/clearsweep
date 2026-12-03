@@ -68,6 +68,13 @@ export class FakeStripe implements StripeApi {
       if (sent.confirm && !("allowed_payment_method_types" in sent) && !sent.off_session && !sent.return_url)
         throw stripeError("StripeInvalidRequestError", "parameter_missing", "return_url", { statusCode: 400 });
     }
+    if (op === "paymentIntents.create" && typeof (params as Row | null)?.payment_method === "string") {
+      // The real API refuses a payment method that does not exist or is not attached to the intent's customer.
+      const sent = params as Row;
+      const pm = this.methods.get(sent.payment_method as string) as (ApiPaymentMethod & { customer?: string | null }) | undefined;
+      if (!pm) throw stripeError("StripeInvalidRequestError", "resource_missing", "No such PaymentMethod", { statusCode: 400 });
+      if (!pm.customer || pm.customer !== sent.customer) throw stripeError("StripeInvalidRequestError", "payment_method_unexpected_state", "The payment method is not attached to this customer", { statusCode: 400 });
+    }
     const queued = this.failures[op]?.shift();
     if (queued) throw queued;
     const key = opts?.idempotencyKey;

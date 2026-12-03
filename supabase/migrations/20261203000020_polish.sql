@@ -399,6 +399,16 @@ begin
     raise exception using errcode = 'CS010',
       message = 'A payment is in progress. You can remove your card once it has finished.';
   end if;
+  -- A checkout that is open with an intent attached may be confirmed in Stripe at this very
+  -- moment (another tab): finalize would then book a clean and write back the label of a card
+  -- that was just detached. stripe_payment_intent_id holds the PaymentIntent or, for a zero
+  -- deposit, the SetupIntent. An expired session takes no new payment attempt.
+  if exists (select 1 from checkout_sessions
+             where customer_id = p_user and status = 'open'
+               and stripe_payment_intent_id is not null and expires_at > now()) then
+    raise exception using errcode = 'CS010',
+      message = 'A payment is in progress. Try again in a few minutes.';
+  end if;
   if exists (select 1 from payment_tasks where customer_id = p_user and status = 'failed' and outcome_unknown) then
     raise exception using errcode = 'CS010',
       message = 'We are checking a payment made with this card. You can remove it once that is settled.';

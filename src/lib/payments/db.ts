@@ -72,6 +72,8 @@ export interface PaymentTask {
   taskId: string;
   kind: "balance" | "deposit_visit" | "refund";
   jobId: string | null;
+  /** The user to charge (null on a refund whose customer deleted their account). */
+  customerId: string | null;
   amountCents: number;
   currency: string;
   stripeCustomerId: string | null;
@@ -209,6 +211,7 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
           taskId,
           kind,
           jobId: str(r.job_id),
+          customerId: str(r.customer_id),
           // A task with an unusable amount or key is still returned, so the runner can fail it properly.
           amountCents: centsOf(r.amount_cents) ?? 0,
           currency: str(r.currency, 3) ?? "usd",

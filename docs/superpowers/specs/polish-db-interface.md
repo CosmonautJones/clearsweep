@@ -107,12 +107,18 @@ Refusals, all with code **`CS010`** (show the message as it is), checked in this
 | When | Message |
 | --- | --- |
 | a payment task of the user is `queued` / `processing`, or a checkout of theirs is `paid` and not yet booked | `A payment is in progress. You can remove your card once it has finished.` |
+| a checkout of theirs is `open`, has an intent attached (`stripe_payment_intent_id`, PaymentIntent or SetupIntent) and has not expired: it may be being paid in another tab | `A payment is in progress. Try again in a few minutes.` |
 | a payment task is parked (`failed` with unknown outcome) | `We are checking a payment made with this card. You can remove it once that is settled.` |
 | a card-mode job of theirs is not finished: any status except `completed` / `cancelled` (so also `touch_up` and `scope_adjustment_pending`) | `You have a clean booked. You can remove your card once it is finished and paid.` |
 | a card-mode job of theirs has a balance or visit deposit `due` / `failed` / `checking` | `You have a payment outstanding. You can remove your card once it is paid.` |
 | an active plan that is not paused (`subscription_status = 'active'` and not `recurring_paused`) | `Pause your plan before removing your card.` |
 
 Also `Account not found` (no profile for `p_user`; plain P0001).
+
+An open checkout holds the card for at most its 2-hour life (each `pay_prepare_checkout`
+renews it); one with no intent yet, an expired one and a `failed` one do not. Known limit: an
+intent confirmed in Stripe just before its session expired and finalized only afterwards is
+not covered by this rule.
 
 Not reasons to refuse: cleans booked in simulated mode, finished or cancelled payment tasks,
 a plan that is paused, anything belonging to another customer. A finally-declined balance

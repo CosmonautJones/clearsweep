@@ -9,7 +9,8 @@ import {
   fromPaymentIntent,
   fromSetupIntent,
   retrieveIntent,
-  savedCard,
+  cardOnFile,
+  cleanBrand,
   type Intent,
   type StripeApi,
 } from "./stripe";
@@ -205,13 +206,6 @@ export async function startCheckout(
 const SAVED_CARD_UNAVAILABLE = () =>
   new PayError(402, "saved_card_unavailable", "Your saved card can't be used for this payment. Enter a card to continue.");
 
-/** `private.clean_brand` in the database: how a brand is stored on the profile. */
-export const cleanBrand = (brand: string | null | undefined) =>
-  (brand ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_ ]/g, "")
-    .trim()
-    .slice(0, 20);
 
 /**
  * Pays an open checkout intent with the customer's card on file, with the customer present.
@@ -234,9 +228,9 @@ async function payWithSavedCard(
 ): Promise<{ status: 200; body: CheckoutStartResponse } | { status: 202; body: CheckoutProcessing }> {
   const profile = await deps.db.customer(userId);
   if (!profile?.stripeCustomerId || !profile.cardLast4 || intent.customer !== profile.stripeCustomerId) throw SAVED_CARD_UNAVAILABLE();
-  const card = await savedCard(deps.stripe, profile.stripeCustomerId);
-  const shown = cleanBrand(profile.cardBrand);
-  if (!card || card.last4 !== profile.cardLast4 || (shown && shown !== "card" && shown !== cleanBrand(card.brand))) throw SAVED_CARD_UNAVAILABLE();
+  // The same resolution as the off-session runner: attached to this customer AND the card the app shows.
+  const card = await cardOnFile(deps.stripe, profile.stripeCustomerId, { brand: profile.cardBrand, last4: profile.cardLast4 });
+  if (!card) throw SAVED_CARD_UNAVAILABLE();
 
   const params = { payment_method: card.id, use_stripe_sdk: true } as const;
   let now: Intent;
@@ -403,7 +397,9 @@ async function keepOnlyThisCard(deps: Deps, intent: Intent) {
     await deps.stripe.customers.update(intent.customer, { invoice_settings: { default_payment_method: intent.paymentMethod } });
     await detachCards(deps.stripe, intent.customer, intent.paymentMethod);
   } catch {
-    logPayments("complete: default card not set"); // the runner falls back to the newest saved card
+    // Nothing is lost: the runner charges only the attached card that matches the profile's label,
+    // whatever Stripe's default says, and the next save or removal detaches the leftovers.
+    logPayments("complete: default card not set");
   }
 }
 

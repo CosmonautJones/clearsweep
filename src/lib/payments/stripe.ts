@@ -318,6 +318,50 @@ export async function savedCard(stripe: StripeApi, customer: string, opts?: Requ
   return { id: pm.id, ...card };
 }
 
+/** `private.clean_brand` in the database: how a brand is stored on the profile. */
+export const cleanBrand = (brand: string | null | undefined) =>
+  (brand ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_ ]/g, "")
+    .trim()
+    .slice(0, 20);
+
+/** The card the app shows the customer as on file (`profiles.card_brand` / `card_last4`). */
+export interface CardLabel {
+  brand: string | null;
+  last4: string | null;
+}
+
+/**
+ * THE rule for charging a stored card, on-session or off: the card must be attached to this
+ * customer in Stripe right now AND be the card the app shows (same last four; same brand unless
+ * the profile only says "card"). Stripe's default is merely preferred among cards that match — a
+ * default that was never updated, or a card whose removal did not reach Stripe, is not chargeable.
+ * No label (card removed, or never saved) → null, whatever Stripe still has attached.
+ */
+export async function cardOnFile(stripe: StripeApi, customer: string, label: CardLabel, opts?: RequestOpts): Promise<SavedCard | null> {
+  if (!label.last4 || !/^\d{4}$/.test(label.last4)) return null;
+  let preferred: string | null;
+  let cards: ApiPaymentMethod[];
+  try {
+    const found = await stripe.customers.retrieve(customer, {}, opts);
+    if (found.deleted) return null;
+    preferred = idOf(found.invoice_settings?.default_payment_method);
+    cards = (await stripe.paymentMethods.list({ customer, type: "card", limit: CARD_PAGE }, opts)).data;
+  } catch (e) {
+    if (classifyStripeError(e).kind === "invalid") return null;
+    throw e;
+  }
+  const shown = cleanBrand(label.brand);
+  const matching = cards.flatMap((pm) => {
+    const card = cardOf(pm);
+    if (!card || isLinkCard(pm.card) || !isStripeId(pm.id, "pm_")) return [];
+    if (card.last4 !== label.last4 || (shown && shown !== "card" && shown !== cleanBrand(card.brand))) return [];
+    return [{ id: pm.id, ...card }];
+  });
+  return matching.find((c) => c.id === preferred) ?? matching[0] ?? null;
+}
+
 /**
  * Detaches every card of the customer except `keep` (null = all of them). Returns how many were
  * detached. Throws when Stripe could not be asked or a detach has an unknown outcome — the caller
