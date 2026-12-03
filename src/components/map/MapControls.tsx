@@ -149,13 +149,11 @@ export function MapControls({
     onUserMove();
     if (live.pos) {
       flyTo([live.pos.lat, live.pos.lng]);
-    } else if (live.status === "denied" || live.status === "unavailable") {
-      // Ask again (the browser may now allow it); meanwhile show home.
+    } else {
+      // Go home right away so nobody is left staring at an empty patch of map while the browser asks for
+      // permission (or while a refused permission is asked again); the first fix then moves on to you.
       wantFly.current = true;
       flyTo(home);
-      live.start();
-    } else {
-      wantFly.current = true;
       live.start();
     }
   };
