@@ -1,8 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import clsx from "clsx";
-import { Clock } from "lucide-react";
+import { CalendarDays, Clock } from "lucide-react";
+import { bookingHorizon } from "@/lib/monthGrid";
 import { dayKey, TIME_WINDOWS, windowAvailable, type WindowKey } from "@/lib/schedule";
+import { CalendarSheet } from "./CalendarSheet";
+import { useMaxDaysAhead } from "./useMaxDaysAhead";
 
 function Label({ children, hint }: { children: React.ReactNode; hint?: React.ReactNode }) {
   return (
@@ -16,6 +20,8 @@ function Label({ children, hint }: { children: React.ReactNode; hint?: React.Rea
 /**
  * Day strip + arrival-window grid (America/Detroit). Shared by the booking wizard and the
  * reschedule sheets, so a clean can only ever be moved to a slot it could have been booked in.
+ * "More dates" at the end of the strip opens the month calendar for days further out, up to the
+ * owner's booking horizon (`rate_card.max_days_ahead`).
  * Controlled: the parent owns `day` / `win` (see `windowForDay` in lib/ops for the day-change rule).
  */
 export function WindowPicker({
@@ -42,15 +48,20 @@ export function WindowPicker({
   const today = dayKey(new Date());
   const now = new Date();
   const earliest = notBefore && notBefore > now ? notBefore : now;
+  const maxDays = useMaxDaysAhead();
+  const latest = bookingHorizon(now, maxDays);
+  const [calendar, setCalendar] = useState(false);
+  // A day chosen in the calendar that the strip doesn't reach gets its own chip, so the choice stays visible.
+  const extra = day && !days.some((d) => dayKey(d) === dayKey(day)) ? day : null;
   return (
     <div className="space-y-6">
       <div>
         <Label>Pick a day</Label>
         <div className={clsx("flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]", bleed)}>
-          {days.map((d) => {
+          {[...days, ...(extra ? [extra] : [])].map((d) => {
             const k = dayKey(d);
             const on = !!day && dayKey(day) === k;
-            const anyOpen = TIME_WINDOWS.some((w) => windowAvailable(d, w, earliest));
+            const anyOpen = TIME_WINDOWS.some((w) => windowAvailable(d, w, earliest, latest));
             return (
               <button
                 key={k}
@@ -73,15 +84,38 @@ export function WindowPicker({
               </button>
             );
           })}
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => setCalendar(true)}
+            aria-haspopup="dialog"
+            className="flex w-[62px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-line bg-white py-2.5 text-ink-2 transition hover:border-ink-3 active:scale-95 disabled:opacity-40"
+          >
+            <CalendarDays className="h-5 w-5 text-brand" aria-hidden />
+            <span className="text-[11px] font-bold leading-[1.15]">
+              More
+              <br />
+              dates
+            </span>
+          </button>
         </div>
+        <CalendarSheet
+          open={calendar}
+          onClose={() => setCalendar(false)}
+          selected={day}
+          onSelect={onDay}
+          range={{ earliest, latest }}
+          maxDays={maxDays}
+        />
       </div>
 
       <div>
         <Label hint="Eastern time">Arrival window</Label>
         <div className="grid grid-cols-2 gap-2">
           {TIME_WINDOWS.map((w) => {
-            const ok = day ? windowAvailable(day, w, earliest) : false;
+            const ok = day ? windowAvailable(day, w, earliest, latest) : false;
             const passed = day ? !windowAvailable(day, w, now) : true;
+            const tooFar = day ? !passed && !windowAvailable(day, w, earliest, latest) && windowAvailable(day, w, earliest) : false;
             const on = win === w.key && ok;
             return (
               <button
@@ -98,7 +132,7 @@ export function WindowPicker({
                 <Clock className={clsx("h-4 w-4 shrink-0", on ? "text-brand" : "text-ink-3")} />
                 <span>
                   <span className="block font-extrabold">{w.label}</span>
-                  <span className="block text-xs text-ink-3">{ok ? w.range : passed ? "Passed" : "Too soon"}</span>
+                  <span className="block text-xs text-ink-3">{ok ? w.range : passed ? "Passed" : tooFar ? "Too far out" : "Too soon"}</span>
                 </span>
               </button>
             );

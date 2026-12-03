@@ -2,9 +2,10 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MailCheck } from "lucide-react";
+import { Info, MailCheck } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { AuthFrame, PasswordField, StatusPanel, TextField, TextLink } from "@/components/auth/AuthUI";
+import { rememberSignup } from "@/components/auth/pendingSignup";
 import { useAuthRedirect } from "@/components/auth/useAuthRedirect";
 import { useInviteInfo } from "@/components/auth/useInviteInfo";
 import { Button, Card, ErrorNote, PageLoader } from "@/components/ui";
@@ -136,6 +137,7 @@ function SignupForm() {
         inviteToken,
       });
       if (needsConfirmation) {
+        rememberSignup(email);
         setSentTo(normalizeEmail(email));
         setWait(RESEND_WAIT_S);
         setPassword("");
@@ -154,6 +156,15 @@ function SignupForm() {
     >
       <Card className="p-5">
         <form onSubmit={submit} noValidate className="space-y-4">
+          {!invite && (
+            <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2.5 text-sm text-ink-2">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+              <span>
+                This account is for <b className="text-ink">booking a clean</b>. Cleaners don&apos;t sign up here: you join from the invite link
+                BrightClean sends you.
+              </span>
+            </p>
+          )}
           <TextField
             label="Full name"
             name="name"

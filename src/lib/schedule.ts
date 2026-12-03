@@ -25,12 +25,17 @@ function serviceHour(day: Date, hour: number) {
   return new TZDate(local.getFullYear(), local.getMonth(), local.getDate(), hour, 0, 0, SERVICE_ZONE);
 }
 
-export function windowAvailable(day: Date, window: Win, now = new Date()) {
-  return serviceHour(day, window.start).getTime() > now.getTime();
+/**
+ * A window can be booked when it starts after `now` and, when a booking horizon is given, no later
+ * than `latest` (see `bookingHorizon` in lib/monthGrid).
+ */
+export function windowAvailable(day: Date, window: Win, now = new Date(), latest?: Date | null) {
+  const start = serviceHour(day, window.start).getTime();
+  return start > now.getTime() && (!latest || start <= latest.getTime());
 }
 
-export function firstOpenWindow(day: Date, now = new Date()): WindowKey | null {
-  return TIME_WINDOWS.find(w => windowAvailable(day, w, now))?.key ?? null;
+export function firstOpenWindow(day: Date, now = new Date(), latest?: Date | null): WindowKey | null {
+  return TIME_WINDOWS.find(w => windowAvailable(day, w, now, latest))?.key ?? null;
 }
 
 export function windowISO(day: Date, key: WindowKey) {

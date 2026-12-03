@@ -22,6 +22,7 @@ import {
 import { JobMap } from "@/components/map/JobMap";
 import { Button, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
 import { KpiTile, Panel, StatusStack } from "@/components/owner/OwnerUI";
+import { FirstSteps } from "@/components/owner/FirstSteps";
 import { UnpaidBalances } from "@/components/owner/UnpaidBalances";
 import { hubRadius, nextHubInsight, useHubs, useOverview, useRateCard } from "@/components/owner/data";
 import { opsRpc } from "@/components/ops/rpc";
@@ -81,6 +82,9 @@ export default function OwnerOverview() {
         </p>
       </div>
       <ErrorNote>{error}</ErrorNote>
+
+      {/* Guidance for a business with no jobs yet; gone once the first one exists. */}
+      {hubs && <FirstSteps totalJobs={totalJobs} rate={rate} hub={hub} />}
 
       {/* Money */}
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">

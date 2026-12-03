@@ -237,6 +237,44 @@ export function inviteView(input: {
   return "ready";
 }
 
+// ---------- Email confirmed while another account is signed in ----------
+
+/** How long after its confirmation a signed-in account still counts as "the one just confirmed". */
+export const JUST_CONFIRMED_MS = 10 * 60 * 1000;
+
+export type ConfirmedView =
+  | { kind: "none" }
+  /** A confirmation link was opened, but this browser is signed in to another account. */
+  | { kind: "other_account"; signedInAs: string; confirmed: string | null };
+
+/**
+ * What to say when an email-confirmation link lands (`?confirmed=1`) on a browser that is already
+ * signed in. The link itself does not sign anyone in here, so the session may belong to a different
+ * account than the one just confirmed: then we say so instead of silently carrying on in the old one.
+ *
+ * `pendingEmail` is the address that signed up on this device (when it did): a mismatch is certain.
+ * Without it, the signed-in account counts as the confirmed one only when its own email was
+ * confirmed within the last few minutes.
+ */
+export function confirmedView(input: {
+  confirmedParam: boolean;
+  sessionEmail: string | null | undefined;
+  sessionConfirmedAt: string | null | undefined;
+  pendingEmail: string | null | undefined;
+  now?: Date;
+}): ConfirmedView {
+  if (!input.confirmedParam || !input.sessionEmail) return { kind: "none" };
+  const signedInAs = normalizeEmail(input.sessionEmail);
+  if (input.pendingEmail) {
+    const pending = normalizeEmail(input.pendingEmail);
+    return pending === signedInAs ? { kind: "none" } : { kind: "other_account", signedInAs, confirmed: pending };
+  }
+  const at = input.sessionConfirmedAt ? new Date(input.sessionConfirmedAt).getTime() : NaN;
+  const now = (input.now ?? new Date()).getTime();
+  if (Number.isFinite(at) && now - at >= 0 && now - at < JUST_CONFIRMED_MS) return { kind: "none" };
+  return { kind: "other_account", signedInAs, confirmed: null };
+}
+
 /**
  * Supabase sends failed email links back with `error` / `error_code` / `error_description` in the
  * query string or the hash. Returns a friendly sentence when the URL carries one, else null.

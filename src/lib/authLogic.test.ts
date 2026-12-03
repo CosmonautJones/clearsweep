@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  JUST_CONFIRMED_MS,
   MIN_PASSWORD,
   OFFLINE_MESSAGE,
   afterAuthPath,
   authErrorMessage,
   authLinkError,
+  confirmedView,
   emailError,
   formatPhone,
   guardDecision,
@@ -249,5 +251,31 @@ describe("inviteView", () => {
     expect(inviteView({ ...invite, sessionEmail: "pat@example.com", role: "owner" })).toBe("not_eligible");
     expect(inviteView({ ...invite, sessionEmail: "pat@example.com", role: "crew" })).toBe("already_crew");
     expect(inviteView({ valid: false, inviteEmail: null, sessionEmail: "pat@example.com", role: "customer" })).toBe("invalid");
+  });
+});
+
+describe("email confirmed while another account is signed in", () => {
+  const now = new Date("2026-12-03T18:00:00Z");
+  const base = { confirmedParam: true, sessionEmail: "Owner@Example.com", sessionConfirmedAt: "2026-11-01T00:00:00Z", pendingEmail: null, now };
+  it("says nothing without the confirmation flag or without a session", () => {
+    expect(confirmedView({ ...base, confirmedParam: false })).toEqual({ kind: "none" });
+    expect(confirmedView({ ...base, sessionEmail: null })).toEqual({ kind: "none" });
+  });
+  it("names both accounts when this device signed up a different email", () => {
+    expect(confirmedView({ ...base, pendingEmail: " New@Example.com " })).toEqual({ kind: "other_account", signedInAs: "owner@example.com", confirmed: "new@example.com" });
+  });
+  it("carries on when the signed-in account is the one that signed up here", () => {
+    expect(confirmedView({ ...base, pendingEmail: "owner@example.com" })).toEqual({ kind: "none" });
+  });
+  it("without a sign-up on this device, an account confirmed long ago is a different account", () => {
+    expect(confirmedView(base)).toEqual({ kind: "other_account", signedInAs: "owner@example.com", confirmed: null });
+    expect(confirmedView({ ...base, sessionConfirmedAt: null })).toEqual({ kind: "other_account", signedInAs: "owner@example.com", confirmed: null });
+    expect(confirmedView({ ...base, sessionConfirmedAt: "garbage" }).kind).toBe("other_account");
+  });
+  it("an account confirmed in the last few minutes is the one the link was for", () => {
+    expect(confirmedView({ ...base, sessionConfirmedAt: "2026-12-03T17:58:00Z" })).toEqual({ kind: "none" });
+    expect(confirmedView({ ...base, sessionConfirmedAt: new Date(now.getTime() - JUST_CONFIRMED_MS).toISOString() }).kind).toBe("other_account");
+    // A clock that says the confirmation is in the future proves nothing.
+    expect(confirmedView({ ...base, sessionConfirmedAt: "2026-12-03T19:00:00Z" }).kind).toBe("other_account");
   });
 });
