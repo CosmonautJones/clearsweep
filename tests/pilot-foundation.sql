@@ -175,7 +175,7 @@ begin
   perform pg_temp.fails('select public.invite_crew(''OWNER@clearsweep.demo'', ''Me'')', 'That email already belongs to a crew or owner account');
 
   crew := list_crew();
-  assert (select array_agg(k order by k) from jsonb_object_keys(crew) k) = array['invites', 'members'], 'list_crew shape';
+  assert (select array_agg(k order by k) from jsonb_object_keys(crew) k) = array['invites', 'members', 'require_vetting'], 'list_crew shape';
   assert (select count(*) from jsonb_array_elements(crew -> 'invites') e where e ->> 'email' = 'invitee@example.invalid') = 1
      and exists (select 1 from jsonb_array_elements(crew -> 'invites') e where e ->> 'id' = inv2 ->> 'id'),
     're-inviting must leave exactly one pending invite';
@@ -183,11 +183,11 @@ begin
                      where e ->> 'email' in ('expired@example.invalid', 'revoked@example.invalid')),
     'expired and revoked invites are not pending';
   assert (select bool_and((select array_agg(k order by k) from jsonb_object_keys(e) k)
-                          = array['created_at', 'email', 'expires_at', 'full_name', 'id'])
+                          = array['created_at', 'email', 'emailed_at', 'expires_at', 'full_name', 'id'])
           from jsonb_array_elements(crew -> 'invites') e), 'list_crew must not return invite tokens';
   select e into member from jsonb_array_elements(crew -> 'members') e where e ->> 'id' = jordan::text;
   assert (select array_agg(k order by k) from jsonb_object_keys(member) k)
-         = array['crew_active', 'email', 'full_name', 'id', 'jobs_completed', 'online', 'phone'], 'list_crew member shape';
+         = array['crew_active', 'email', 'full_name', 'id', 'jobs_completed', 'online', 'phone', 'vetting'], 'list_crew member shape';
   assert member ->> 'email' = 'crew@clearsweep.demo' and (member ->> 'crew_active')::boolean
      and (member ->> 'jobs_completed')::int = 1, 'list_crew member values';
   assert jsonb_array_length(crew -> 'members') = (select count(*) from profiles where role = 'crew'), 'list_crew lists crew only';
@@ -499,7 +499,9 @@ declare
     'set_visit_preference',
     -- 20261201000019 (pilot payments)
     'crew_can_view_payments', 'owner_mark_paid_offline', 'owner_resolve_unknown_payment', 'owner_retry_payment',
-    'owner_payment_notes', 'owner_write_off_payment'];
+    'owner_payment_notes', 'owner_write_off_payment',
+    -- 20261203000020 (polish)
+    'job_cleaner_badges', 'owner_set_crew_vetting', 'owner_set_require_vetting'];
   got text[]; hubs_before int; q jsonb;
 begin
   -- Signed-out visitors: exactly one function.

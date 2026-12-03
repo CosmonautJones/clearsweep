@@ -479,28 +479,30 @@ begin
   perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot + interval '1 day', far_slot + interval '1 day'), 'Choose a new arrival window');
   perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot + interval '1 day', far_slot), 'Choose a new arrival window');
   perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, now() - interval '1 hour', now() + interval '2 hours'), 'Choose a new arrival window');
-  -- Bounds (both callers): finite, at most 120 days ahead, 1 to 8 hours long.
+  -- Bounds (both callers): finite, inside the booking horizon (rate_card.max_days_ahead, 90 Detroit calendar days by
+  -- default; it was a fixed 120 days before 20261203000020), 1 to 8 hours long.
   foreach uid in array array[alex, owner_id] loop
     perform pg_temp.as_user(uid);
     perform pg_temp.fails(format('select public.reschedule_job(%L, ''infinity'', ''infinity'')', j2), 'Choose a new arrival window');
     perform pg_temp.fails(format('select public.reschedule_job(%L, %L, ''infinity'')', j2, far_slot), 'Choose a new arrival window');
     perform pg_temp.fails(format('select public.reschedule_job(%L, ''-infinity'', %L)', j2, far_slot), 'Choose a new arrival window');
-    perform pg_temp.fails(format('select public.reschedule_job(%L, ''99999-01-01 03:17:00+00'', ''99999-01-01 06:17:00+00'')', j2), 'Choose a new arrival window');
-    perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, now() + interval '120 days 1 minute', now() + interval '120 days 3 hours'), 'Choose a new arrival window');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, ''99999-01-01 03:17:00+00'', ''99999-01-01 06:17:00+00'')', j2), 'Pick a date within the next 90 days', 'CS009');
+    perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, (((now() at time zone 'America/Detroit')::date + 91 + time '00:30') at time zone 'America/Detroit'), (((now() at time zone 'America/Detroit')::date + 91 + time '00:30') at time zone 'America/Detroit') + interval '3 hours'), 'Pick a date within the next 90 days', 'CS009');
     perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot, far_slot + interval '59 minutes'), 'Choose a new arrival window');
     perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot, far_slot + interval '8 hours 1 minute'), 'Choose a new arrival window');
     perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, far_slot, far_slot + interval '5 days'), 'Choose a new arrival window');
   end loop;
   assert pg_temp.take() = '{}' and (select scheduled_window = far_slot and scheduled_end = far_slot + interval '3 hours' from jobs where id = j2), 'an out-of-bounds window was stored';
   perform pg_temp.as_user(owner_id); -- the edges are allowed
-  perform reschedule_job(j2, now() + interval '120 days', now() + interval '120 days 8 hours');
+  perform reschedule_job(j2, (((now() at time zone 'America/Detroit')::date + 90 + time '10:00') at time zone 'America/Detroit'), (((now() at time zone 'America/Detroit')::date + 90 + time '10:00') at time zone 'America/Detroit') + interval '8 hours');
   perform reschedule_job(j2, far_slot + interval '1 hour', far_slot + interval '2 hours');
   perform reschedule_job(j2, far_slot, far_slot + interval '3 hours');
   assert pg_temp.take() = array['alex:job_rescheduled:' || all_ch], 'three owner moves in a row: one notification';
   -- The same bounds at checkout; the answers that come before the window check are unchanged.
   perform pg_temp.as_user(alex);
-  foreach t in array array['infinity'::timestamptz, now() + interval '120 days 1 minute', '99999-01-01 03:17:00+00'::timestamptz] loop
-    perform pg_temp.fails(format('select pg_temp.book(''one_time'', ''standard'', %L)', t), 'Choose a new arrival window');
+  perform pg_temp.fails(format('select pg_temp.book(''one_time'', ''standard'', %L)', 'infinity'::timestamptz), 'Choose a new arrival window');
+  foreach t in array array[(((now() at time zone 'America/Detroit')::date + 91 + time '00:30') at time zone 'America/Detroit'), '99999-01-01 03:17:00+00'::timestamptz] loop
+    perform pg_temp.fails(format('select pg_temp.book(''one_time'', ''standard'', %L)', t), 'Pick a date within the next 90 days', 'CS009');
   end loop;
   perform pg_temp.fails(format('select public.confirm_clean(gen_random_uuid(), 1, 1, 48, ''one_time'', ''standard'', ''918 Quartz Lane, Ypsilanti, MI'', 42.25, -83.6, 1200, 2, 1, ''{}'', ''moderate'', %L, %L, null, ''[]'')',
     far_slot, far_slot + interval '30 minutes'), 'Choose a new arrival window');
@@ -514,7 +516,7 @@ begin
   perform pg_temp.fails(format('select public.confirm_clean(gen_random_uuid(), 1, 1, 48, ''one_time'', ''standard'', ''x'', 42.25, -83.6, 1200, 2, 1, ''{}'', ''moderate'', ''infinity'', ''infinity'', null, ''[]'')'),
     'Only customers can book');
   perform pg_temp.as_user(alex);
-  assert pg_temp.take() = '{}' and (select count(*) from jobs where customer_id = alex and scheduled_window > now() + interval '120 days') = 0, 'a refused booking left something behind';
+  assert pg_temp.take() = '{}' and (select count(*) from jobs where customer_id = alex and scheduled_window > now() + interval '89 days') = 0, 'a refused booking left something behind';
   -- New window inside the rush period (24 h): not online.
   perform pg_temp.fails(format('select public.reschedule_job(%L, %L, %L)', j2, now() + interval '23 hours', now() + interval '26 hours'),
     'Too close to the start to change online — message us instead');
