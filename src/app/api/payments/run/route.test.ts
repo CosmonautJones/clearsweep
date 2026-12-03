@@ -417,6 +417,29 @@ describe("POST /api/payments/run — only the card the app shows is ever charged
     expect(task.result).toMatchObject({ ok: true });
   });
 
+  it("a card swapped for one with a different label mid-run is charged, not reported as 'no card'", async () => {
+    const { customer, paymentMethod: old } = onFile();
+    const task = world.db.queue({ kind: "balance" });
+    let fresh = "";
+    // The customer saves a Mastercard right after the runner read the Visa label: the app's label
+    // changes with it and the Visa is detached.
+    const list = world.stripe.paymentMethods.list;
+    let swapped = false;
+    world.stripe.paymentMethods.list = async (params, opts) => {
+      const answer = await list(params, opts);
+      if (!swapped) {
+        swapped = true;
+        fresh = world.stripe.attach(customer, { brand: "mastercard", last4: "5454" });
+        world.db.cards.set(ALEX, { brand: "mastercard", last4: "5454", consent: true });
+        await world.stripe.paymentMethods.detach(old);
+      }
+      return answer;
+    };
+    expect((await run()).json).toMatchObject({ succeeded: 1, failed: 0 });
+    expect(charges().map((c) => (c.params as { payment_method: string }).payment_method)).toEqual([old, fresh]);
+    expect(task.result).toMatchObject({ ok: true });
+  });
+
   it("a card that vanished mid-run with nothing to replace it is 'no card', after exactly one more look", async () => {
     const { paymentMethod: old } = onFile();
     const task = world.db.queue({ kind: "balance" });

@@ -37,6 +37,11 @@ export interface PaymentsDb {
    */
   clearCard(userId: string): Promise<{ stripeCustomerId: string | null }>;
   queueBalanceRetry(userId: string, jobId: string): Promise<void>;
+  /**
+   * Puts a payment alert in every owner's bell (a dispute, or a refund that bounced after it was
+   * sent). The intent ties it to a clean when one is known. Returns how many owners were told.
+   */
+  alertOwner(kind: "dispute" | "refund_failed", intentId: string | null, amountCents: number | null): Promise<number>;
 }
 
 export type PreparedCheckout =
@@ -291,6 +296,10 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
     },
     async queueBalanceRetry(userId, jobId) {
       await call("pay_queue_balance_retry", { p_user: userId, p_job_id: jobId });
+    },
+    async alertOwner(kind, intentId, amountCents) {
+      const d = await call("pay_alert_owner", { p_kind: kind, p_intent_id: intentId, p_amount_cents: amountCents });
+      return typeof d === "number" && Number.isSafeInteger(d) && d >= 0 ? d : 0;
     },
   };
 }

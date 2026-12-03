@@ -407,6 +407,8 @@ export class FakeDb {
   payments = new Map<string, { status: string; task_id: string | null }>();
   jobs: { id: string; request: string; amountCents: number; intent: string; brand: unknown; last4: unknown }[] = [];
   retryable = new Map<string, string>();
+  /** Owner alerts written by pay_alert_owner, in order. */
+  alerts: { kind: string; intent: string | null; amountCents: number | null }[] = [];
   calls: { fn: string; args: Row }[] = [];
   /** Functions that fail with an internal (non-user) error. */
   broken = new Set<string>();
@@ -637,6 +639,12 @@ export class FakeDb {
         data: { stripe_customer_id: this.stripeCustomers.get(a.p_user as string) ?? null, cleared: !!had, card_brand: had?.brand ?? null, card_last4: had?.last4 ?? null },
         error: null,
       };
+    },
+    // Follows supabase/migrations/20261203000021_payment_alerts.sql: an unknown kind writes nothing.
+    pay_alert_owner: (a: Row) => {
+      if (a.p_kind !== "dispute" && a.p_kind !== "refund_failed") return { data: 0, error: null };
+      this.alerts.push({ kind: a.p_kind, intent: (a.p_intent_id as string | null) ?? null, amountCents: (a.p_amount_cents as number | null) ?? null });
+      return { data: 1, error: null };
     },
     pay_queue_balance_retry: (a: Row) => {
       if (this.retryRefusal) return raise(this.retryRefusal);

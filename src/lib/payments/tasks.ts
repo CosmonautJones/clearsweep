@@ -156,7 +156,11 @@ async function charge({ stripe, db }: Deps, task: PaymentTask): Promise<Verdict>
     const rejected = classifyStripeError(first);
     if (!isIdempotencyMismatch(first) && rejected.kind === "invalid") {
       try {
-        const card = await cardOnFile(stripe, customer, label, opts);
+        // The label is read again too: a customer who just saved a new card has a new label, and
+        // looking for the old one would end the task with "no card" right after they added one.
+        const profile = await db.customer(task.customerId);
+        if (!profile || profile.stripeCustomerId !== customer || !profile.cardLast4) return final(NO_CARD);
+        const card = await cardOnFile(stripe, customer, { brand: profile.cardBrand, last4: profile.cardLast4 }, opts);
         if (!card) return final(NO_CARD);
         if (card.id !== tried) return await send(card.id);
       } catch (second) {

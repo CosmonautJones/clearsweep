@@ -1,6 +1,6 @@
 import { applyCardSetup } from "./cards";
 import { completeCheckout, isUuid } from "./checkout";
-import { PayError, logPayments } from "./errors";
+import { DbError, PayError, logPayments } from "./errors";
 import { isStripeId, retrieveIntent, type ApiEvent } from "./stripe";
 import type { Deps } from "./tasks";
 
@@ -83,9 +83,11 @@ export async function handleStripeEvent(deps: Deps, event: ApiEvent): Promise<Ha
   }
 
   if (event.type === "charge.dispute.created") {
-    // A customer disputed a charge with their bank. There is no database record for this yet, so
-    // the owner hears through Stripe's own dispute email; the log line makes it findable here too.
-    logPayments("webhook: dispute opened", isStripeId(object.payment_intent, "pi_") ? object.payment_intent : isStripeId(object.id, "") ? object.id : undefined);
+    // A customer disputed a charge with their bank. Stripe emails the owner too, but the alert puts
+    // it in the app's bell (and push / email when set up) next to the clean it belongs to.
+    const intent = isStripeId(object.payment_intent, "pi_") ? object.payment_intent : null;
+    logPayments("webhook: dispute opened", intent ?? (isStripeId(object.id, "") ? object.id : undefined));
+    await alertOwner(deps, "dispute", intent, object.amount);
     return "flagged";
   }
 
@@ -94,10 +96,29 @@ export async function handleStripeEvent(deps: Deps, event: ApiEvent): Promise<Ha
     // the two `updated` events are only acted on when they carry that status.
     if (event.type !== "refund.failed" && object.status !== "failed") return "ignored";
     logPayments("webhook: refund failed after it was sent", isStripeId(object.id, "re_") ? object.id : undefined);
+    await alertOwner(deps, "refund_failed", isStripeId(object.payment_intent, "pi_") ? object.payment_intent : null, object.amount);
     return "flagged";
   }
 
   // charge.refunded: refunds the app asks for are recorded by the task runner when Stripe accepts
   // them, so there is nothing to add. Anything else Stripe sends is acknowledged and dropped.
   return "ignored";
+}
+
+/**
+ * Tells the owner in the app. A database that does not have the alert function yet (its migration
+ * not applied) keeps the old behaviour, the log line alone; any other failure is thrown so the event
+ * is released and Stripe delivers it again.
+ */
+async function alertOwner(deps: Deps, kind: "dispute" | "refund_failed", intent: string | null, amount: unknown) {
+  const cents = typeof amount === "number" && Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+  try {
+    await deps.db.alertOwner(kind, intent, cents);
+  } catch (e) {
+    if (e instanceof DbError && (e.code === "PGRST202" || e.code === "42883")) {
+      logPayments("webhook: owner alert skipped, database not updated", e.code);
+      return;
+    }
+    throw e;
+  }
 }
