@@ -1,0 +1,128 @@
+# Changelog
+
+Every ClearSweep release, newest first. The running version is shown in the app (`src/lib/version.ts`)
+and in `package.json`. Database changes ship as SQL files in `supabase/migrations/`; a release that
+needs one says so, and the migration must be applied before the release is deployed.
+
+What has actually been run against the live site (migrations applied, deploys, settings) is logged
+separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
+[docs/qa/](docs/qa/).
+
+## 0.7.2 — 2026-12-03
+
+PR #11. No database change.
+
+- The two top feature cards on the landing page sat underneath the red hero, which cut off their
+  tops. They now sit on top of it, with a little more room at the bottom of the hero.
+
+## 0.7.1 — 2026-12-03
+
+PR #10. Migration `20261203000021_review_fixes.sql`.
+
+- **Owner payment alerts.** A customer's dispute and a refund that bounced after Stripe accepted it
+  now land in every owner's bell (and push / email when those are set up), tied to the clean.
+  Before, both were only a server log line. New service-role-only `pay_alert_owner()` and
+  notification kind `payment_alert`.
+- **No new booking while a charge has failed.** A customer whose balance or visit deposit failed is
+  asked to update their card and retry that charge before booking again. The check runs before the
+  card is touched.
+- **Start window.** Once the app is live, a cleaner can start a clean from 2 hours before its
+  arrival window, not weeks early. The demo is unchanged.
+- **Removing a card after a cancelled clean.** 0.7.0 refused this for ever if the cancelled clean's
+  deposit was due or had failed. A charge still being checked keeps blocking.
+- **Balance retry uses the current card label**, so a customer who just swapped cards isn't marked
+  "no card".
+
+## 0.7.0 — 2026-12-03
+
+PR #8. Migration `20261203000020_polish.sql`. Came out of the first end-to-end run of the live site
+in Stripe test mode.
+
+- **Payments:** card-only card form (Link and wallets off in code; Link must also be off in the
+  Stripe dashboard). Pay with the card on file at checkout (3-D Secure supported) or use another
+  card. Remove card, refused while anything is owed, a plan is active or a payment is in progress.
+  One card on file; automatic charges only use the card the app shows.
+- **Booking:** month calendar ("More dates") in booking and both reschedule sheets. Owner-set
+  booking horizon `max_days_ahead` (default 90 days, 14–365), replacing the fixed 120.
+- **Accounts and crew:** sign-up is for customers, cleaners join by invite. Crew invites are emailed
+  when SMTP or Resend is configured. Cleaner checks (ID, background, insured) with an optional
+  "require checks" gate and badges on the customer's job page. Owner first-steps checklist.
+- Review fixes before merge: card removal blocked during a payment, charge only the card on file
+  shown, first-steps layout.
+
+## 0.6.0 — 2026-11-28
+
+PR #7. Migration `20261201000019_pilot_payments.sql`.
+
+- Real card payments with Stripe behind a switch (`payments_mode`, `simulated` by default):
+  checkout sessions, a payment-task queue for balances, plan-visit deposits and refunds, Stripe
+  event de-duplication, owner tools (retry, mark paid offline, resolve unknown outcome, write off).
+- Server routes for checkout, the Stripe webhook, the payment runner and card on file; signed
+  address tokens from `/api/geocode`.
+- Card checkout sheet with consent, card on file, truthful receipts and failure messages, owner
+  unpaid-balances area.
+
+## 0.5.3 — 2026-11-28
+
+PR #6. Chat never labels a sender as BrightClean before the job's names have loaded, and retries
+the lookup.
+
+## 0.5.2 — 2026-11-28
+
+PR #5. Fixes from the end-to-end run: the status line clears on the next action, the reschedule
+picker starts empty off-grid, the rate form names invalid fields, radar cards are labelled.
+
+## 0.5.1 — 2026-11-28
+
+Review fixes for the operations release. Migration `20261130000018_pilot_operations_fixes.sql`.
+
+## 0.5.0 — 2026-11-28
+
+PR #3. Migration `20261130000017_pilot_operations.sql`. Owner dispatch, reschedule, cancel and
+no-show tools, crew hand-back, customer change-time and regular visits, notifications (in-app,
+push and email hand-off) and three cron jobs.
+
+## 0.4.0 — 2026-11-28
+
+PR #2. Migrations `20261129000015_pilot_foundation.sql` and `20261129000016_pilot_hardening.sql`.
+Real accounts for the pilot: sign-up, login, password reset, crew invites, owner crew page, role
+guards, `go_live()`.
+
+## 0.3.0 — 2026-11-27
+
+PR #1. Migrations `20261128000012` to `20261128000014`. Recoverable demo bookings, retry-safe
+checkout, consistent pricing, version-checked owner rate edits and end-to-end test coverage.
+
+## 0.2.2 — 2026-11-27
+
+Playwright visual QA fixes for small phones (header, menu and chat clipping, sticky bars, pills,
+radar map fit) and a hydration race. Report in `docs/qa/2026-11-27-v0.2.2-visual-qa.md`.
+
+## 0.2.1 — 2026-11-27
+
+Review fixes: touch-ups need a fresh after photo, swipe-friendly compare slider, debounced realtime
+refetches, safe-area offsets, stale quote error, countdown rounding, rate precision.
+
+## 0.2.0 — 2026-11-27
+
+The BrightClean model: property-based pricing with an owner rate card, service hubs and travel
+fees, baseline-first onboarding, plans with deep-clean credits, 50% deposit, cancellation and rush
+fees, guided checkpoints and detail shots, digital walk-through approval and touch-ups, owner
+console, crew radar.
+
+## 0.1.3 — 2026-11-27
+
+Runtime-swappable color themes with a picker in the demo menu and `?theme=` links.
+
+## 0.1.2 — 2026-11-27
+
+Map tiles switched to OpenStreetMap.
+
+## 0.1.1 — 2026-11-27
+
+Review fixes: sheets, demo reset, sign-out, photo picks, crew refetch, map fit.
+
+## 0.1.0 — 2026-11-27
+
+First build: schema, RPCs and seed; customer booking with a live tracker; crew radar and job
+execution; chat; scope adjustments; simulated checkout; demo tools; PWA.
