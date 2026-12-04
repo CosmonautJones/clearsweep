@@ -25,7 +25,7 @@ export function DemoMenu() {
   const [resetting, setResetting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { switching, switchTo, current } = useRoleSwitch();
+  const { switching, switchTo, current, simulated } = useRoleSwitch();
 
   const close = () => {
     setOpen(false);
@@ -74,6 +74,12 @@ export function DemoMenu() {
 
       <Sheet open={open} onClose={close} title="Demo settings">
         <div className="space-y-4">
+          {process.env.NEXT_PUBLIC_APP_MODE !== "live" && simulated && (
+            <p role="status" className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              You&apos;re viewing the demo as <b>{simulated.name ?? "a simulated person"}</b>, a simulated {simulated.role === "crew" ? "cleaner" : "customer"}. Pick a demo
+              account below to go back.
+            </p>
+          )}
           <div className="rounded-2xl border border-line p-2">
             <p className="flex items-center gap-2 px-2 pb-1 pt-1.5 font-bold">
               <Users className="h-5 w-5 text-brand" /> Demo accounts
@@ -116,36 +122,39 @@ export function DemoMenu() {
             })}
           </div>
 
-          <div className="rounded-2xl border border-line p-4">
-            <div className="flex items-start gap-3">
-              <Database className="mt-0.5 h-5 w-5 shrink-0 text-brand" />
-              <div className="flex-1">
-                <p className="font-bold">Reset / Load Demo Data</p>
-                <p className="mt-0.5 text-sm text-ink-3">
-                  Restores Sam (first clean), Alex (Plus member with a saved baseline), the BrightClean Ypsilanti hub, 3 open
-                  new-client baselines and 1 maintenance clean in progress. Wipes job, chat and payment changes for
-                  every demo account.
-                </p>
-                <p className="mt-1 text-xs font-semibold text-ink-2">Owner rate-card edits are kept (not reset).</p>
+          {/* reset_demo() refuses a simulated person (it belongs to the demo seats), so it isn't offered to one. */}
+          {!simulated && (
+            <div className="rounded-2xl border border-line p-4">
+              <div className="flex items-start gap-3">
+                <Database className="mt-0.5 h-5 w-5 shrink-0 text-brand" />
+                <div className="flex-1">
+                  <p className="font-bold">Reset / Load Demo Data</p>
+                  <p className="mt-0.5 text-sm text-ink-3">
+                    Restores Sam (first clean), Alex (Plus member with a saved baseline), the BrightClean Ypsilanti hub, 3 open
+                    new-client baselines and 1 maintenance clean in progress. Wipes job, chat and payment changes for
+                    every demo account.
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-ink-2">Owner rate-card edits are kept (not reset).</p>
+                </div>
+              </div>
+              <div className="mt-3">
+                {confirming ? (
+                  <div className="flex gap-2">
+                    <Button variant="secondary" full onClick={() => setConfirming(false)} disabled={resetting}>
+                      Cancel
+                    </Button>
+                    <Button variant="danger" full loading={resetting} onClick={reset}>
+                      Yes, reset
+                    </Button>
+                  </div>
+                ) : (
+                  <Button variant="dark" full onClick={() => setConfirming(true)}>
+                    Reset demo data
+                  </Button>
+                )}
               </div>
             </div>
-            <div className="mt-3">
-              {confirming ? (
-                <div className="flex gap-2">
-                  <Button variant="secondary" full onClick={() => setConfirming(false)} disabled={resetting}>
-                    Cancel
-                  </Button>
-                  <Button variant="danger" full loading={resetting} onClick={reset}>
-                    Yes, reset
-                  </Button>
-                </div>
-              ) : (
-                <Button variant="dark" full onClick={() => setConfirming(true)}>
-                  Reset demo data
-                </Button>
-              )}
-            </div>
-          </div>
+          )}
 
           <NotificationSettings />
 

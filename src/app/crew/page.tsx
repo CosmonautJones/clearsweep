@@ -11,6 +11,9 @@ import { JobMap, type MapHub, type MapPin } from "@/components/map/JobMap";
 import { RadarJobCard, type RadarJob } from "@/components/crew/RadarJobCard";
 import { JobDetailsSheet } from "@/components/crew/JobDetailsSheet";
 import { Toast } from "@/components/crew/CrewUI";
+import { Sheet } from "@/components/ui/Sheet";
+import { ClashingClean } from "@/components/ops/ClashingClean";
+import { refusalOf } from "@/lib/refusals";
 import { CrewPausedHome } from "@/components/crew/CrewPaused";
 import { isCrewPaused } from "@/lib/authLogic";
 import {
@@ -79,6 +82,8 @@ export default function CrewRadarPage() {
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" | "success" } | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
+  // 0.8.1: the accept was refused because this cleaner already has a clean in that arrival window.
+  const [clash, setClash] = useState<{ message: string; otherJobId: string | null } | null>(null);
 
   const loadSeq = useRef(0);
   const load = useCallback(async () => {
@@ -255,7 +260,10 @@ export default function CrewRadarPage() {
       router.push(`/crew/jobs/${job.id}`);
     } catch (e) {
       setAcceptingId(null);
-      setToast({ msg: isTakenError(e) ? "Too slow — another crew grabbed that job." : errMsg(e), tone: "error" });
+      const refusal = refusalOf(e);
+      // A clash needs reading and a way to the other clean: a sheet, not a toast that fades.
+      if (refusal?.kind === "overlap") setClash(refusal);
+      else setToast({ msg: isTakenError(e) ? "Too slow — another crew grabbed that job." : errMsg(e), tone: "error" });
       setDetailsId(null);
       load();
     }
@@ -524,6 +532,23 @@ export default function CrewRadarPage() {
         accepting={!!details && acceptingId === details.id}
         onAccept={() => details && accept(details)}
       />
+
+      <Sheet
+        open={!!clash}
+        onClose={() => setClash(null)}
+        title="You already have a clean then"
+        footer={
+          <Button size="lg" full variant="secondary" onClick={() => setClash(null)}>
+            Back to offers
+          </Button>
+        }
+      >
+        <div className="space-y-3 text-[15px] text-ink-2">
+          <p>{clash?.message}</p>
+          <ClashingClean jobId={clash?.otherJobId ?? null} who="crew" onNavigate={() => setClash(null)} />
+          <p className="text-sm text-ink-3">Nothing changed: the offer is still open for now.</p>
+        </div>
+      </Sheet>
 
       <Toast message={toast?.msg ?? null} tone={toast?.tone} onDone={clearToast} />
     </div>

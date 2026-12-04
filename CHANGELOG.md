@@ -8,6 +8,38 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.8.1 — 2026-12-04
+
+What a six-month simulation of the business turned up (about 610 cleans, 60 customers and 8 cleaners
+in the demo database; see `supabase/sim/FINDINGS.md`). Every screen works before the database
+migration too: where a new database function is missing the app does what 0.8.0 did.
+
+- **Owner Jobs is paged.** It used to draw every job at once (about 14,000 page elements and a
+  90,000 px tall page with 610 jobs). It now loads 30 at a time, with "Load more" that also loads by
+  itself as you scroll. New: a search box (customer, address or cleaner), a date filter (This week,
+  This month, Last 3 months, All time, or your own from–to days), a "Showing 30 of 505" count, and
+  "Clear filters". The status tabs and the Value / Crew payouts / Business take figures follow the
+  search and dates. Filters are kept in the address, so Back and a shared link restore them, and
+  coming back to the list puts you where you were. New and changed jobs still appear by themselves.
+  Each row now names the assigned cleaner.
+- **Long lists elsewhere.** A cleaner's My Jobs and Earnings and a customer's My Cleans show finished
+  cleans 30 at a time ("Show more"). Earnings totals still cover everything.
+- **One cleaner, one clean per arrival window.** When a cleaner accepts, or the owner assigns, a
+  clean that overlaps one the cleaner already holds, the app says so and links to the clean that is
+  in the way. The assign sheet marks cleaners who are "Busy then" before you tap.
+- **No-shows only once the arrival window has started.** Before that, "Cleaner didn't show" and
+  "Customer wasn't there" explain why not and offer the right action instead: reassign or unassign,
+  or cancel the clean.
+- **Before photos are required to submit.** Submit for walk-through stays off until every room has a
+  Before and an After photo, and says which rooms are missing which. A re-submit after a touch-up
+  still only needs the After photos.
+- **Demo only: view the demo as a simulated person.** The "Switch demo role" menu has a "More
+  people" section with simulated cleaners and customers (busiest cleaner, a plan member, someone
+  with a walk-through waiting…). The menu shows who you are viewing as; pick one of the four demo
+  seats to go back. Not part of the live site: the code is compiled out of a live build.
+- The owner overview no longer says "live" under the title (on the demo that read as "the live
+  site"); it says the figures update automatically.
+
 ## 0.8.0 — 2026-12-04
 
 **Needs database migration `20261204000022_v08_tips_ratings_texts_fees.sql`.** Deploy this version

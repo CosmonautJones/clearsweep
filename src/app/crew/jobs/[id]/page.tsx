@@ -32,6 +32,7 @@ import { fastVerifyAll, startJob as rpcStartJob, submitJob } from "@/components/
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { duration, errMsg, money, windowLabel } from "@/lib/format";
+import { missingPhotos, photoHint } from "@/lib/refusals";
 import { canHandBack } from "@/lib/ops";
 import { ConfirmSheet, Consequence } from "@/components/ops/ConfirmSheet";
 import { opsRpc } from "@/components/ops/rpc";
@@ -191,16 +192,17 @@ export default function CrewJobPage() {
   const doneRooms = rooms.filter((r) => r.is_completed).length;
   const cpTotal = rooms.reduce((s, r) => s + r.checkpoints.length, 0);
   const cpDone = rooms.reduce((s, r) => s + checkpointsDone(r.checkpoints), 0);
-  const missingAfter = rooms.filter((r) => !r.crew_after_photo_url);
+  // 0.8.1: a first submit needs a Before and an After photo in every room (a touch-up only the After).
+  const { before: missingBefore, after: missingAfter } = missingPhotos(rooms, (roomId) => (photos[roomId] ?? []).some((p) => p.stage === "before"), job.status);
   const flaggedOpen = touchUp ? rooms.filter((r) => r.flagged && !r.is_completed) : [];
-  const canSubmit = SUBMITTABLE_STATUSES.includes(job.status) && rooms.length > 0 && missingAfter.length === 0;
-  const submitHint = pending
-    ? "Waiting for the customer to answer your scope change."
-    : missingAfter.length
-      ? `After photo needed: ${missingAfter.map((r) => r.room_name).join(", ")}`
+  const canSubmit = SUBMITTABLE_STATUSES.includes(job.status) && rooms.length > 0 && missingAfter.length === 0 && missingBefore.length === 0;
+  const submitHints: string[] = pending
+    ? ["Waiting for the customer to answer your scope change."]
+    : missingBefore.length || missingAfter.length
+      ? ([photoHint("Before", missingBefore), photoHint("After", missingAfter)].filter(Boolean) as string[])
       : flaggedOpen.length
-        ? `Re-shoot & complete flagged room${flaggedOpen.length === 1 ? "" : "s"}: ${flaggedOpen.map((r) => r.room_name).join(", ")}`
-        : null;
+        ? [`Re-shoot & complete flagged room${flaggedOpen.length === 1 ? "" : "s"}: ${flaggedOpen.map((r) => r.room_name).join(", ")}`]
+        : [];
 
   const firstOpen = (touchUp ? flaggedOpen[0] : undefined) ?? ordered.find((r) => !r.is_completed);
   const effectiveOpen = openId === undefined ? (firstOpen?.id ?? null) : openId;
@@ -554,7 +556,15 @@ export default function CrewJobPage() {
             </Button>
             {showChat && <ChatButton inline jobId={job.id} otherPartyName={customerName} />}
           </div>
-          {submitHint && <p className="mt-1.5 truncate text-center text-xs text-ink-3">{submitHint}</p>}
+          {submitHints.length > 0 && (
+            <div className="mt-1.5 space-y-0.5">
+              {submitHints.map((h) => (
+                <p key={h} title={h} className="truncate text-center text-xs text-ink-3">
+                  {h}
+                </p>
+              ))}
+            </div>
+          )}
         </BottomBar>
       )}
 

@@ -79,7 +79,8 @@ export default function OwnerOverview() {
         <p className="text-xs font-bold uppercase tracking-wider text-brand">BrightClean · Owner</p>
         <h1 className="text-[26px] font-black leading-tight tracking-tight">Business overview</h1>
         <p className="text-sm text-ink-3">
-          {totalJobs} jobs{hubs ? ` · ${hubs.filter((h) => h.active).length} active hub${hubs.filter((h) => h.active).length === 1 ? "" : "s"}` : ""} · live
+          {/* The figures refresh by themselves (realtime). It used to say "live", which on the demo read as "the live site". */}
+          {totalJobs.toLocaleString("en-US")} job{totalJobs === 1 ? "" : "s"}{hubs ? ` · ${hubs.filter((h) => h.active).length} active hub${hubs.filter((h) => h.active).length === 1 ? "" : "s"}` : ""} · updates automatically
         </p>
       </div>
       <ErrorNote>{error}</ErrorNote>

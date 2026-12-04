@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
+import { usePagedRpc } from "@/components/usePagedRpc";
 import { errMsg } from "@/lib/format";
 import { num, type Job, type JobPhoto, type JobRoom, type JobStatus, type SubscriptionPlan } from "@/lib/types";
 
@@ -115,30 +116,54 @@ export function jobThumb(job: JobWithRooms): string | null {
   );
 }
 
-/** All of the signed-in customer's jobs (newest first) with rooms, kept live. */
-export function useMyJobs(uid: string | undefined) {
-  const [jobs, setJobs] = useState<JobWithRooms[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** A row of `customer_jobs_page` (0.8.1): the job without its `quote`, with its rooms. */
+function pagedCustomerJob(r: Record<string, unknown>): JobWithRooms & { sort_at: string | null } {
+  const j = normalizeJob({ quote: null, ...r } as unknown as JobWithRooms);
+  return { ...j, job_rooms: sortRooms(j.job_rooms), sort_at: typeof r.sort_at === "string" ? r.sort_at : j.scheduled_window };
+}
 
-  const load = useCallback(async () => {
-    if (!uid) return;
+/**
+ * The signed-in customer's cleans with their rooms, kept live.
+ *
+ * On a 0.8.1 database: every clean that isn't finished, plus (scope "all") the finished ones 30 at a
+ * time, newest scheduled first, with `loadMorePast`. `scope: "current"` skips the finished ones (Home
+ * only looks at what is still ahead). On an older database: everything at once, as before.
+ */
+export function useMyJobs(uid: string | undefined, scope: "all" | "current" = "all") {
+  const key = uid ?? "";
+  const current = usePagedRpc("customer_jobs_page", { p_group: "current" }, pagedCustomerJob, { key, limit: 100, enabled: !!uid });
+  const past = usePagedRpc("customer_jobs_page", { p_group: "past" }, pagedCustomerJob, { key, limit: 30, enabled: !!uid && scope === "all" });
+  const legacy = current.state === "missing" || past.state === "missing";
+
+  const [all, setAll] = useState<JobWithRooms[] | null>(null);
+  const [legacyError, setLegacyError] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    if (!uid || !legacy) return;
     const { data, error } = await supabase()
       .from("jobs")
       .select("*, job_rooms(*)")
       .eq("customer_id", uid)
       .order("created_at", { ascending: false });
     if (error) {
-      setError(errMsg(error));
-      setJobs((prev) => prev ?? []);
+      setLegacyError(errMsg(error));
+      setAll((prev) => prev ?? []);
       return;
     }
-    setError(null);
-    setJobs(((data ?? []) as JobWithRooms[]).map((j) => ({ ...normalizeJob(j), job_rooms: sortRooms(j.job_rooms) })));
-  }, [uid]);
+    setLegacyError(null);
+    setAll(((data ?? []) as JobWithRooms[]).map((j) => ({ ...normalizeJob(j), job_rooms: sortRooms(j.job_rooms) })));
+  }, [uid, legacy]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    void loadAll();
+  }, [loadAll]);
+
+  const refreshCurrent = current.refresh;
+  const refreshPast = past.refresh;
+  const load = useCallback(async () => {
+    if (legacy) return loadAll();
+    await Promise.all([refreshCurrent(), scope === "all" ? refreshPast() : null]);
+  }, [legacy, loadAll, refreshCurrent, refreshPast, scope]);
   const reloadSoon = useDebouncedCallback(load, 250);
 
   // job_rooms can't be filtered by customer; RLS limits events to rooms this user can see.
@@ -148,7 +173,18 @@ export function useMyJobs(uid: string | undefined) {
     [uid, reloadSoon],
   );
 
-  return { jobs, error, reload: load };
+  const waiting = current.state === "loading" || (scope === "all" && past.state === "loading");
+  const jobs: JobWithRooms[] | null = legacy ? all : waiting ? null : [...current.rows, ...(scope === "all" ? past.rows : [])];
+  return {
+    jobs,
+    error: legacy ? legacyError : (current.error ?? past.error),
+    reload: load,
+    /** True when the finished cleans come in pages (then they are already in list order). */
+    paged: !legacy,
+    pastHasMore: !legacy && scope === "all" && past.hasMore,
+    loadingMorePast: past.loadingMore,
+    loadMorePast: past.loadMore,
+  };
 }
 
 /** Subscription plans (Essential / Plus / Premium), numerics normalized. */

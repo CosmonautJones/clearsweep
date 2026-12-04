@@ -41,7 +41,7 @@ function greeting() {
 
 export default function CustomerHome() {
   const { profile, session, refreshProfile } = useAuth();
-  const { jobs, error } = useMyJobs(session?.user.id);
+  const { jobs, error } = useMyJobs(session?.user.id, "current");
   const { plans } = useSubscriptionPlans();
 
   const baselineId = profile?.baseline_job_id ?? null;
