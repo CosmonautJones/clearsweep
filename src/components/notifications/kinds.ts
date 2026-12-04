@@ -9,6 +9,10 @@ import {
   CircleCheck,
   CircleX,
   ClipboardCheck,
+  Car,
+  HandCoins,
+  Star,
+  StarHalf,
   CreditCard,
   ReceiptText,
   RotateCcw,
@@ -56,6 +60,11 @@ const KINDS: Record<string, { icon: Icon; tone: KindTone }> = {
   refund_issued: { icon: RotateCcw, tone: "good" },
   card_needed: { icon: CreditCard, tone: "warn" },
   payment_alert: { icon: ShieldAlert, tone: "bad" },
+  // 0.8
+  tip_received: { icon: HandCoins, tone: "good" },
+  rating_received: { icon: Star, tone: "good" },
+  low_rating: { icon: StarHalf, tone: "warn" },
+  on_the_way: { icon: Car, tone: "brand" },
 };
 
 /** Headline to show when a notification row arrives without its own title. */

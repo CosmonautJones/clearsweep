@@ -166,7 +166,7 @@ describe("POST /api/notify/dispatch", () => {
     const res = await post();
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toContain("no-store");
-    expect(await res.json()).toEqual({ processed: 1, pushed: 1, emailed: 1, failed: 0 });
+    expect(await res.json()).toEqual({ processed: 1, pushed: 1, emailed: 1, texted: 0, failed: 0 });
 
     expect(sendNotification).toHaveBeenCalledTimes(2);
     const [target, payload, options] = sendNotification.mock.calls[0];
@@ -213,7 +213,7 @@ describe("POST /api/notify/dispatch", () => {
       notification("n3", "u-cust", { channels: ["inapp", "push"], created_at: ago(3) }),
       notification("n4", "u-cust", { channels: ["inapp"], created_at: ago(2) }),
     ];
-    expect(await (await post()).json()).toEqual({ processed: 4, pushed: 2, emailed: 1, failed: 0 });
+    expect(await (await post()).json()).toEqual({ processed: 4, pushed: 2, emailed: 1, texted: 0, failed: 0 });
     expect(sendNotification.mock.calls.map((c) => JSON.parse(c[1]).tag).sort()).toEqual(["n2", "n3"]);
     expect(fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).to[0])).toEqual(["a@example.com"]);
     // In-app-only rows are still marked so they aren't picked up again.
@@ -228,7 +228,7 @@ describe("POST /api/notify/dispatch", () => {
     vi.stubEnv("RESEND_API_KEY", "");
     db.notifications = [notification("n1", "u-cust")];
     db.push_subscriptions = [sub("s1", "u-cust")];
-    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 0, failed: 0 });
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 0, texted: 0, failed: 0 });
     expect(sendNotification).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(getUserById).not.toHaveBeenCalled();
@@ -238,7 +238,7 @@ describe("POST /api/notify/dispatch", () => {
   it("never emails a @clearsweep.demo address, but still pushes", async () => {
     db.notifications = [notification("n1", "u-demo")];
     db.push_subscriptions = [sub("s1", "u-demo")];
-    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 1, emailed: 0, failed: 0 });
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 1, emailed: 0, texted: 0, failed: 0 });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(row("n1").delivered_at).toBe(NOW.toISOString());
     expect(row("n1").delivery_error).toBeNull();
@@ -252,7 +252,7 @@ describe("POST /api/notify/dispatch", () => {
       if (s.endpoint.includes("missing")) throw Object.assign(new Error("Received unexpected response code"), { statusCode: 404, endpoint: s.endpoint });
       return { statusCode: 201 };
     });
-    expect(await (await post()).json()).toEqual({ processed: 2, pushed: 2, emailed: 0, failed: 0 });
+    expect(await (await post()).json()).toEqual({ processed: 2, pushed: 2, emailed: 0, texted: 0, failed: 0 });
     expect(db.push_subscriptions.map((s) => s.id).sort()).toEqual(["live", "other"]);
     expect(logged()).not.toContain("endpoint-token");
   });
@@ -261,7 +261,7 @@ describe("POST /api/notify/dispatch", () => {
     db.notifications = [notification("n1", "u-cust", { channels: ["inapp", "push"] })];
     db.push_subscriptions = [sub("gone", "u-cust")];
     sendNotification.mockRejectedValue(Object.assign(new Error("gone"), { statusCode: 410 }));
-    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 0, failed: 1 });
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 0, texted: 0, failed: 1 });
     expect(db.push_subscriptions).toEqual([]);
     expect(row("n1").delivered_at).toBe(NOW.toISOString());
     expect(row("n1").delivery_error).toBe("push: subscription expired");
@@ -290,7 +290,7 @@ describe("POST /api/notify/dispatch", () => {
     expect(res.status).toBe(200);
     // n1: push ok, email timed out → delivered. n2: both failed → retry. n3: push failed, email ok → delivered.
     // n4: profile gone → nothing to send, marked so it never comes back.
-    expect(await res.json()).toEqual({ processed: 4, pushed: 1, emailed: 1, failed: 1 });
+    expect(await res.json()).toEqual({ processed: 4, pushed: 1, emailed: 1, texted: 0, failed: 1 });
     expect(row("n1").delivered_at).toBe(NOW.toISOString());
     expect(row("n1").delivery_error).toBeNull();
     expect(row("n2").delivered_at).toBeNull();
@@ -303,7 +303,7 @@ describe("POST /api/notify/dispatch", () => {
   it("gives up on a notification that is still failing after two hours", async () => {
     db.notifications = [notification("old", "u-cust", { created_at: ago(121), delivery_error: "email: 500" }), notification("new", "u-cust", { created_at: ago(119) })];
     fetchMock.mockImplementation(async () => new Response("nope", { status: 500 }));
-    expect(await (await post()).json()).toEqual({ processed: 2, pushed: 0, emailed: 0, failed: 2 });
+    expect(await (await post()).json()).toEqual({ processed: 2, pushed: 0, emailed: 0, texted: 0, failed: 2 });
     expect(row("old").delivered_at).toBe(NOW.toISOString());
     expect(row("old").delivery_error).toBe("email: 500");
     expect(row("new").delivered_at).toBeNull();
@@ -313,7 +313,7 @@ describe("POST /api/notify/dispatch", () => {
   it("treats a failed recipient lookup as a retryable email failure", async () => {
     db.notifications = [notification("n1", "u-cust", { channels: ["inapp", "email"] })];
     getUserById.mockResolvedValue({ data: { user: null }, error: { message: "upstream" } });
-    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 0, failed: 1 });
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 0, texted: 0, failed: 1 });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(row("n1").delivered_at).toBeNull();
     expect(row("n1").delivery_error).toBe("email: lookup failed");
@@ -321,7 +321,7 @@ describe("POST /api/notify/dispatch", () => {
 
   it("looks each recipient's address up once per run", async () => {
     db.notifications = [notification("n1", "u-cust"), notification("n2", "u-cust"), notification("n3", "u-cust")];
-    expect(await (await post()).json()).toEqual({ processed: 3, pushed: 0, emailed: 3, failed: 0 });
+    expect(await (await post()).json()).toEqual({ processed: 3, pushed: 0, emailed: 3, texted: 0, failed: 0 });
     expect(getUserById).toHaveBeenCalledTimes(1);
   });
 
@@ -332,7 +332,7 @@ describe("POST /api/notify/dispatch", () => {
     ];
     const res = await post();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ processed: 0, pushed: 0, emailed: 0, failed: 0 });
+    expect(await res.json()).toEqual({ processed: 0, pushed: 0, emailed: 0, texted: 0, failed: 0 });
     expect(sendNotification).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(row("stale").delivered_at).toBeNull();
@@ -349,7 +349,7 @@ describe("POST /api/notify/dispatch", () => {
       running--;
       return { statusCode: 201 };
     });
-    expect(await (await post()).json()).toEqual({ processed: 50, pushed: 50, emailed: 0, failed: 0 });
+    expect(await (await post()).json()).toEqual({ processed: 50, pushed: 50, emailed: 0, texted: 0, failed: 0 });
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(5);
     expect(db.notifications.filter((n) => n.delivered_at).map((n) => n.id)).toEqual(db.notifications.slice(0, 50).map((n) => n.id));
@@ -390,7 +390,7 @@ describe("POST /api/notify/dispatch", () => {
       { ...sub("userinfo", "u-cust"), endpoint: "https://fcm.googleapis.com@evil.example/endpoint-token" },
       { ...sub("plain", "u-crew"), endpoint: "http://fcm.googleapis.com/fcm/send/endpoint-token" },
     ];
-    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 1, emailed: 0, failed: 0 });
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 1, emailed: 0, texted: 0, failed: 0 });
     expect(sendNotification).toHaveBeenCalledTimes(1);
     expect(sendNotification.mock.calls[0][0].endpoint).toBe("https://fcm.googleapis.com/fcm/send/ok-endpoint-token");
     // "plain" belongs to somebody with nothing waiting: only this batch's recipients are loaded.
@@ -406,7 +406,7 @@ describe("POST /api/notify/dispatch", () => {
     const res = post();
     await vi.waitFor(() => expect(sendNotification).toHaveBeenCalledTimes(3)); // all three in flight before any answers
     release.forEach((r) => r());
-    expect(await (await res).json()).toEqual({ processed: 1, pushed: 1, emailed: 0, failed: 0 });
+    expect(await (await res).json()).toEqual({ processed: 1, pushed: 1, emailed: 0, texted: 0, failed: 0 });
   });
 
   it("stops at the time budget: rows not reached stay unclaimed, a row in flight is released", async () => {
@@ -422,7 +422,7 @@ describe("POST /api/notify/dispatch", () => {
       vi.setSystemTime(new Date(Date.now() + 20_000));
       return { statusCode: 201 };
     });
-    expect(await runDispatch(client, config, NOW)).toEqual({ processed: sends, pushed: sends, emailed: 0, failed: 0 });
+    expect(await runDispatch(client, config, NOW)).toEqual({ processed: sends, pushed: sends, emailed: 0, texted: 0, failed: 0 });
     expect(sends).toBeGreaterThan(0);
     expect(sends).toBeLessThan(12);
     const delivered = db.notifications.filter((n) => n.delivered_at !== null);
@@ -433,7 +433,7 @@ describe("POST /api/notify/dispatch", () => {
     vi.setSystemTime(NOW);
     db.notifications = [notification("slow", "u-cust", { channels: ["inapp", "push"] }), notification("later", "u-cust", { channels: ["inapp", "push"] })];
     sendNotification.mockReset().mockImplementation(() => new Promise(() => {}));
-    expect(await runDispatch(client, config, NOW, { budgetMs: 40 })).toEqual({ processed: 2, pushed: 0, emailed: 0, failed: 2 });
+    expect(await runDispatch(client, config, NOW, { budgetMs: 40 })).toEqual({ processed: 2, pushed: 0, emailed: 0, texted: 0, failed: 2 });
     expect(sendNotification).toHaveBeenCalledTimes(2);
     for (const id of ["slow", "later"]) {
       expect(row(id).delivered_at).toBeNull();
@@ -444,7 +444,7 @@ describe("POST /api/notify/dispatch", () => {
   it("does not retry what the provider refused for good (4xx other than 408 / 429)", async () => {
     db.notifications = ["n400", "n401", "n403", "n422", "n408", "n429", "n500"].map((id) => notification(id, "u-cust", { channels: ["inapp", "email"], title: id }));
     fetchMock.mockImplementation(async (_url: string, init: { body: string }) => new Response("no", { status: Number(JSON.parse(init.body).subject.replace(/\D/g, "")) }));
-    expect(await (await post()).json()).toEqual({ processed: 7, pushed: 0, emailed: 0, failed: 7 });
+    expect(await (await post()).json()).toEqual({ processed: 7, pushed: 0, emailed: 0, texted: 0, failed: 7 });
     for (const id of ["n400", "n401", "n403", "n422"]) {
       expect(row(id).delivered_at, id).toBe(NOW.toISOString());
       expect(row(id).delivery_error, id).toBe(`email: ${id.slice(1)}`);
@@ -476,11 +476,100 @@ describe("POST /api/notify/dispatch", () => {
     db.fail.add("push_subscriptions:delete");
     const res = await post();
     const text = await res.text();
-    expect(JSON.parse(text)).toEqual({ processed: 3, pushed: 0, emailed: 0, failed: 3 });
+    expect(JSON.parse(text)).toEqual({ processed: 3, pushed: 0, emailed: 0, texted: 0, failed: 3 });
     const everything = text + logged() + JSON.stringify(db.notifications.map((n) => n.delivery_error));
     expect(vi.mocked(console.error).mock.calls.length).toBeGreaterThan(0);
     for (const s of [...ALL_SECRETS, "pat@example.com", "jordan@example.com", "boss@example.com", "endpoint-token", "googleapis", "evil.example", "Private body", "Title n", "p256-", "auth-s", "is invalid"])
       expect(everything).not.toContain(s);
     expect(row("n2").delivery_error).toBe("push: 403; email: 401");
+  });
+});
+
+describe("text messages (0.8)", () => {
+  const SID = "AC" + "0".repeat(31) + "1";
+  const TOKEN = "twilio-token-DUMMY-5";
+  const texts = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith("https://api.twilio.com/"));
+  const smsProfile = (over: Row = {}) => profile("u-cust", "customer", { sms_phone: "+17345550188", sms_consent_at: ago(60), sms_opted_out_at: null, ...over });
+  const onTheWay = (id: string) => notification(id, "u-cust", { kind: "on_the_way", title: "Your cleaner is on the way", body: "Remy is heading to you now.", channels: ["inapp", "push", "email", "sms"] });
+
+  beforeEach(() => {
+    vi.stubEnv("TWILIO_ACCOUNT_SID", SID);
+    vi.stubEnv("TWILIO_AUTH_TOKEN", TOKEN);
+    vi.stubEnv("TWILIO_FROM_NUMBER", "+17345550100");
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).startsWith("https://api.twilio.com/") ? Response.json({ sid: "SM1" }, { status: 201 }) : Response.json({ id: "email-id" }),
+    );
+  });
+
+  it("texts a customer who opted in, with the brand and the STOP line", async () => {
+    db.profiles = [smsProfile()];
+    db.notifications = [onTheWay("n1")];
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 1, texted: 1, failed: 0 });
+    const [[url, init]] = texts();
+    expect(url).toBe(`https://api.twilio.com/2010-04-01/Accounts/${SID}/Messages.json`);
+    const form = new URLSearchParams(String(init.body));
+    expect(form.get("To")).toBe("+17345550188");
+    expect(form.get("From")).toBe("+17345550100");
+    expect(form.get("Body")).toBe("ClearSweep: Your cleaner is on the way. Remy is heading to you now. Reply STOP to opt out.");
+    expect(logged()).not.toContain(TOKEN);
+  });
+
+  it("sends no text without opt-in, after STOP, for other kinds, or with no Twilio keys", async () => {
+    db.profiles = [smsProfile({ sms_consent_at: null })];
+    db.notifications = [onTheWay("n1")];
+    await post();
+    db.profiles = [smsProfile({ sms_opted_out_at: ago(5) })];
+    db.notifications = [onTheWay("n2")];
+    await post();
+    db.profiles = [smsProfile()];
+    db.notifications = [notification("n3", "u-cust")];
+    await post();
+    expect(texts()).toHaveLength(0);
+    vi.stubEnv("TWILIO_AUTH_TOKEN", "");
+    db.notifications = [onTheWay("n4")];
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 1, texted: 0, failed: 0 });
+    expect(texts()).toHaveLength(0);
+  });
+
+  it("records a STOP that Twilio reports, and does not retry it", async () => {
+    db.profiles = [smsProfile({ notify_email: false })];
+    db.notifications = [onTheWay("n1")];
+    fetchMock.mockImplementation(async () => Response.json({ code: 21610, message: "unsubscribed" }, { status: 400 }));
+    expect(await (await post()).json()).toEqual({ processed: 1, pushed: 0, emailed: 0, texted: 0, failed: 1 });
+    expect(db.profiles[0].sms_opted_out_at).toBeTruthy();
+    expect(row("n1").delivered_at).not.toBeNull();
+    expect(row("n1").delivery_error).toBe("sms: 400-21610");
+  });
+
+  it("does not retry a text whose answer never came (it may have been sent)", async () => {
+    db.profiles = [smsProfile({ notify_email: false })];
+    db.notifications = [onTheWay("n1")];
+    fetchMock.mockImplementation(async () => {
+      throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    });
+    await post();
+    expect(row("n1").delivered_at).not.toBeNull();
+    fetchMock.mockImplementation(async () => new Response("busy", { status: 503 }));
+    db.notifications = [onTheWay("n2")];
+    await post();
+    expect(row("n2").delivered_at).toBeNull();
+    expect(row("n2").delivery_error).toBe("sms: 503");
+  });
+
+  it("does not read the text columns when Twilio is not configured", async () => {
+    vi.stubEnv("TWILIO_ACCOUNT_SID", "");
+    const select = vi.fn();
+    createClient.mockImplementation(() => ({
+      from: (t: "notifications" | "profiles" | "push_subscriptions") => {
+        const q = from(t);
+        const original = q.select;
+        q.select = ((cols?: string) => (t === "profiles" && select(cols), original())) as typeof q.select;
+        return q;
+      },
+      auth: { admin: { getUserById } },
+    }));
+    db.notifications = [onTheWay("n1")];
+    await post();
+    expect(select).toHaveBeenCalledWith("id,role,notify_push,notify_email");
   });
 });

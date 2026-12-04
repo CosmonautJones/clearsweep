@@ -8,6 +8,7 @@ import {
   BadgeCheck,
   ArrowLeft,
   CalendarClock,
+  Car,
   CalendarDays,
   CircleCheckBig,
   Clock,
@@ -44,6 +45,8 @@ import { WalkThrough } from "@/components/customer/tracker/WalkThrough";
 import { ActionBarSpacer } from "@/components/customer/booking/ActionBar";
 import { CancelSheet, cancelOutcome } from "@/components/customer/tracker/CancelSheet";
 import { EntryNotesCard } from "@/components/customer/tracker/EntryNotesCard";
+import { ThankCleaner } from "@/components/customer/tracker/ThankCleaner";
+import { onTheWayLine } from "@/lib/thanks";
 
 const FLASH_MS = 3500;
 
@@ -275,6 +278,17 @@ export default function JobTrackerPage() {
 
       <StatusBar job={job} />
 
+      {onTheWayLine(job, crewName) && (
+        <Card className="flex items-center gap-3 p-4" role="status">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-dark">
+            <Car className="h-5 w-5" aria-hidden />
+          </span>
+          <p className="font-bold">{onTheWayLine(job, crewName)}</p>
+        </Card>
+      )}
+
+      {completed && <ThankCleaner job={job} crewName={crewName} onTipped={() => void loadJob()} />}
+
       <BalanceNotice job={job} />
 
       <ScopeAdjustmentPrompt job={job} />
@@ -487,12 +501,14 @@ export default function JobTrackerPage() {
 
 function CancelNote({ job }: { job: Job }) {
   const o = cancelOutcome(job);
-  if (o.deposit <= 0) return null;
+  if (o.deposit <= 0 && o.fee <= 0) return null;
   return (
     <p className="text-center text-xs text-ink-3">
       {o.refund
         ? `Free cancellation until ${o.freeHours} h before your clean.`
-        : `Within ${o.freeHours} h of the start: cancelling keeps the ${money(o.deposit)} deposit.`}
+        : o.extraFee > 0
+          ? `Within ${o.freeHours} h of the start: cancelling costs the ${money(o.fee)} late-cancellation fee.`
+          : `Within ${o.freeHours} h of the start: cancelling keeps the ${money(o.deposit)} deposit.`}
     </p>
   );
 }

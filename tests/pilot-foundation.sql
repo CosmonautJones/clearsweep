@@ -501,7 +501,10 @@ declare
     'crew_can_view_payments', 'owner_mark_paid_offline', 'owner_resolve_unknown_payment', 'owner_retry_payment',
     'owner_payment_notes', 'owner_write_off_payment',
     -- 20261203000020 (polish)
-    'job_cleaner_badges', 'owner_set_crew_vetting', 'owner_set_require_vetting'];
+    'job_cleaner_badges', 'owner_set_crew_vetting', 'owner_set_require_vetting',
+    -- 20261204000022 (0.8.0: tips, ratings, texts, late fees)
+    'crew_on_the_way', 'crew_rating_summary', 'owner_retry_cancel_fee', 'owner_waive_cancel_fee', 'rate_job',
+    'set_sms_alerts', 'tip_job'];
   got text[]; hubs_before int; q jsonb;
 begin
   -- Signed-out visitors: exactly one function.

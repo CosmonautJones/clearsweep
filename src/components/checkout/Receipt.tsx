@@ -22,6 +22,8 @@ const KIND_LABEL: Record<Payment["kind"], string> = {
   adjustment: "Scope adjustment",
   authorization: "Authorized (legacy)",
   capture: "Charged (legacy)",
+  tip: "Tip for your cleaner",
+  cancel_fee: "Late-cancellation fee",
 };
 const KIND_STYLE: Record<Payment["kind"], string> = {
   deposit: "bg-sky-100 text-sky-800",
@@ -31,6 +33,8 @@ const KIND_STYLE: Record<Payment["kind"], string> = {
   adjustment: "bg-orange-100 text-orange-800",
   authorization: "bg-zinc-100 text-zinc-600",
   capture: "bg-zinc-100 text-zinc-600",
+  tip: "bg-emerald-100 text-emerald-800",
+  cancel_fee: "bg-amber-100 text-amber-800",
 };
 const TONE: Record<ReceiptTone, string> = {
   good: "text-emerald-700",
@@ -42,6 +46,7 @@ const TONE: Record<ReceiptTone, string> = {
 function kindLabel(p: Payment): string {
   if (isPaidOffline(p)) return "Balance paid offline";
   // Amounts too small to charge, and cancellation fees that were never taken: the database names them.
+  if (isNotMoney(p) && p.kind === "cancel_fee") return `Late-cancellation fee · ${/^waived/i.test(p.method_label ?? "") ? "waived" : "not collected"}`;
   if (isNotMoney(p) && p.method_label) return p.method_label;
   // A refund that hasn't landed yet isn't "refunded".
   if (p.kind === "refund" && statusOf(p) !== "refunded" && statusOf(p) !== "succeeded") return "Deposit refund";

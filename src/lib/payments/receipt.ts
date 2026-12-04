@@ -78,6 +78,7 @@ export function buildReceipt<P extends Pick<Payment, "kind" | "amount" | "status
   const hasBalance = balanceRows.some(moved);
   const refunded = items.some((p) => p.kind === "refund" && moved(p));
   const kept = items.some((p) => p.kind === "forfeit");
+  const feeTaken = items.some((p) => p.kind === "cancel_fee" && moved(p));
   const balanceChecking = !hasBalance && balanceRows.some(isChecking);
   const balanceFailed = !hasBalance && !balanceChecking && balanceRows.some((p) => statusOf(p) === "failed");
   const balancePending = !hasBalance && !balanceFailed && !balanceChecking && balanceRows.some((p) => statusOf(p) === "pending");
@@ -88,6 +89,8 @@ export function buildReceipt<P extends Pick<Payment, "kind" | "amount" | "status
     ? "Total paid"
     : refunded
       ? "Total paid (after refund)"
+      : feeTaken
+        ? "Total paid (late-cancellation fee)"
       : kept
         ? "Total paid (deposit kept)"
         : balanceChecking
@@ -302,3 +305,35 @@ export function notesByPayment(raw: unknown): Record<string, string> {
   }
   return out;
 }
+
+/** A late-cancellation fee the owner may need to act on (0.8, `owner_overview().cancel_fees`). */
+export interface CancelFeeItem {
+  jobId: string;
+  customerId: string | null;
+  amount: number;
+  /** due: charging now; failed: the card was declined; checking: may have gone through; not_collected: no card agreed to it. */
+  status: "due" | "failed" | "checking" | "not_collected";
+  lastError: string | null;
+  cancelledAt: string | null;
+  reason: string | null;
+}
+
+const FEE_STATUSES = ["due", "failed", "checking", "not_collected"] as const;
+
+export function cancelFeesFromOverview(raw: unknown): CancelFeeItem[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Record<string, unknown>[])
+    .filter((r) => r && typeof r.job_id === "string" && (FEE_STATUSES as readonly unknown[]).includes(r.status))
+    .map((r) => ({
+      jobId: r.job_id as string,
+      customerId: typeof r.customer_id === "string" ? r.customer_id : null,
+      amount: cents(Number(r.amount) || 0),
+      status: r.status as CancelFeeItem["status"],
+      lastError: typeof r.last_error === "string" && r.last_error.trim() ? r.last_error.trim() : null,
+      cancelledAt: typeof r.cancelled_at === "string" ? r.cancelled_at : null,
+      reason: typeof r.cancel_reason === "string" && r.cancel_reason.trim() ? r.cancel_reason.trim() : null,
+    }));
+}
+
+/** What the owner can do with a fee: retry a declined one; waive any but one that may already have been charged. */
+export const feeActions = (f: Pick<CancelFeeItem, "status">) => ({ retry: f.status === "failed", waive: f.status !== "checking" });

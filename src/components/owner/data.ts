@@ -6,7 +6,8 @@ import { useRealtime } from "@/lib/realtime";
 import { errMsg } from "@/lib/format";
 import { milesBetween } from "@/lib/geo";
 import { isMissingColumn } from "@/lib/payments/mode";
-import { detachedFromOverview, forfeitsFromOverview, unpaidFromJobs, unpaidFromOverview, type DetachedItem, type ForfeitItem, type UnpaidItem } from "@/lib/payments/receipt";
+import { cancelFeesFromOverview, detachedFromOverview, forfeitsFromOverview, unpaidFromJobs, unpaidFromOverview, type CancelFeeItem, type DetachedItem, type ForfeitItem, type UnpaidItem } from "@/lib/payments/receipt";
+import { ratingsFromOverview, type RatingsOverview } from "@/lib/thanks";
 import { num } from "@/lib/types";
 import type { Condition, Flooring, Hub, Job, JobStatus, Profile, RateCard, SubscriptionPlan } from "@/lib/types";
 
@@ -43,6 +44,9 @@ export function normalizeRateCard(r: Record<string, unknown>): RateCard {
     ...(r.max_service_miles == null ? {} : { max_service_miles: num(r.max_service_miles) }),
     // Only on databases with the booking horizon (0.7); same rule.
     ...(r.max_days_ahead == null ? {} : { max_days_ahead: num(r.max_days_ahead) }),
+    // 0.8 (migration 22); same rule.
+    ...(r.late_cancel_fee == null ? {} : { late_cancel_fee: num(r.late_cancel_fee) }),
+    ...("review_link" in r ? { review_link: typeof r.review_link === "string" && r.review_link.trim() ? r.review_link.trim() : null } : {}),
     updated_by: typeof r.updated_by === "string" ? r.updated_by : null,
   };
 }
@@ -150,6 +154,12 @@ export interface Overview {
   detached: DetachedItem[];
   /** Cancellation fees that could not be collected (last 60 days). Information only. */
   forfeits: ForfeitItem[];
+  /** Late-cancellation fees to retry or waive (0.8); empty before migration 22. */
+  cancelFees: CancelFeeItem[];
+  /** Tips received in the last 30 days (0.8); null before migration 22. */
+  tips30d: number | null;
+  /** Ratings of the last 90 days and the low ones of the last 30 (0.8); null before migration 22. */
+  ratings: RatingsOverview | null;
 }
 
 function normalizeOverview(r: Record<string, unknown>): Overview {
@@ -168,6 +178,9 @@ function normalizeOverview(r: Record<string, unknown>): Overview {
     unpaid: unpaidFromOverview(r.unpaid),
     detached: detachedFromOverview(r.unpaid_detached),
     forfeits: forfeitsFromOverview(r.uncollected_forfeits),
+    cancelFees: cancelFeesFromOverview(r.cancel_fees),
+    tips30d: r.tips_30d == null ? null : num(r.tips_30d),
+    ratings: ratingsFromOverview(r.ratings),
     demand: (((r.demand as unknown[]) ?? []) as Record<string, unknown>[])
       .map((d) => ({
         lat: num(d.lat),

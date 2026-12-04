@@ -12,6 +12,7 @@ import { ChatButton } from "@/components/chat/ChatDrawer";
 import { ScopeAdjustmentButton } from "@/components/scope/Scope";
 import { ActiveJobHeader } from "@/components/crew/ActiveJobHeader";
 import { EntryNotes } from "@/components/crew/EntryNotes";
+import { OnMyWay } from "@/components/crew/OnMyWay";
 import { RoomTaskCard, type RoomPatch } from "@/components/crew/RoomTaskCard";
 import { CompletedPayout, PendingReviewCard, SubmitSheet, type PayoutData } from "@/components/crew/PayoutSummary";
 import { BottomBar, BottomBarSpacer, Toast } from "@/components/crew/CrewUI";
@@ -327,6 +328,7 @@ export default function CrewJobPage() {
       {/* ACCEPTED: pre-start scope check */}
       {stage === "accepted" && (
         <>
+          <OnMyWay job={job} customerName={customerName} onSent={() => void load()} />
           <SectionTitle>Pre-start scope check</SectionTitle>
           <Card className="p-4">
             <div className="flex gap-3">

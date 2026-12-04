@@ -72,3 +72,9 @@ export function errMsg(e: unknown): string {
   if (typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
   return "Something went wrong";
 }
+
+/** "(734) 555-0123" from "+17345550123"; anything else as it is. */
+export const formatUsPhone = (e164: string | null | undefined) => {
+  const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(e164 ?? "");
+  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : (e164 ?? "");
+};

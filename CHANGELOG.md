@@ -8,6 +8,42 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.8.0 — 2026-12-04
+
+**Needs database migration `20261204000022_v08_tips_ratings_texts_fees.sql`.** Deploy this version
+first, then apply the migration: the late-cancellation fee is only ever charged on a card agreed to
+after the migration was applied, and the card agreement wording that mentions the fee ships in this
+version. Every screen works before the migration too; the new parts simply stay hidden.
+
+- **Tips.** After approving a clean, the customer can tip the cleaner (15 / 20 / 25% or their own
+  amount, $1 up to the clean's price with a $100 floor and a $500 cap) for 14 days. It is charged to
+  the card on file and all of it goes to the cleaner. Cleaners see tips in Earnings; the owner sees
+  the last 30 days on the overview. Tips are not counted as business revenue.
+- **Ratings.** Customers rate an approved clean 1 to 5 stars for 30 days, with an optional comment,
+  and can change it for 14 days. The cleaner sees their stars (never the comments). The owner sees
+  the 90-day average and every rating of 3 stars or fewer with its comment, and gets an alert for a
+  low one. If the owner saves a Google review link (Pricing), every customer who rates is offered
+  it, whatever the score, because Google doesn't allow asking only happy customers.
+- **Text messages.** Opt-in texts for the day-before visit reminder and for "your cleaner is on the
+  way". Sent through Twilio, and only once the Twilio keys are set; until then nothing is texted and
+  the opt-in stays hidden (`NEXT_PUBLIC_SMS_ENABLED`). Consent is recorded with its time, every text
+  ends with "Reply STOP to opt out", and a STOP reply turns texts off in the app. A text is never
+  sent twice: a timed-out send is not retried.
+- **"I'm on my way."** On an accepted clean, from 3 hours before the arrival window to 3 hours after
+  it starts, the cleaner can tap "I'm on my way" with an optional arrival estimate. The customer
+  sees it on the clean's page and gets an alert (and a text, if on).
+- **Late-cancellation fee.** A new rate card setting (default $40, Pricing → Policies). Cancelling
+  inside the free-cancellation window, or a customer no-show, costs the deposit or the fee,
+  whichever is more: a paid deposit counts toward the fee and only the difference is charged. Never
+  more than the clean's price. The fee is shown in the booking terms and the cancel sheet, and the
+  card agreement now mentions it. It applies only to cleans booked after the migration, and is
+  charged only on a card agreed to after it; otherwise it is recorded as "Not collected". The owner
+  can retry a declined fee or waive one from the overview. A cleaner's no-show never charges one.
+- Receipts label tips and fees, and show a waived or uncollected fee as such.
+
+Not changed, on purpose: a late cancellation still returns any plan credit used, as before. That is
+an owner decision, not part of this release.
+
 ## 0.7.4 — 2026-12-03
 
 No database change. Map improvements, Uber-style.

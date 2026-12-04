@@ -6,6 +6,7 @@ import { emailLink, renderEmail } from "./email";
 import { isAllowedPushEndpoint } from "./endpoints";
 import { notificationPath } from "./paths";
 import { PROVIDER_TIMEOUT_MS, sendEmail } from "./resend";
+import { sendSms, smsText, type SmsConfig } from "./sms";
 import { decideDelivery, isPermanentStatus, summarize, type ChannelResult, type DispatchSummary, type Outcome } from "./summary";
 
 export const BATCH_SIZE = 50;
@@ -24,6 +25,8 @@ export interface DispatchConfig {
   appUrl: string;
   vapid: { publicKey: string; privateKey: string; subject: string } | null;
   email: { apiKey: string; from: string } | null;
+  /** Twilio (0.8). Absent or null: no texts are sent. */
+  sms?: SmsConfig | null;
 }
 
 /** Thrown when the batch itself can't be loaded; `step` is safe to log. */
@@ -39,6 +42,9 @@ interface ProfileRow {
   role: Role;
   notify_push: boolean | null;
   notify_email: boolean | null;
+  sms_phone?: string | null;
+  sms_consent_at?: string | null;
+  sms_opted_out_at?: string | null;
 }
 interface SubscriptionRow {
   id: string;
@@ -119,12 +125,14 @@ export async function runDispatch(
   const userIds = [...new Set(rows.map((r) => r.user_id))];
   const { data: profileData, error: profileError } = await db
     .from("profiles")
-    .select("id,role,notify_push,notify_email")
+    // The text-message columns (migration 22) are only read when texts are configured, so this
+    // code keeps working against a database that does not have them yet.
+    .select(config.sms ? "id,role,notify_push,notify_email,sms_phone,sms_consent_at,sms_opted_out_at" : "id,role,notify_push,notify_email")
     .in("id", userIds);
   if (profileError) throw new DispatchError("load profiles");
-  const profiles = new Map((profileData as ProfileRow[] | null ?? []).map((p) => [p.id, p]));
+  const profiles = new Map(((profileData as unknown as ProfileRow[] | null) ?? []).map((p) => [p.id, p]));
 
-  const channelConfig = { push: !!config.vapid, email: !!config.email };
+  const channelConfig = { push: !!config.vapid, email: !!config.email, sms: !!config.sms };
   const subscriptions = new Map<string, SubscriptionRow[]>();
   if (config.vapid) {
     const { data: subData, error: subError } = await db
@@ -230,6 +238,24 @@ export async function runDispatch(
     return isPermanentStatus(/^\d{3}$/.test(result.reason) ? Number(result.reason) : null) ? "rejected" : "failed";
   };
 
+  const smsTo = async (row: NotificationRow, reasons: string[]): Promise<ChannelResult> => {
+    const sms = config.sms;
+    const phone = profiles.get(row.user_id)?.sms_phone;
+    if (!sms || !phone) return "skipped";
+    const result = await sendSms(sms, phone, smsText(row.title, row.body));
+    if (result.ok) return "sent";
+    reasons.push(`sms: ${result.reason}`);
+    log(`sms failed (${result.reason})`);
+    if (result.unsubscribed) {
+      // They replied STOP to the number: record it so nothing is texted to them again.
+      const { error } = await db.from("profiles").update({ sms_opted_out_at: new Date().toISOString() }).eq("id", row.user_id);
+      if (error) log("could not record a text opt-out");
+      const p = profiles.get(row.user_id);
+      if (p) p.sms_opted_out_at = new Date().toISOString();
+    }
+    return result.retryable ? "failed" : "rejected";
+  };
+
   const deliver = async (row: NotificationRow): Promise<Outcome | null> => {
     if (outOfTime()) return null; // not claimed: the next run takes it
     const claimedAt = new Date().toISOString();
@@ -250,7 +276,15 @@ export async function runDispatch(
     const role = profile?.role ?? "customer";
     // Written by the sends as they finish; copied when the row is settled, so a send that
     // answers after the time is up cannot change what was recorded.
-    const live = { push: "skipped" as ChannelResult, email: "skipped" as ChannelResult, reasons: [] as string[], pushDone: !want.push, emailDone: !want.email };
+    const live = {
+      push: "skipped" as ChannelResult,
+      email: "skipped" as ChannelResult,
+      sms: "skipped" as ChannelResult,
+      reasons: [] as string[],
+      pushDone: !want.push,
+      emailDone: !want.email,
+      smsDone: !want.sms,
+    };
     const sends = (async () => {
       if (want.push) {
         live.push = await pushTo(row, role, live.reasons);
@@ -260,13 +294,17 @@ export async function runDispatch(
         live.email = await emailTo(row, role, live.reasons);
         live.emailDone = true;
       }
+      if (want.sms && !outOfTime()) {
+        live.sms = await smsTo(row, live.reasons);
+        live.smsDone = true;
+      }
     })().then(
       () => "done" as const,
       () => "error" as const,
     );
     const end = await within<"done" | "error" | "time">(sends, deadline - Date.now(), "time");
-    const outcome: Outcome = { push: live.push, email: live.email, reasons: [...live.reasons] };
-    if (end !== "done" || !live.pushDone || !live.emailDone) {
+    const outcome: Outcome = { push: live.push, email: live.email, ...(want.sms ? { sms: live.sms } : {}), reasons: [...live.reasons] };
+    if (end !== "done" || !live.pushDone || !live.emailDone || !live.smsDone) {
       // Out of time, or something unexpected: a channel that was wanted and did not finish counts
       // as failed, so the row is released for the next run unless something already got through.
       const why = end === "error" ? "internal error" : "out of time";
@@ -277,6 +315,11 @@ export async function runDispatch(
       if (!live.emailDone) {
         outcome.email = "failed";
         outcome.reasons!.push(`email: ${why}`);
+      }
+      if (!live.smsDone) {
+        // Not retried: a text that was in flight may have been delivered.
+        outcome.sms = "rejected";
+        outcome.reasons!.push(`sms: ${why}`);
       }
       log(end === "error" ? "a notification could not be processed" : "ran out of time while sending a notification");
     }

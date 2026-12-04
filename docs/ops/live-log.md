@@ -21,6 +21,22 @@ No secrets go in this file. Name an environment variable, never its value.
 | Preview deployments | Point at the demo Supabase project (Preview-only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_MODE`). The live values are Production-only |
 | Leaked-password protection | Off. Supabase offers it on the Pro plan and above; the project is on Free |
 
+### Waiting for the owner's go-ahead: 0.8.0 (not applied)
+
+Draft PR for 0.8.0 (tips, ratings, texts, late-cancellation fees) is open and **nothing from it is
+on live yet**. When it is approved, in this order:
+
+1. Merge the PR and check the production deploy shows 0.8.0.
+2. Check migration 21 is on live, then apply `20261204000022_v08_tips_ratings_texts_fees.sql`.
+   The fee only counts card agreements made after this step, so the new wording must already be live.
+3. Check grants: `tip_job`, `rate_job`, `crew_rating_summary`, `set_sms_alerts`, `crew_on_the_way`,
+   `owner_waive_cancel_fee` and `owner_retry_cancel_fee` are callable by `authenticated` only, never `anon`.
+4. Optional: set the Google review link and the fee under Pricing (the fee defaults to $40).
+5. Texts stay off until a Twilio account is set up and registered for A2P 10DLC, its keys are set
+   (see `supabase/README.md`, Notifications delivery) and `NEXT_PUBLIC_SMS_ENABLED=true` is added.
+
+Log each step here with the time once it is done.
+
 ### Things to know
 
 - **Migrations on live are not tracked by the Supabase CLI.** Migrations 1–19 were applied as raw
@@ -32,7 +48,26 @@ No secrets go in this file. Name an environment variable, never its value.
 - **Payment alerts go to owner accounts only.** Push alerts are per account and per device: an owner
   turns them on from the account menu on each phone.
 
+- **The demo database is separate and runs ahead of live on purpose.** Preview deployments and the
+  public demo use the demo Supabase project (simulated payments, demo accounts). A new migration is
+  applied there first and tested before it goes to live. As of 2026-12-04 the demo has migrations
+  1–22; live has 1–21. On the demo, migration 19 was applied without being recorded by the migration
+  tool; its functions were checked against the repo file before 20 was applied.
+
 ## Log
+
+### 2026-12-03, evening (Detroit time) — demo database only, live not touched
+
+- **9:00 PM** — Applied migrations 20 and 21 to the demo database (it had stopped at 19, so the
+  public demo was missing the 0.7.x database changes), then 22 (0.8.0). Before that, ran 20 → 22 on
+  a local copy of the demo at 19. Checked: the new tables and functions exist, the fee setting is
+  $40, and the security check shows nothing new open to signed-out visitors.
+- **9:07 PM** — Tested 0.8.0 on the demo as each role, in a transaction that was rolled back so no
+  demo data changed: a $20 tip (paid, cleaner alerted, a second tip refused), a 2-star rating with a
+  comment (cleaner alerted, owner alerted with the comment, shows in the owner's low ratings and the
+  cleaner's summary), text opt-in (a 10-digit number saved, a short one refused), "I'm on my way"
+  (customer alerted, text channel added, refused on a clean that isn't upcoming), a late cancel of a
+  no-deposit clean booked under the new terms ($40 fee charged), and the owner overview totals.
 
 ### 2026-12-03 (Detroit time)
 

@@ -8,19 +8,17 @@ import { Sheet } from "@/components/ui/Sheet";
 import { supabase } from "@/lib/supabase";
 import { errMsg, money } from "@/lib/format";
 import { num, type Job } from "@/lib/types";
+import { cancelOutcome } from "@/lib/fees";
+
+export { cancelOutcome };
 
 interface CancelResult {
   refunded: boolean;
   deposit: number;
   hours_before: number;
   cancel_free_hours: number;
-}
-
-/** Outcome of cancelling right now, using the rate-card hours stored on the job's quote. */
-export function cancelOutcome(job: Job, now = Date.now()) {
-  const freeHours = job.quote?.cancel_free_hours != null ? num(job.quote.cancel_free_hours) : 48;
-  const hoursBefore = (new Date(job.scheduled_window).getTime() - now) / 3_600_000;
-  return { freeHours, hoursBefore, refund: hoursBefore >= freeHours, deposit: job.deposit_amount };
+  /** 0.8: what was charged on top of the kept deposit (0 when nothing, or on an older database). */
+  late_fee?: number;
 }
 
 function hoursText(h: number) {
@@ -61,7 +59,7 @@ export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; ope
     if (e || !data) return setError(errMsg(e ?? "Couldn't cancel"));
     onCancelled();
     const r = data as CancelResult;
-    setResult({ ...r, deposit: num(r.deposit), hours_before: num(r.hours_before), cancel_free_hours: num(r.cancel_free_hours) });
+    setResult({ ...r, deposit: num(r.deposit), hours_before: num(r.hours_before), cancel_free_hours: num(r.cancel_free_hours), late_fee: num(r.late_fee ?? 0) });
   };
 
   return (
@@ -82,11 +80,15 @@ export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; ope
             <Button
               variant="danger"
               size="lg"
-              className={clsx("min-w-0 flex-1 px-4 leading-tight", (refund || o.deposit <= 0) && "whitespace-nowrap")}
+              className={clsx("min-w-0 flex-1 px-4 leading-tight", (refund || (o.deposit <= 0 && o.extraFee <= 0)) && "whitespace-nowrap")}
               loading={busy}
               onClick={confirm}
             >
-              {refund || o.deposit <= 0 ? "Cancel clean" : `Cancel & forfeit ${money(o.deposit)}`}
+              {refund || (o.deposit <= 0 && o.extraFee <= 0)
+                ? "Cancel clean"
+                : o.extraFee > 0
+                  ? `Cancel & pay ${money(o.fee)} fee`
+                  : `Cancel & forfeit ${money(o.deposit)}`}
             </Button>
           </div>
         )
@@ -98,11 +100,15 @@ export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; ope
             <BadgeCheck className="h-9 w-9" />
           </span>
           <p className="text-lg font-extrabold">
-            {result.deposit <= 0
-              ? "Nothing was charged"
-              : result.refunded
-                ? `${money(result.deposit)} deposit refunded`
-                : `${money(result.deposit)} deposit kept`}
+            {result.refunded && result.deposit > 0
+              ? `${money(result.deposit)} deposit refunded`
+              : (result.late_fee ?? 0) > 0
+                ? result.deposit > 0
+                  ? `${money(result.deposit)} deposit kept + ${money(result.late_fee ?? 0)} fee`
+                  : `${money(result.late_fee ?? 0)} late-cancellation fee`
+                : result.deposit <= 0 || result.refunded
+                  ? "Nothing was charged"
+                  : `${money(result.deposit)} deposit kept`}
           </p>
           <p className="max-w-xs text-sm text-ink-3">
             Cancelled {hoursText(result.hours_before)} before the start ({result.cancel_free_hours} h free-cancellation
@@ -111,7 +117,15 @@ export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; ope
         </div>
       ) : (
         <div className="space-y-4">
-          {o.deposit <= 0 ? (
+          {!refund && o.extraFee > 0 ? (
+            <Outcome title={`A ${money(o.fee)} late-cancellation fee applies`}>
+              Your clean starts in {hoursText(Math.max(0, o.hoursBefore))}. Cancellations within {o.freeHours} h of the
+              start cost the fee you agreed to at booking, since the crew has already reserved the time.
+              {o.fee > o.extraFee
+                ? ` Your ${money(o.fee - o.extraFee)} deposit counts toward it; the other ${money(o.extraFee)} is charged to your card.`
+                : " It is charged to your card on file."}
+            </Outcome>
+          ) : o.deposit <= 0 ? (
             <Outcome good title="Nothing to refund">No deposit was paid for this clean.</Outcome>
           ) : refund ? (
             <Outcome good title={`Your ${money(o.deposit)} deposit is refunded`}>

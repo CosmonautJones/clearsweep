@@ -14,6 +14,8 @@ async function rpc<T = unknown>(name: string, args: Record<string, unknown>): Pr
 export const setOnline = (online: boolean) => rpc("set_online", { p_online: online });
 export const acceptJob = (jobId: string) => rpc("accept_job", { p_job_id: jobId });
 export const startJob = (jobId: string) => rpc("start_job", { p_job_id: jobId });
+/** 0.8: tells the customer the cleaner is on the way, with an arrival estimate in minutes (or none). */
+export const onTheWay = (jobId: string, etaMinutes: number | null) => rpc("crew_on_the_way", { p_job_id: jobId, p_eta_minutes: etaMinutes });
 
 export function updateRoom(roomId: string, args: { p_before_url?: string; p_after_url?: string; p_completed?: boolean }) {
   return rpc("crew_update_room", { p_room_id: roomId, ...args });

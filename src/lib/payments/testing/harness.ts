@@ -354,7 +354,7 @@ interface Session {
 }
 export interface Task {
   task_id: string;
-  kind: "balance" | "deposit_visit" | "refund";
+  kind: "balance" | "deposit_visit" | "refund" | "tip" | "cancel_fee";
   job_id: string | null;
   customer_id: string | null;
   amount_cents: number;

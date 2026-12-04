@@ -19,6 +19,8 @@ export function isPermanentStatus(status: number | null | undefined): boolean {
 export interface Outcome {
   push: ChannelResult;
   email: ChannelResult;
+  /** Texts (0.8). Absent = not attempted. */
+  sms?: ChannelResult;
   /** Short reasons for the failed channels, e.g. `push: 500`. Never contains secrets or addresses. */
   reasons?: string[];
 }
@@ -27,6 +29,7 @@ export interface DispatchSummary {
   processed: number;
   pushed: number;
   emailed: number;
+  texted: number;
   failed: number;
 }
 
@@ -37,7 +40,7 @@ const MAX_ERROR_LENGTH = 200;
 export const attempted = (r: ChannelResult) => r !== "skipped";
 /** True when at least one channel was attempted and none of them got through. */
 export function allFailed(o: Outcome): boolean {
-  const tried = [o.push, o.email].filter(attempted);
+  const tried = [o.push, o.email, o.sms ?? "skipped"].filter(attempted);
   return tried.length > 0 && !tried.includes("sent");
 }
 
@@ -65,7 +68,7 @@ export interface DeliveryDecision {
  */
 export function decideDelivery(outcome: Outcome, createdAt: string, now: Date): DeliveryDecision {
   if (!allFailed(outcome)) return { delivered: true, error: null };
-  const retryable = outcome.push === "failed" || outcome.email === "failed";
+  const retryable = outcome.push === "failed" || outcome.email === "failed" || outcome.sms === "failed";
   const created = new Date(createdAt).getTime();
   const tooOld = !Number.isFinite(created) || now.getTime() - created > ABANDON_AFTER_MS;
   return { delivered: !retryable || tooOld, error: shortError(outcome.reasons) };
@@ -76,6 +79,7 @@ export function summarize(outcomes: Outcome[]): DispatchSummary {
     processed: outcomes.length,
     pushed: outcomes.filter((o) => o.push === "sent").length,
     emailed: outcomes.filter((o) => o.email === "sent").length,
+    texted: outcomes.filter((o) => o.sms === "sent").length,
     failed: outcomes.filter(allFailed).length,
   };
 }

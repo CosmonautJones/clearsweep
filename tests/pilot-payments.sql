@@ -218,7 +218,8 @@ begin
   assert o ?& array['by_status', 'revenue_completed', 'cleaner_payouts', 'travel_fees', 'deposits_held', 'pipeline_value',
                     'subscribers', 'new_clients_pending_baseline', 'avg_distance_miles', 'outside_free_radius', 'demand'],
     'owner_overview lost a key';
-  assert o - array['payments_mode', 'collected', 'unpaid_balances', 'unpaid', 'unpaid_detached', 'uncollected_forfeits'] = public.owner_overview_base(),
+  assert o - array['payments_mode', 'collected', 'unpaid_balances', 'unpaid', 'unpaid_detached', 'uncollected_forfeits',
+                   'cancel_fees', 'tips_30d', 'ratings'] = public.owner_overview_base(), -- the last three: 20261204000022
     'the existing overview figures changed';
   assert o ->> 'payments_mode' = 'simulated' and (o ->> 'unpaid_balances')::numeric = 0 and o -> 'unpaid' = '[]'::jsonb;
   assert (o ->> 'collected')::numeric = (select sum(amount) from payments where kind in ('deposit', 'balance', 'adjustment', 'refund')),
@@ -255,7 +256,8 @@ declare
     'public.pay_record_stripe_event(text,text)', 'public.pay_forget_stripe_event(text)',
     'public.pay_payment_by_intent(text)', 'public.pay_mark_intent_result(text,boolean,text)',
     'public.pay_customer(uuid)', 'public.pay_set_customer(uuid,text)', 'public.pay_set_card(uuid,text,text,boolean)',
-    'public.pay_clear_card(uuid)']; -- 20261203000020
+    'public.pay_clear_card(uuid)', -- 20261203000020
+    'public.pay_alert_owner(text,text,integer)']; -- 20261203000021
   internal text[] := array[
     'public.confirm_clean_checked(uuid,numeric,numeric,numeric,text,text,text,double precision,double precision,integer,integer,numeric,text[],text,timestamptz,timestamptz,text,jsonb,text,text)',
     'public.owner_overview_base()', 'public.reset_demo_base()', 'public.go_live_base(text)', 'public.go_live(text)',

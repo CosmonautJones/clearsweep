@@ -7,6 +7,7 @@ import { BOOKING_LABEL, TIER_LABEL, money, pct } from "@/lib/format";
 import type { BookingType, Quote } from "@/lib/types";
 import { WindowPicker } from "@/components/schedule/WindowPicker";
 import type { WindowKey } from "@/lib/schedule";
+import { lateFee } from "@/lib/fees";
 
 export function TimeEstimateStep({
   days,
@@ -154,8 +155,10 @@ export function PolicyBox({ quote }: { quote: Quote }) {
           <li className="flex items-start gap-2">
             <Step n={3} />
             <span>
-              <span className="font-bold">Free cancellation</span> until {quote.cancel_free_hours} h before (then the
-              deposit is kept)
+              <span className="font-bold">Free cancellation</span> until {quote.cancel_free_hours} h before{" "}
+              {lateFee(quote) > 0
+                ? `(after that, cancelling costs your deposit or ${money(lateFee(quote))}, whichever is more)`
+                : "(then the deposit is kept)"}
             </span>
           </li>
         </ol>

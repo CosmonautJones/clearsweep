@@ -586,7 +586,8 @@ begin
   perform pg_temp.as_nobody();
   assert pg_temp.sudo_int('select public.notify_due()') = 2, 'visit reminder for the customer and the cleaner';
   got := pg_temp.peek();
-  assert got = array['alex:visit_reminder:' || all_ch, 'jordan:visit_reminder:' || all_ch], format('visit reminder: %s', got);
+  -- 20261204000022: a visit reminder is also a text (sent only to people who turned texts on).
+  assert got = array['alex:visit_reminder:' || all_ch || '+sms', 'jordan:visit_reminder:' || all_ch || '+sms'], format('visit reminder: %s', got);
   assert pg_temp.sudo_int('select public.notify_due()') = 0 and cardinality(pg_temp.peek()) = 2, 'visit reminders are sent once';
   -- Moved well away: the old reminder no longer blocks the one for the new time.
   perform pg_temp.as_user(owner_id);
@@ -1253,7 +1254,7 @@ begin
           from notifications where kind = 'probe'), 'notify trims to 80 / 240 and defaults to every channel';
   perform public.notify(gen_random_uuid(), 'probe', 't', 'b', null);          -- unknown person
   perform public.notify(alex, 'probe', 't', 'b', gen_random_uuid());          -- unknown job
-  perform public.notify(alex, 'probe', 't', 'b', null, '{sms}');              -- unknown channel
+  perform public.notify(alex, 'probe', 't', 'b', null, '{fax}');              -- unknown channel
   perform public.notify(null, 'probe', 't', 'b', null);
   assert (select count(*) from notifications where kind = 'probe') = 1, 'bad notify() input writes nothing and raises nothing';
   delete from notifications where kind = 'probe';
