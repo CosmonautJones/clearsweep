@@ -48,7 +48,26 @@ Log each step here with the time once it is done.
 - **Payment alerts go to owner accounts only.** Push alerts are per account and per device: an owner
   turns them on from the account menu on each phone.
 
+- **The demo database is separate and runs ahead of live on purpose.** Preview deployments and the
+  public demo use the demo Supabase project (simulated payments, demo accounts). A new migration is
+  applied there first and tested before it goes to live. As of 2026-12-04 the demo has migrations
+  1–22; live has 1–21. On the demo, migration 19 was applied without being recorded by the migration
+  tool; its functions were checked against the repo file before 20 was applied.
+
 ## Log
+
+### 2026-12-03, evening (Detroit time) — demo database only, live not touched
+
+- **9:00 PM** — Applied migrations 20 and 21 to the demo database (it had stopped at 19, so the
+  public demo was missing the 0.7.x database changes), then 22 (0.8.0). Before that, ran 20 → 22 on
+  a local copy of the demo at 19. Checked: the new tables and functions exist, the fee setting is
+  $40, and the security check shows nothing new open to signed-out visitors.
+- **9:07 PM** — Tested 0.8.0 on the demo as each role, in a transaction that was rolled back so no
+  demo data changed: a $20 tip (paid, cleaner alerted, a second tip refused), a 2-star rating with a
+  comment (cleaner alerted, owner alerted with the comment, shows in the owner's low ratings and the
+  cleaner's summary), text opt-in (a 10-digit number saved, a short one refused), "I'm on my way"
+  (customer alerted, text channel added, refused on a clean that isn't upcoming), a late cancel of a
+  no-deposit clean booked under the new terms ($40 fee charged), and the owner overview totals.
 
 ### 2026-12-03 (Detroit time)
 
