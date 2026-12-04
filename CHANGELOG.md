@@ -14,6 +14,7 @@ separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for eac
 first, then apply the migration: the late-cancellation fee is only ever charged on a card agreed to
 after the migration was applied, and the card agreement wording that mentions the fee ships in this
 version. Every screen works before the migration too; the new parts simply stay hidden.
+Applied to live on 2026-12-03 at 11:41 PM Detroit time (see the live log).
 
 - **Tips.** After approving a clean, the customer can tip the cleaner (15 / 20 / 25% or their own
   amount, $1 up to the clean's price with a $100 floor and a $500 cap) for 14 days. It is charged to
