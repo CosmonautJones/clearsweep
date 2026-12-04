@@ -10,7 +10,7 @@ No secrets go in this file. Name an environment variable, never its value.
 
 | Thing | State |
 | --- | --- |
-| App version on production | 0.8.1 (merge of PR #17) |
+| App version on production | 0.8.2 (merge of PR #19) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
 | Migrations applied | All 23 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
@@ -50,6 +50,15 @@ No secrets go in this file. Name an environment variable, never its value.
   it was applied, not the file's own date. Migrations 1–21 on live are not recorded there.
 
 ## Log
+
+### 2026-12-04, morning (Detroit time) — 0.8.2 live and on the demo
+
+- PR #19, no database change: the owner's demand map opens on upcoming and active cleans with
+  filters for the rest; sheets slide up and down without the iPhone jump; Crew buttons restyled.
+- The demo site was deployed from `main` at the same commit, at the owner's request. Its six months
+  of simulated history is untouched.
+- Open for Monday's meeting: whether Hubs stays a top-level tab or moves under Pricing as
+  "Service area" (see the questions doc).
 
 ### 2026-12-04, overnight (Detroit time) — 0.8.1 live, six months of simulated history on the demo
 
