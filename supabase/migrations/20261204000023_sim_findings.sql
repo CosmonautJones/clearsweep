@@ -40,7 +40,7 @@ language plpgsql stable security definer set search_path = public as $$
 declare v_base numeric; v_share numeric; v_pct numeric;
 begin
   if jsonb_typeof(j.quote -> 'crew_payout') = 'number' and jsonb_typeof(j.quote -> 'clean_subtotal') = 'number' then
-    v_base := (j.quote ->> 'clean_subtotal')::numeric
+    v_base := (case when jsonb_typeof(j.quote -> 'full_value') = 'number' then (j.quote ->> 'full_value')::numeric else (j.quote ->> 'clean_subtotal')::numeric end)
               + case when jsonb_typeof(j.quote -> 'rush_fee') = 'number' then (j.quote ->> 'rush_fee')::numeric else 0 end;
     v_share := (j.quote ->> 'crew_payout')::numeric
                - case when jsonb_typeof(j.quote -> 'travel_fee_cleaner') = 'number' then (j.quote ->> 'travel_fee_cleaner')::numeric else 0 end;
@@ -49,7 +49,7 @@ begin
     v_base := j.clean_subtotal + j.rush_fee;
     v_share := j.crew_payout - j.travel_fee_cleaner;
   end if;
-  if v_base is null or v_base <= 0 or v_share is null then
+  if v_base is null or v_base <= 0 or v_share is null or v_share > v_base then
     return (select cleaner_pay_pct from rate_card where id = 1);
   end if;
   v_pct := v_share / v_base;
