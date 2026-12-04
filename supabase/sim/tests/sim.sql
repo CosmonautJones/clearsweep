@@ -53,6 +53,25 @@ begin
   assert bad = '', 'sim.check() failed:' || bad;
   assert (select count(*) from public.jobs j join sim.jobs s on s.job_id = j.id) > 20, 'jobs were simulated';
   assert (select count(*) from sim.log where kind = 'refusal') >= 8, 'refusals were exercised';
+
+  -- Sign-in: by default the simulated accounts carry the demo seats' password, so the demo's
+  -- "view as" picker (public.demo_cast()) can open them; enable_signin() changes it for all of them.
+  assert (select count(*) > 20 and bool_and(u.encrypted_password = extensions.crypt('clearsweep-demo', u.encrypted_password))
+          from auth.users u where u.email like 'sim+%@clearsweep.demo'), 'default: the demo password';
+  perform set_config('request.jwt.claims', '{"sub":"66666666-6666-4666-8666-666666666666","role":"authenticated"}', true);
+  v := public.demo_cast();
+  perform set_config('request.jwt.claims', '', true);
+  assert jsonb_array_length(v) between 5 and 12 and (select bool_and((x ->> 'signin_ready')::boolean) from jsonb_array_elements(v) x),
+    format('the demo cast is offered and ready: %s', v);
+  v := sim.enable_signin('another-password');
+  assert (v ->> 'accounts')::integer = (select count(*) from auth.users where email like 'sim+%@clearsweep.demo');
+  assert (select bool_and(u.encrypted_password = extensions.crypt('another-password', u.encrypted_password)
+                          and u.encrypted_password <> extensions.crypt('clearsweep-demo', u.encrypted_password))
+          from auth.users u where u.email like 'sim+%@clearsweep.demo'), 'enable_signin sets every simulated account';
+  assert (select bool_and(u.encrypted_password = extensions.crypt('clearsweep-demo', u.encrypted_password))
+          from auth.users u where u.email like '%@clearsweep.demo' and u.email not like 'sim+%'), 'and no other account';
+  begin perform sim.enable_signin('short'); raise exception 'a short password was accepted';
+  exception when others then assert sqlerrm like 'sim: the password needs%', sqlerrm; end;
   -- every job update trigger is back on
   assert not exists (select 1 from pg_trigger where tgrelid = 'public.jobs'::regclass and not tgisinternal and tgenabled <> 'O'), 'job triggers enabled';
   assert current_setting('session_replication_role') = 'origin', 'replication role restored';
@@ -76,6 +95,8 @@ begin
   begin perform sim.finish(); raise exception 'finish ran on a live database';
   exception when others then assert sqlerrm like 'sim: refused.%', sqlerrm; end;
   begin perform sim.teardown(); raise exception 'teardown ran on a live database';
+  exception when others then assert sqlerrm like 'sim: refused.%', sqlerrm; end;
+  begin perform sim.enable_signin(); raise exception 'enable_signin ran on a live database';
   exception when others then assert sqlerrm like 'sim: refused.%', sqlerrm; end;
   -- (internal steps check once per transaction; this one started as a demo, so forget that)
   perform set_config('sim.guard_ok', '', true);

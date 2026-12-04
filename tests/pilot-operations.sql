@@ -417,7 +417,7 @@ begin
 
   -- ---- Submit, reminders, touch-up, approval ----------------------------------
   perform pg_temp.as_user(casey);
-  perform crew_update_room(rid, null, '/demo/rooms/kitchen-clean.svg', true);
+  perform crew_update_room(rid, '/demo/rooms/kitchen-dirty.svg', '/demo/rooms/kitchen-clean.svg', true);
   perform submit_job(j1);
   got := pg_temp.take();
   assert got = array['sam:review_ready:' || all_ch], format('submitted: %s', got);
@@ -667,6 +667,11 @@ begin
   -- ---- No-shows ---------------------------------------------------------------------
   j6 := pg_temp.book('one_time', 'standard', far_slot);
   j7 := pg_temp.book('one_time', 'standard', far_slot + interval '1 day');
+  -- 20261204000023: a no-show can only be recorded once the arrival window has started.
+  reset role;
+  update jobs set scheduled_window = now() - interval '10 minutes', scheduled_end = now() + interval '3 hours' where id in (j6, j_maria);
+  update jobs set scheduled_window = now() - interval '5 hours', scheduled_end = now() - interval '2 hours' where id = j7;
+  set local role authenticated;
   perform pg_temp.take();
   perform pg_temp.as_user(owner_id);
   perform pg_temp.fails(format('select public.report_no_show(%L, ''nobody'')', j6), 'Choose crew or customer');
@@ -717,7 +722,7 @@ begin
   perform pg_temp.as_user(casey);
   perform start_job(j7);
   select id into strict rid from job_rooms where job_id = j7;
-  perform crew_update_room(rid, null, '/demo/rooms/kitchen-clean.svg', true);
+  perform crew_update_room(rid, '/demo/rooms/kitchen-dirty.svg', '/demo/rooms/kitchen-clean.svg', true);
   perform submit_job(j7);
   perform pg_temp.as_user(owner_id);
   perform pg_temp.fails(format('select public.report_no_show(%L, ''customer'')', j7), 'A customer no-show can only be reported on an assigned or started clean');

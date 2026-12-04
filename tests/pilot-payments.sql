@@ -1171,7 +1171,9 @@ begin
 
   -- ---- customer no-show: forfeit, nothing queued -------------------------------------------
   j4 := pg_temp.checkout(cara, 'one_time', 'standard', far + interval '3 days', 'pi_c8');
-  update jobs set crew_id = cleo, status = 'accepted', accepted_at = now() where id = j4;
+  -- (window already started: 20261204000023 refuses a no-show before that)
+  update jobs set crew_id = cleo, status = 'accepted', accepted_at = now(),
+    scheduled_window = now() - interval '10 minutes', scheduled_end = now() + interval '3 hours' where id = j4;
   perform pg_temp.as_user(boss);
   perform public.report_no_show(j4, 'customer');
   perform pg_temp.as_nobody();
@@ -2106,7 +2108,11 @@ begin
   assert (select count(*) = 1 and bool_and(status = 'cancelled' and amount = v_dep and method_label = 'Not collected')
           from payments where job_id = jl and kind = 'forfeit'), 'the forfeit that was not collected is on record';
   assert (select coalesce(sum(amount), 0) from payments where job_id = jl and status = 'succeeded') = 0, 'and nothing is counted as paid';
-  assert (select count(*) from payment_tasks where job_id = jl and status in ('queued', 'processing')) = 0, 'it is never charged automatically';
+  assert (select count(*) from payment_tasks where job_id = jl and status in ('queued', 'processing') and kind <> 'cancel_fee') = 0,
+    'it is never charged automatically';
+  -- 20261204000022: nothing was kept, so the late-cancellation fee of the clean's terms is what is charged.
+  assert (select count(*) = 1 and bool_and(status = 'queued' and amount = (select late_cancel_fee from jobs where id = jl))
+          from payment_tasks where job_id = jl and kind = 'cancel_fee'), 'the late fee, and only the late fee, is queued';
   perform pg_temp.as_user(boss);
   o := public.owner_overview();
   perform pg_temp.as_nobody();
@@ -2159,6 +2165,13 @@ declare
 begin
   perform pg_temp.as_nobody();
   delete from notifications where true;
+  -- Dan's balance from section 16 is still failed, and since 20261203000021 a customer with a
+  -- failed charge cannot book again. Asserted once here, then the debt is settled.
+  p := pg_temp.payload(dan, 'one_time', 'standard', slot);
+  perform pg_temp.fails(format('select public.pay_prepare_checkout(%L, %L, %L::jsonb)', dan, gen_random_uuid(), p),
+    'A payment on one of your cleans didn''t go through. Update your card and retry it from that clean before booking another.');
+  update payment_tasks set status = 'cancelled' where customer_id = dan and kind = 'balance' and status in ('queued', 'failed');
+  update jobs set balance_status = 'paid' where customer_id = dan and balance_status = 'failed';
   -- ---- marked paid, the finalize call never arrived: the sweep books it ---------------------
   p := pg_temp.payload(dan, 'one_time', 'standard', slot);
   r := public.pay_prepare_checkout(dan, req1, p);

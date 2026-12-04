@@ -4,7 +4,7 @@
 #   supabase/sim/tests/local.sh [database] [seed]        (defaults: cs_sim 42)
 #
 # What it does:
-#   1. builds a fresh database: template "cs" (Supabase stub + migrations 1-14) + migrations 15-21,
+#   1. builds a fresh database: template "cs" (Supabase stub + migrations 1-14) + migrations 15-23,
 #      then reset_demo() as the demo owner and one pass of the three cron functions
 #   2. installs supabase/sim/install.sql and runs the smoke test (tests/sim.sql, rolled back)
 #   3. setup -> run_days(10) x 18 -> finish -> check   (every check must pass)
@@ -43,6 +43,10 @@ BEFORE=$(counts)
 
 echo "== 2. install + smoke test"
 q -q -f "$SIM/install.sql"
+# enable-signin.sql (for databases populated before 0.8.1) must be install.sql's function, word for word.
+[ "$(q -c "select md5(prosrc) from pg_proc where oid = 'sim.enable_signin(text)'::regprocedure")" = \
+  "$(q -q -f "$SIM/enable-signin.sql" -c "select md5(prosrc) from pg_proc where oid = 'sim.enable_signin(text)'::regprocedure")" ] \
+  || { echo "FAIL: enable-signin.sql differs from install.sql"; exit 1; }
 q -q -f "$HERE/sim.sql" | grep -q SIM_SMOKE_PASS && echo "smoke test passed"
 [ "$(counts)" = "$BEFORE" ] || { echo "FAIL: the smoke test left rows behind"; exit 1; }
 
