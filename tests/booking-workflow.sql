@@ -63,7 +63,7 @@ begin
   perform accept_job(job);
   perform start_job(job);
   select id into strict rid from job_rooms where job_id = job;
-  perform crew_update_room(rid, null, '/demo/rooms/kitchen-clean.svg', true);
+  perform crew_update_room(rid, '/demo/rooms/kitchen-dirty.svg', '/demo/rooms/kitchen-clean.svg', true);
   perform submit_job(job);
   perform pg_temp.as_user(sam);
   perform review_job(job,false,jsonb_build_array(jsonb_build_object('room_id',rid,'note','Check the sink')));

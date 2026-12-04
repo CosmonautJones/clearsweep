@@ -318,7 +318,7 @@ begin
   perform pg_temp.fails(format('select public.crew_update_room(%L, %L, null, null)', rid, 'sb://job-photos/' || photo_private), 'Invalid photo reference');
   perform pg_temp.fails(format('select public.crew_update_room(%L, null, %L, null)', rid, 'sb://job-photos/' || photo_private), 'Invalid photo reference');
   perform pg_temp.fails(format('select public.add_job_photo(%L, ''before'', ''Oven'', %L)', rid, 'sb://job-photos/' || photo_private), 'Invalid photo reference');
-  perform crew_update_room(rid, null, 'sb://job-photos/' || crew_after, true);
+  perform crew_update_room(rid, 'sb://job-photos/' || crew_after, 'sb://job-photos/' || crew_after, true);
   perform add_job_photo(rid, 'after', 'Oven', 'sb://job-photos/' || jordan::text || '/after/2.jpg');
   assert can_view_photo(photo_a) and can_view_photo(crew_after), 'the assigned cleaner views the job''s photos';
   perform pg_temp.as_user(invitee);
@@ -384,7 +384,7 @@ begin
   assert (select count(*) from jobs where crew_id = jordan and id in (j_active, j_maria, job)) = 3, 'assigned jobs stay assigned and visible';
   assert (select notes from job_access where job_id = job) = 'Key under the mat', 'assigned cleaner keeps entry notes after deactivation';
   for r in select id from job_rooms where job_id = j_active and crew_after_photo_url is null loop
-    perform crew_update_room(r.id, null, '/demo/rooms/kitchen-clean.svg', true);
+    perform crew_update_room(r.id, '/demo/rooms/kitchen-dirty.svg', '/demo/rooms/kitchen-clean.svg', true);
   end loop;
   perform submit_job(j_active);
   assert (select status = 'pending_review' from jobs where id = j_active), 'a deactivated cleaner could not finish an assigned job';
@@ -504,7 +504,10 @@ declare
     'job_cleaner_badges', 'owner_set_crew_vetting', 'owner_set_require_vetting',
     -- 20261204000022 (0.8.0: tips, ratings, texts, late fees)
     'crew_on_the_way', 'crew_rating_summary', 'owner_retry_cancel_fee', 'owner_waive_cancel_fee', 'rate_job',
-    'set_sms_alerts', 'tip_job'];
+    'set_sms_alerts', 'tip_job',
+    -- 20261204000023 (0.8.1: simulation findings)
+    'crew_busy', 'crew_earnings_summary', 'crew_jobs_page', 'customer_jobs_page', 'demo_cast', 'owner_jobs_counts',
+    'owner_jobs_page'];
   got text[]; hubs_before int; q jsonb;
 begin
   -- Signed-out visitors: exactly one function.
@@ -689,11 +692,16 @@ begin
   assert not exists (select 1 from job_access where job_id = job), 'open-job crew read entry notes';
   perform accept_job(job);
   assert (select notes from job_access where job_id = job) = 'Door code 9911', 'assigned cleaner reads entry notes';
+  -- Live: a clean can be started from 2 hours before its arrival window (20261203000021).
+  perform pg_temp.fails(format('select public.start_job(%L)', job), 'You can start this clean from 2 hours before its arrival window');
+  reset role;
+  update jobs set scheduled_window = now() + interval '1 hour', scheduled_end = now() + interval '4 hours' where id = job;
+  set local role authenticated;
   perform start_job(job);
   perform pg_temp.fails(format('select public.crew_update_room(%L, null, ''/demo/rooms/kitchen-clean.svg'', true)', rid), 'Invalid photo reference');
   perform pg_temp.fails(format('select public.crew_update_room(%L, null, %L, true)', rid, 'sb://job-photos/' || cleaner::text || '/after/never.jpg'), 'Invalid photo reference');
   perform pg_temp.fails(format('select public.crew_update_room(%L, null, ''https://evil.example/a.jpg'', true)', rid), 'Invalid photo reference');
-  perform crew_update_room(rid, null, 'sb://job-photos/' || cleaner::text || '/after/k.jpg', true);
+  perform crew_update_room(rid, 'sb://job-photos/' || cleaner::text || '/after/k.jpg', 'sb://job-photos/' || cleaner::text || '/after/k.jpg', true);
   perform submit_job(job);
   assert not exists (select 1 from job_access where job_id = job), 'cleaner read entry notes after submitting';
   perform pg_temp.as_user(cust);
