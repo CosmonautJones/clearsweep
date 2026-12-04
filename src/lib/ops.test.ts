@@ -28,6 +28,12 @@ describe("error mapping", () => {
   it("passes our own SQL messages through verbatim", () => {
     expect(opsErrorMessage({ code: "P0001", message: "Choose an active crew member" })).toBe("Choose an active crew member");
   });
+  it("passes refusals with an app code through too (0.8.1: CS012 busy cleaner, CS013 early no-show)", () => {
+    const msg = "This cleaner already has a clean in this arrival window. Reassign that clean first, or choose another cleaner.";
+    expect(opsErrorMessage({ code: "CS012", message: msg, details: "aaaaaaaa-0000-4000-8000-000000000003" })).toBe(msg);
+    expect(opsErrorMessage({ code: "CS013", message: "" })).toBe(GENERIC_ERROR);
+    expect(opsErrorMessage({ code: "CS12", message: "not ours" })).toBe(GENERIC_ERROR);
+  });
   it("says the feature is being set up when the function or table is missing", () => {
     for (const e of [
       { code: "PGRST202", message: "Could not find the function public.assign_job(p_crew_id, p_job_id) in the schema cache" },

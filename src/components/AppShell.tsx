@@ -15,6 +15,7 @@ import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { IS_LIVE } from "@/lib/mode";
 import { guardDecision } from "@/lib/authLogic";
 import { ROLE_ICON, ROLE_SHORT as SHORT, ROLES, useRoleSwitch } from "@/components/demo/useRoleSwitch";
+import { MorePeople, useDemoCast } from "@/components/demo/MorePeople";
 import type { Role } from "@/lib/types";
 
 export { homeFor };
@@ -30,8 +31,12 @@ export interface NavItem {
 /** Compact header pill: tap → small menu listing Customer · Crew · Owner (current checked). */
 function RoleSwitcher({ role }: { role: Role }) {
   const [open, setOpen] = useState(false);
-  const { switching, switchTo, current } = useRoleSwitch();
+  const { switching, switchTo, current, switchingPerson, switchToPerson, simulated } = useRoleSwitch();
   const box = useRef<HTMLDivElement>(null);
+  // 0.8.1: simulated people to view the demo as. Asked for the first time the menu is opened.
+  const [everOpened, setEverOpened] = useState(false);
+  const cast = useDemoCast(everOpened);
+  const busy = !!switching || !!switchingPerson;
 
   useEffect(() => {
     if (!open) return;
@@ -51,15 +56,18 @@ function RoleSwitcher({ role }: { role: Role }) {
   return (
     <div ref={box} className="relative">
       <button
-        onClick={() => setOpen((o) => !o)}
-        disabled={!!switching}
+        onClick={() => {
+          setEverOpened(true);
+          setOpen((o) => !o);
+        }}
+        disabled={busy}
         aria-haspopup="menu"
         aria-expanded={open}
         className="flex h-9 items-center gap-1 rounded-full bg-surface-2 px-3 text-xs font-bold text-ink-2 hover:bg-line disabled:opacity-50 max-[439px]:px-2.5 max-[359px]:px-2"
         title="Switch demo role"
         aria-label={`Switch demo role (now ${SHORT[switching ?? role]})`}
       >
-        {switching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
+        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
         {/* Icon-only under 440px so the header (logo, version, bell, role, menu) always fits on a phone. */}
         <span className="max-[439px]:sr-only">{SHORT[switching ?? role]}</span>
         <ChevronDown className={clsx("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
@@ -67,8 +75,17 @@ function RoleSwitcher({ role }: { role: Role }) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-[600] mt-2 w-60 overflow-hidden rounded-2xl border border-line bg-white p-1.5 shadow-2xl animate-fade-in"
+          className="absolute right-0 top-full z-[600] mt-2 max-h-[min(calc(100dvh-5rem),36rem)] w-64 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-white p-1.5 shadow-2xl animate-fade-in max-[359px]:-right-9"
         >
+          {process.env.NEXT_PUBLIC_APP_MODE !== "live" && simulated && (
+            <div role="status" className="mb-1 rounded-xl bg-amber-50 px-3 py-2 text-amber-950">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">Viewing as</p>
+              <p className="truncate text-sm font-bold">{simulated.name ?? "A simulated person"}</p>
+              <p className="text-xs leading-snug text-amber-900">
+                A simulated {simulated.role === "crew" ? "cleaner" : "customer"}. Pick one of the four demo seats below to go back.
+              </p>
+            </div>
+          )}
           <p className="px-3 pb-1 pt-1.5 text-[11px] font-bold uppercase tracking-wider text-ink-3">View the demo as</p>
           {ROLES.map((r) => {
             const RI = ROLE_ICON[r];
@@ -103,6 +120,15 @@ function RoleSwitcher({ role }: { role: Role }) {
               </button>
             );
           })}
+          <MorePeople
+            cast={cast}
+            currentEmail={simulated?.email ?? null}
+            switchingEmail={switchingPerson}
+            onPick={(person) => {
+              setOpen(false);
+              if (person.email !== simulated?.email) void switchToPerson(person);
+            }}
+          />
         </div>
       )}
     </div>

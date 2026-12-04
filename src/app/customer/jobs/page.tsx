@@ -1,18 +1,21 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { ClipboardList, Plus } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
 import { useMyJobs, type JobWithRooms } from "@/components/customer/data";
 import { JobCard } from "@/components/customer/JobCard";
+import { LoadMore, moreLabel } from "@/components/ui/LoadMore";
+import { PAGE_SIZE, visibleSlice } from "@/lib/jobsList";
 
 const ACTIVE = ["in_progress", "touch_up", "scope_adjustment_pending"];
 const UPCOMING = ["open", "accepted"];
 
 export default function MyCleansPage() {
   const { session } = useAuth();
-  const { jobs, error } = useMyJobs(session?.user.id);
+  const { jobs, error, paged, pastHasMore, loadMorePast, loadingMorePast } = useMyJobs(session?.user.id);
 
   if (jobs === null) return <PageLoader />;
 
@@ -20,11 +23,14 @@ export default function MyCleansPage() {
   const review = jobs.filter((j) => j.status === "pending_review").sort(bySoonest);
   const active = jobs.filter((j) => ACTIVE.includes(j.status)).sort(bySoonest);
   const upcoming = jobs.filter((j) => UPCOMING.includes(j.status)).sort(bySoonest);
-  const past = jobs
-    .filter((j) => j.status === "completed" || j.status === "cancelled")
-    .sort((a, b) =>
-      (b.completed_at ?? b.cancelled_at ?? b.scheduled_window).localeCompare(a.completed_at ?? a.cancelled_at ?? a.scheduled_window),
-    );
+  const finished = jobs.filter((j) => j.status === "completed" || j.status === "cancelled");
+  // Pages from the database are already in order (newest scheduled first) and must stay in it, or a
+  // later page would shuffle rows already on screen. A full list is sorted by when each clean ended.
+  const past = paged
+    ? finished
+    : finished.sort((a, b) =>
+        (b.completed_at ?? b.cancelled_at ?? b.scheduled_window).localeCompare(a.completed_at ?? a.cancelled_at ?? a.scheduled_window),
+      );
 
   return (
     <div>
@@ -58,23 +64,37 @@ export default function MyCleansPage() {
           {review.length > 0 && <Section title={`Needs your review · ${review.length}`} jobs={review} />}
           <Section title={`Active · ${active.length}`} jobs={active} empty="No clean in progress right now." />
           <Section title={`Upcoming · ${upcoming.length}`} jobs={upcoming} empty="Nothing scheduled." />
-          <Section title={`Past · ${past.length}`} jobs={past} empty="Completed and cancelled cleans show up here." />
+          <Section
+            paged={!paged}
+            // With more pages to come the number on screen isn't the total, so it isn't shown as one.
+            title={pastHasMore ? "Past" : `Past · ${past.length}`}
+            jobs={past}
+            empty="Completed and cancelled cleans show up here."
+            more={pastHasMore ? <LoadMore auto={false} className="pt-3" label="Show more past cleans" loading={loadingMorePast} onMore={loadMorePast} /> : null}
+          />
         </>
       )}
     </div>
   );
 }
 
-function Section({ title, jobs, empty }: { title: string; jobs: JobWithRooms[]; empty?: string }) {
+/** `paged`: 30 at a time with "Show more" (a plan member's past cleans add up to dozens a year). */
+function Section({ title, jobs, empty, paged, more }: { title: string; jobs: JobWithRooms[]; empty?: string; paged?: boolean; more?: React.ReactNode }) {
+  const [pages, setPages] = useState(1);
+  const { shown, rest } = paged ? visibleSlice(jobs, pages) : { shown: jobs, rest: 0 };
   return (
     <>
       <SectionTitle>{title}</SectionTitle>
       {jobs.length ? (
-        <div className="space-y-2.5">
-          {jobs.map((j) => (
-            <JobCard key={j.id} job={j} />
-          ))}
-        </div>
+        <>
+          <div className="space-y-2.5">
+            {shown.map((j) => (
+              <JobCard key={j.id} job={j} />
+            ))}
+          </div>
+          {rest > 0 && <LoadMore auto={false} className="pt-3" label={moreLabel(rest, PAGE_SIZE)} onMore={() => setPages((n) => n + 1)} />}
+          {more}
+        </>
       ) : (
         <p className="rounded-2xl bg-white px-4 py-5 text-center text-sm text-ink-3">{empty}</p>
       )}

@@ -8,6 +8,7 @@ import type { Profile } from "@/lib/types";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg } from "@/lib/format";
 import { IS_LIVE } from "@/lib/mode";
+import { isDemoEmail } from "@/lib/demoCast";
 import { authErrorMessage, inviteTokenFromPath, invitePath, normalizeEmail, rpcErrorMessage } from "@/lib/authLogic";
 import { Button, Card } from "@/components/ui";
 
@@ -27,6 +28,8 @@ interface AuthCtx {
   /** True after the user arrived through a password-reset email and hasn't chosen a new password yet. */
   recovering: boolean;
   signInDemo: (account: DemoAccount) => Promise<void>;
+  /** Demo only (0.8.1): sign in as a simulated person from `demo_cast()`, the same way as a seat. */
+  signInDemoPerson: (email: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   /** Resolves `needsConfirmation: true` when the user must open the emailed link before logging in. */
   signUp: (input: SignUpInput) => Promise<{ needsConfirmation: boolean }>;
@@ -122,6 +125,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const signInDemoPerson = useCallback(async (email: string) => {
+    // Never on the live site, and never for an address outside the demo's own domain.
+    if (process.env.NEXT_PUBLIC_APP_MODE === "live" || !isDemoEmail(email)) throw new Error("Demo accounts are not available here.");
+    setSwitching(true);
+    try {
+      const { error } = await supabase().auth.signInWithPassword({ email, password: DEMO_PASSWORD });
+      if (error) throw error;
+    } finally {
+      setSwitching(false);
+    }
+  }, []);
+
   // The methods below reject with an Error whose message is already customer-friendly.
   const signIn = useCallback(async (email: string, password: string) => {
     try {
@@ -209,6 +224,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         recovering,
         signInDemo,
+        signInDemoPerson,
         signIn,
         signUp,
         resendConfirmation,

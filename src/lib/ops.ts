@@ -26,14 +26,18 @@ export function isNotSetUp(error: unknown): boolean {
   );
 }
 
+/** Our own refusals: a plain `raise exception` (P0001) or one with an app code (`CS001`…, e.g. CS012 "cleaner is busy then"). */
+const isOurs = (code: unknown) => code === "P0001" || (typeof code === "string" && /^CS\d{3}$/.test(code));
+
 /**
- * What to show when an operations RPC fails: our own SQL messages (P0001) are written for people and
- * pass through verbatim, a missing function says the feature is on its way, anything else is generic.
+ * What to show when an operations RPC fails: our own SQL messages (P0001 and the CS0xx codes) are
+ * written for people and pass through verbatim, a missing function says the feature is on its way,
+ * anything else is generic.
  */
 export function opsErrorMessage(error: unknown): string {
   if (isNotSetUp(error)) return SETTING_UP;
   const { code, message } = asErr(error);
-  if (code === "P0001" && typeof message === "string" && message.trim()) return message;
+  if (isOurs(code) && typeof message === "string" && message.trim()) return message;
   return GENERIC_ERROR;
 }
 

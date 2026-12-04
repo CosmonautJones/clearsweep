@@ -2,6 +2,8 @@
 
 import { LayoutDashboard, MapPinned, ReceiptText, Tags, Users } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+// Registers the Back / Forward listener the Jobs list uses to restore its scroll position.
+import "@/lib/navKind";
 
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   return (
