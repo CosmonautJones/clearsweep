@@ -8,6 +8,15 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.8.2 — 2026-12-04
+
+No database change.
+
+- **The owner's demand map opens uncluttered.** It used to pin every clean ever booked (hundreds
+  after a few months). It now opens on "Upcoming & active", with filters for "Needs a cleaner",
+  "Completed" (the history) and "All", each with its count. The "where to open the next hub" advice
+  still uses every clean.
+
 ## 0.8.1 — 2026-12-04
 
 PR #17. Migration `20261204000023_sim_findings.sql` (apply before deploying; it cannot be applied twice).

@@ -1,5 +1,6 @@
 "use client";
 
+import clsx from "clsx";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -32,6 +33,21 @@ import { opsErrorMessage, recurringResult } from "@/lib/ops";
 import { DEFAULT_CENTER } from "@/lib/geo";
 import type { JobStatus } from "@/lib/types";
 
+type MapView = "active" | "open" | "done" | "all";
+/** The map opens on what still needs doing; finished cleans are one tap away. */
+const MAP_VIEWS: { id: MapView; label: string }[] = [
+  { id: "active", label: "Upcoming & active" },
+  { id: "open", label: "Needs a cleaner" },
+  { id: "done", label: "Completed" },
+  { id: "all", label: "All" },
+];
+function inMapView(status: JobStatus, view: MapView): boolean {
+  if (view === "all") return true;
+  if (view === "done") return status === "completed";
+  if (view === "open") return status === "open";
+  return status !== "completed" && status !== "cancelled";
+}
+
 const ASSIGNED: JobStatus[] = ["accepted", "in_progress", "scope_adjustment_pending", "pending_review", "touch_up"];
 
 export default function OwnerOverview() {
@@ -39,6 +55,7 @@ export default function OwnerOverview() {
   const { hubs } = useHubs();
   const { rate } = useRateCard();
   const [sel, setSel] = useState<string | null>(null);
+  const [mapView, setMapView] = useState<MapView>("active");
 
   const hub = hubs?.find((h) => h.active) ?? hubs?.[0] ?? null;
   const center: [number, number] = hub ? [hub.lat, hub.lng] : DEFAULT_CENTER;
@@ -46,17 +63,27 @@ export default function OwnerOverview() {
 
   const pins = useMemo(
     () =>
-      (data?.demand ?? []).map((d, i) => ({
-        id: `d-${i}`,
-        lat: d.lat,
-        lng: d.lng,
-        label: money(Math.round(d.value)),
-        active: ASSIGNED.includes(d.status),
-      })),
-    [data],
+      (data?.demand ?? [])
+        // The id keeps the point's place in the full list, so a selection survives a filter change.
+        .map((d, i) => ({
+          id: `d-${i}`,
+          lat: d.lat,
+          lng: d.lng,
+          label: money(Math.round(d.value)),
+          active: ASSIGNED.includes(d.status),
+          status: d.status,
+        }))
+        .filter((p) => inMapView(p.status, mapView)),
+    [data, mapView],
   );
+  const mapCounts = useMemo(() => {
+    const out: Record<MapView, number> = { active: 0, open: 0, done: 0, all: 0 };
+    for (const d of data?.demand ?? []) for (const v of MAP_VIEWS) if (inMapView(d.status, v.id)) out[v.id] += 1;
+    return out;
+  }, [data]);
   const insight = useMemo(() => (data && hubs ? nextHubInsight(data.demand, hubs, rate) : null), [data, hubs, rate]);
-  const selected = sel ? data?.demand[Number(sel.slice(2))] : null;
+  const selectedPoint = sel ? data?.demand[Number(sel.slice(2))] : null;
+  const selected = selectedPoint && inMapView(selectedPoint.status, mapView) ? selectedPoint : null;
 
   if (loading) return <PageLoader />;
   if (!data)
@@ -124,6 +151,23 @@ export default function OwnerOverview() {
             {hub ? `${hub.name} hub · ${radius} mi free` : hubs ? "No hub yet" : ""}
           </span>
         </div>
+        <div role="group" aria-label="Cleans shown on the map" className="flex gap-2 overflow-x-auto px-4 pb-3 [scrollbar-width:none]">
+          {MAP_VIEWS.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              aria-pressed={mapView === v.id}
+              onClick={() => setMapView(v.id)}
+              className={clsx(
+                "flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-bold transition-colors",
+                mapView === v.id ? "border-ink bg-ink text-white" : "border-line bg-white text-ink-2",
+              )}
+            >
+              {v.label}
+              <span className={clsx("tabular-nums", mapView === v.id ? "text-white/70" : "text-ink-3")}>{mapCounts[v.id]}</span>
+            </button>
+          ))}
+        </div>
         <div className="relative">
           <JobMap
             center={center}
@@ -135,6 +179,11 @@ export default function OwnerOverview() {
             controlsBottom={selected ? 96 : 12}
             className="h-72 md:h-96"
           />
+          {pins.length === 0 && (
+            <p className="pointer-events-none absolute inset-x-6 top-1/2 z-[400] -translate-y-1/2 rounded-2xl bg-white/95 p-3 text-center text-sm font-semibold text-ink-2 shadow-lg">
+              {mapView === "open" ? "No cleans are waiting for a cleaner." : mapView === "active" ? "No upcoming or active cleans right now." : "Nothing to show yet."}
+            </p>
+          )}
           {selected && (
             <div className="absolute inset-x-3 bottom-3 z-[400] flex items-center gap-3 rounded-2xl bg-white p-3 shadow-2xl animate-fade-in">
               <div className="min-w-0 flex-1">
@@ -149,7 +198,7 @@ export default function OwnerOverview() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-xs text-ink-3">
-          <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-full border border-line bg-white" /> Open / done</span>
+          <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-full border border-line bg-white" /> Needs a cleaner / done</span>
           <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-full bg-ink" /> Crew assigned</span>
           <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-brand bg-brand-soft" /> Free radius</span>
         </div>
