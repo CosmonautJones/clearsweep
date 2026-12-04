@@ -58,6 +58,10 @@ export interface Profile {
   card_last4?: string | null;
   /** When the customer agreed to later charges on the saved card. */
   card_consent_at?: string | null;
+  /** 0.8 texts: a US mobile number (+1…), when they agreed to texts, and when they replied STOP. */
+  sms_phone?: string | null;
+  sms_consent_at?: string | null;
+  sms_opted_out_at?: string | null;
 }
 
 /** A row of `notifications` as the signed-in user reads it (the bell). */
@@ -122,6 +126,13 @@ export interface Job {
   payments_mode?: string | null;
   /** Same, for the deposit of an auto-scheduled plan visit. */
   deposit_status?: string | null;
+  /** 0.8: the late-cancellation fee agreed at booking. Null on cleans booked before the fee existed. */
+  late_cancel_fee?: number | null;
+  /** 0.8: tips paid on this clean (they all go to the cleaner). */
+  tip_amount?: number | null;
+  /** 0.8: when the cleaner said they were on their way, and the arrival time they gave. */
+  on_the_way_at?: string | null;
+  eta_at?: string | null;
 }
 
 export interface JobRoom {
@@ -185,7 +196,7 @@ export interface Payment {
   customer_id: string;
   amount: number;
   /** deposit (50% at booking) → balance (on walk-through approval). refund/forfeit on cancellation. */
-  kind: "authorization" | "deposit" | "adjustment" | "balance" | "capture" | "refund" | "forfeit";
+  kind: "authorization" | "deposit" | "adjustment" | "balance" | "capture" | "refund" | "forfeit" | "tip" | "cancel_fee";
   method_label: string;
   created_at: string;
   /** Absent before the payments migration: treat as `succeeded`. */
@@ -238,6 +249,8 @@ export interface Quote {
   /** False when the address is beyond the service area. Absent on databases without the rule: treat as true. */
   serviceable?: boolean;
   max_service_miles?: number;
+  /** 0.8: the least a late cancellation costs (the kept deposit counts toward it). Absent before migration 22. */
+  late_cancel_fee?: number;
 }
 
 export interface RateCard {
@@ -267,6 +280,10 @@ export interface RateCard {
   max_service_miles?: number;
   /** How many days ahead a clean can be booked (14..365). Absent until the 0.7 migration is applied. */
   max_days_ahead?: number;
+  /** 0.8: fee for cancelling inside the free-cancellation window (counts the kept deposit). Absent before migration 22. */
+  late_cancel_fee?: number;
+  /** 0.8: the owner's Google review link, offered to customers after they rate a clean. Absent before migration 22. */
+  review_link?: string | null;
   /** Who last saved the rates; null until the owner has saved them once (go-live and resets clear it). */
   updated_by?: string | null;
 }

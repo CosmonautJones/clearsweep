@@ -35,5 +35,7 @@ export function isMissingColumn(error: unknown): boolean {
 
 export const BEING_SET_UP = "Online booking is being set up";
 export const PICK_ADDRESS_AGAIN = "Choose your address from the suggestions again";
+// 0.8: the late-cancellation fee is charged only on consent given after migration 22 was applied
+// (private.terms.fee_terms_since), so this wording must be live before that migration is.
 export const CONSENT_TEXT =
-  "I authorise BrightClean to charge this card for the balance when I approve the clean, and the deposit for my scheduled plan visits.";
+  "I authorise BrightClean to charge this card for the balance when I approve the clean, the deposit for my scheduled plan visits, any tip I choose to add, and the late-cancellation fee shown at booking if I cancel too close to a clean.";

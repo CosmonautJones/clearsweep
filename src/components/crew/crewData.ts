@@ -51,6 +51,11 @@ export const travelShareOf = (j: Pick<Job, "travel_fee_cleaner">) => num(j.trave
 export const cleanShareOf = (j: Pick<Job, "crew_payout" | "travel_fee_cleaner">) =>
   Math.max(0, Math.round((payoutOf(j) - travelShareOf(j)) * 100) / 100);
 
+/** 0.8: tips the customer added after approving the clean. All of it is the cleaner's. */
+export const tipOf = (j: Pick<Job, "tip_amount">) => num(j.tip_amount ?? 0);
+/** What the cleaner earned on a job: the payout plus any tip. */
+export const earnedOf = (j: Pick<Job, "crew_payout" | "tip_amount">) => Math.round((payoutOf(j) + tipOf(j)) * 100) / 100;
+
 const nOrNull = (v: unknown) => (v == null ? null : num(v));
 
 /** Normalize numeric columns that PostgREST may send as strings. */
@@ -67,6 +72,7 @@ export function normalizeJob(j: Job): Job {
     rush: !!j.rush,
     rush_fee: num(j.rush_fee),
     deposit_amount: num(j.deposit_amount),
+    tip_amount: num(j.tip_amount ?? 0),
     sqft: nOrNull(j.sqft),
     bedrooms: nOrNull(j.bedrooms),
     bathrooms: nOrNull(j.bathrooms),

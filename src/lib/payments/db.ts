@@ -73,9 +73,11 @@ export interface FinalizeResult {
   /** The database's own sentence for a refusal (written for the customer). */
   reason: string | null;
 }
+/** Every kind the runner charges or refunds. A tip and a late-cancellation fee (0.8) are charged like a balance. */
+export const TASK_KINDS: readonly PaymentTask["kind"][] = ["balance", "deposit_visit", "refund", "tip", "cancel_fee"];
 export interface PaymentTask {
   taskId: string;
-  kind: "balance" | "deposit_visit" | "refund";
+  kind: "balance" | "deposit_visit" | "refund" | "tip" | "cancel_fee";
   jobId: string | null;
   /** The user to charge (null on a refund whose customer deleted their account). */
   customerId: string | null;
@@ -210,8 +212,8 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
         const r = isRow(raw) && isRow(raw[fn]) ? (raw[fn] as Row) : raw;
         if (!isRow(r)) throw bad(fn);
         const taskId = str(r.task_id);
-        const kind = r.kind;
-        if (!taskId || (kind !== "balance" && kind !== "deposit_visit" && kind !== "refund")) throw bad(fn);
+        const kind = r.kind as PaymentTask["kind"];
+        if (!taskId || !TASK_KINDS.includes(kind)) throw bad(fn);
         return {
           taskId,
           kind,

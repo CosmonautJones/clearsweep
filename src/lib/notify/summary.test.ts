@@ -76,9 +76,9 @@ describe("shortError", () => {
 
 describe("summarize", () => {
   it("counts notifications per result", () => {
-    expect(summarize([])).toEqual({ processed: 0, pushed: 0, emailed: 0, failed: 0 });
+    expect(summarize([])).toEqual({ processed: 0, pushed: 0, emailed: 0, texted: 0, failed: 0 });
     expect(
       summarize([o("sent", "sent"), o("sent", "failed"), o("skipped", "sent"), o("skipped", "skipped"), o("failed", "failed"), o("expired", "skipped")]),
-    ).toEqual({ processed: 6, pushed: 2, emailed: 2, failed: 2 });
+    ).toEqual({ processed: 6, pushed: 2, emailed: 2, texted: 0, failed: 2 });
   });
 });

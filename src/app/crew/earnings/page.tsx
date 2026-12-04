@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { CheckCircle2, CreditCard, Hourglass, Wallet, Zap } from "lucide-react";
+import { CheckCircle2, CreditCard, Hourglass, Star, Wallet, Zap } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { CrewJobCard } from "@/components/crew/CrewJobCard";
 import { Stat } from "@/components/crew/CrewUI";
-import { cleanShareOf, earnedAt, fetchNames, normalizeJob, payoutOf, travelShareOf, type NameMap } from "@/components/crew/crewData";
+import { cleanShareOf, earnedAt, earnedOf, fetchNames, normalizeJob, payoutOf, tipOf, travelShareOf, type NameMap } from "@/components/crew/crewData";
 import { supabase } from "@/lib/supabase";
 import { useRealtime } from "@/lib/realtime";
 import { errMsg, money } from "@/lib/format";
@@ -34,6 +34,7 @@ export default function CrewEarningsPage() {
   const [payOpen, setPayOpen] = useState(false);
   const [payState, setPayState] = useState<"idle" | "sending" | "sent">("idle");
   const [cashedOut, setCashedOut] = useState(0);
+  const [rating, setRating] = useState<{ average: number | null; count: number } | null>(null);
 
   const load = useCallback(async () => {
     if (!uid) return;
@@ -58,6 +59,21 @@ export default function CrewEarningsPage() {
   useEffect(() => {
     load();
   }, [load]);
+  // 0.8: the cleaner's own stars (never the comments). A database without ratings shows no tile.
+  useEffect(() => {
+    if (!uid) return;
+    let alive = true;
+    supabase()
+      .rpc("crew_rating_summary", { p_crew_id: null })
+      .then(({ data, error: e }) => {
+        if (!alive || e || !data) return;
+        const d = data as { average?: unknown; count?: unknown };
+        setRating({ average: d.average == null ? null : Number(d.average), count: Number(d.count) || 0 });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [uid, jobs]);
   useRealtime(uid ? [{ table: "jobs", filter: `crew_id=eq.${uid}` }] : [], () => load(), [uid, load]);
 
   const { completed, pendingJobs, stats, days } = useMemo(() => {
@@ -66,7 +82,8 @@ export default function CrewEarningsPage() {
       .filter((j) => j.status === "completed")
       .sort((a, b) => (earnedAt(b) ?? "").localeCompare(earnedAt(a) ?? ""));
     const pendingJobs = list.filter((j) => j.status === "pending_review");
-    const total = completed.reduce((s, j) => s + payoutOf(j), 0);
+    const total = completed.reduce((s, j) => s + earnedOf(j), 0);
+    const tips = completed.reduce((s, j) => s + tipOf(j), 0);
     const travel = completed.reduce((s, j) => s + travelShareOf(j), 0);
     const clean = completed.reduce((s, j) => s + cleanShareOf(j), 0);
     const weekStart = startOfWeek().getTime();
@@ -75,7 +92,7 @@ export default function CrewEarningsPage() {
         const t = earnedAt(j);
         return t && new Date(t).getTime() >= weekStart;
       })
-      .reduce((s, j) => s + payoutOf(j), 0);
+      .reduce((s, j) => s + earnedOf(j), 0);
     const pending = pendingJobs.reduce((s, j) => s + payoutOf(j), 0);
 
     // Last 7 days (oldest → today) for the mini bar chart.
@@ -92,7 +109,7 @@ export default function CrewEarningsPage() {
       const day = new Date(t);
       day.setHours(0, 0, 0, 0);
       const slot = days.find((x) => x.d.getTime() === day.getTime());
-      if (slot) slot.total += payoutOf(j);
+      if (slot) slot.total += earnedOf(j);
     }
 
     return {
@@ -103,6 +120,7 @@ export default function CrewEarningsPage() {
         total: round2(total),
         clean: round2(clean),
         travel: round2(travel),
+        tips: round2(tips),
         week: round2(week),
         pending: round2(pending),
         count: completed.length,
@@ -116,6 +134,7 @@ export default function CrewEarningsPage() {
   const available = Math.max(0, round2(stats.total - cashedOut));
   const maxDay = Math.max(1, ...days.map((d) => d.total));
   const cleanPct = stats.total > 0 ? (stats.clean / stats.total) * 100 : 100;
+  const tipsPct = stats.total > 0 ? (stats.tips / stats.total) * 100 : 0;
 
   const closePay = () => {
     setPayOpen(false);
@@ -152,7 +171,8 @@ export default function CrewEarningsPage() {
           <div className="mt-4">
             <div className="flex h-2 overflow-hidden rounded-full bg-white/10">
               <div className="h-full bg-brand" style={{ width: `${cleanPct}%` }} />
-              <div className="h-full bg-emerald-400" style={{ width: `${100 - cleanPct}%` }} />
+              <div className="h-full bg-emerald-400" style={{ width: `${Math.max(0, 100 - cleanPct - tipsPct)}%` }} />
+              {tipsPct > 0 && <div className="h-full bg-amber-300" style={{ width: `${tipsPct}%` }} />}
             </div>
             <div className="mt-1.5 flex justify-between text-xs">
               <span className="flex items-center gap-1.5 text-white/70">
@@ -161,6 +181,11 @@ export default function CrewEarningsPage() {
               <span className="flex items-center gap-1.5 text-white/70">
                 <span className="h-2 w-2 rounded-full bg-emerald-400" /> Travel <b className="text-white">{money(stats.travel)}</b>
               </span>
+              {stats.tips > 0 && (
+                <span className="flex items-center gap-1.5 text-white/70">
+                  <span className="h-2 w-2 rounded-full bg-amber-300" /> Tips <b className="text-white">{money(stats.tips)}</b>
+                </span>
+              )}
             </div>
           </div>
 
@@ -202,6 +227,12 @@ export default function CrewEarningsPage() {
           value={<span className="text-lg text-violet-700">{money(stats.pending)}</span>}
         />
       </div>
+      {rating && rating.count > 0 && rating.average !== null && (
+        <p className="mt-2 flex items-center justify-center gap-1.5 text-sm font-semibold text-ink-2">
+          <Star className="h-4 w-4 fill-amber-400 text-amber-400" aria-hidden />
+          {rating.average.toFixed(1)} from {rating.count} rating{rating.count === 1 ? "" : "s"} in the last 90 days
+        </p>
+      )}
 
       {pendingJobs.length > 0 && (
         <>

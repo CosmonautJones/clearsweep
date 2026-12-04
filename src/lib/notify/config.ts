@@ -1,4 +1,5 @@
 import type { DispatchConfig } from "./dispatch";
+import { smsConfigFromEnv } from "./sms";
 
 type Env = Record<string, string | undefined>;
 
@@ -27,5 +28,6 @@ export function dispatchConfigFromEnv(env: Env, fallbackOrigin: string): Dispatc
     appUrl,
     vapid: publicKey && privateKey && subject ? { publicKey, privateKey, subject } : null,
     email: apiKey && from ? { apiKey, from } : null,
+    sms: smsConfigFromEnv(env),
   };
 }

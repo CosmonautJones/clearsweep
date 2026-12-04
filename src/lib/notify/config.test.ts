@@ -5,7 +5,7 @@ const ORIGIN = "https://clearsweep.example";
 
 describe("dispatchConfigFromEnv", () => {
   it("turns both channels off when nothing is set and links to the request origin", () => {
-    expect(dispatchConfigFromEnv({}, ORIGIN)).toEqual({ appUrl: ORIGIN, vapid: null, email: null });
+    expect(dispatchConfigFromEnv({}, ORIGIN)).toEqual({ appUrl: ORIGIN, vapid: null, email: null, sms: null });
   });
   it("needs both VAPID keys and a valid subject for push", () => {
     const keys = { NEXT_PUBLIC_VAPID_PUBLIC_KEY: "pub", VAPID_PRIVATE_KEY: "priv" };

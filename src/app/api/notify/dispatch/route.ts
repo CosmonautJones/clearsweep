@@ -16,7 +16,7 @@ function json(body: DispatchSummary | { error: string }, status = 200) {
 
 /**
  * POST /api/notify/dispatch — called by the database (pg_net trigger + cron) with `x-notify-secret`.
- * Sends push and email for undelivered notifications and returns {processed, pushed, emailed, failed}.
+ * Sends push, email and texts for undelivered notifications and returns {processed, pushed, emailed, texted, failed}.
  * The service-role key, VAPID private key and Resend key are read here only, on the server.
  */
 export async function POST(request: Request) {

@@ -27,6 +27,7 @@ migrations in separate Supabase projects; a production database is then finalise
 | `20261201000019_pilot_payments.sql` | Real payments: `app_settings.payments_mode`, Stripe checkout sessions (`pay_prepare_checkout` / `pay_finalize_checkout`), payment tasks for balances, refunds and plan-visit deposits, payment statuses, card on file, owner retry / paid-offline, hand-off to `/api/payments/run`, one cron job |
 | `20261203000020_polish.sql` | 0.7.0: pay with the card on file, remove card (`pay_clear_card`), owner booking horizon (`rate_card.max_days_ahead`, `horizon_check`), crew invite emails (`invite_for_email`, `invite_mark_emailed`), cleaner checks (`crew_vetting`, `owner_set_crew_vetting`, `owner_set_require_vetting`, `job_cleaner_badges`) and the optional vetting gate on accept / assign |
 | `20261203000021_review_fixes.sql` | 0.7.1: owner payment alerts (`pay_alert_owner`), no new booking while a charge has failed, live-only start window (2 hours before arrival), card removal after a cancelled clean |
+| `20261204000022_v08_tips_ratings_texts_fees.sql` | 0.8.0: tips (`tip_job`, `jobs.tip_amount`, payment kind `tip`), ratings (`job_reviews`, `rate_job`, `crew_rating_summary`, `rate_card.review_link`), text alerts (`profiles.sms_phone` / `sms_consent_at` / `sms_opted_out_at`, `set_sms_alerts`, `sms` channel on `visit_reminder` and `on_the_way`), "on my way" (`crew_on_the_way`, `jobs.on_the_way_at` / `eta_at`), late-cancellation fees (`rate_card.late_cancel_fee`, `jobs.late_cancel_fee`, payment kind `cancel_fee`, `owner_waive_cancel_fee`, `owner_retry_cancel_fee`), and `owner_overview` keys `cancel_fees`, `tips_30d`, `ratings` |
 
 ## Core tables
 
@@ -79,7 +80,7 @@ In-app notifications are just rows in `notifications`; they need no configuratio
 
 1. **Enable `pg_net`** (Dashboard → Database → Extensions, or `create extension if not exists pg_net;`). Without it the hand-off is a silent no-op and only in-app notifications work; the migration itself does not need the extension.
 2. **Set the app's environment variables** (all optional; a channel is skipped while its keys are missing):
-   `NOTIFY_SECRET` (long random string), `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`; for web push `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`; for email `RESEND_API_KEY`, `NOTIFY_FROM_EMAIL`.
+   `NOTIFY_SECRET` (long random string), `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`; for web push `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`; for email `RESEND_API_KEY`, `NOTIFY_FROM_EMAIL`; for texts (0.8) `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and either `TWILIO_MESSAGING_SERVICE_SID` (preferred, needed once the A2P 10DLC campaign is registered) or `TWILIO_FROM_NUMBER` (E.164), plus `NEXT_PUBLIC_SMS_ENABLED=true` to show customers the text opt-in. Set the Twilio keys before turning the opt-in on.
 3. **Tell the database where the route is** — in the SQL Editor, with the same secret as `NOTIFY_SECRET`:
 
    ```sql
@@ -87,6 +88,8 @@ In-app notifications are just rows in `notifications`; they need no configuratio
    ```
 
    The URL must be `https://` and the secret at least 16 characters. The request is `net.http_post(url, headers => {"x-notify-secret": <secret>}, body => '{}')`. To switch the hand-off off: `select private.set_notify_config(null, null);`. The function and the `private.notify_config` table cannot be reached through the API; the secret is stored there in plain text, so treat database access accordingly and rotate it by calling the function again.
+
+**Texts (0.8).** Only `visit_reminder` and `on_the_way` get the `sms` channel (the `notifications_add_sms` trigger), and only people who turned texts on under Notifications (`set_sms_alerts`, which stores the number and the consent time) are texted. Every text starts with "ClearSweep:" and ends with "Reply STOP to opt out." Twilio error 21610 (the number replied STOP) sets `profiles.sms_opted_out_at`. Twilio has no idempotency key, so a text whose send timed out is not retried; a 429 or 5xx is.
 
 Notification text never contains entry notes, street addresses or chat text; a payout figure appears only in the cleaner's own `job_paid_out`.
 

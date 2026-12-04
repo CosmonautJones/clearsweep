@@ -24,6 +24,7 @@ import { Button, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
 import { KpiTile, Panel, StatusStack } from "@/components/owner/OwnerUI";
 import { FirstSteps } from "@/components/owner/FirstSteps";
 import { UnpaidBalances } from "@/components/owner/UnpaidBalances";
+import { CancelFees, RatingsPanel } from "@/components/owner/FeesAndRatings";
 import { hubRadius, nextHubInsight, useHubs, useOverview, useRateCard } from "@/components/owner/data";
 import { opsRpc } from "@/components/ops/rpc";
 import { money } from "@/lib/format";
@@ -97,6 +98,8 @@ export default function OwnerOverview() {
       </div>
 
       <UnpaidBalances reported={data.unpaid} detached={data.detached} forfeits={data.forfeits} onChanged={reload} />
+      <CancelFees fees={data.cancelFees} onChanged={reload} />
+      <RatingsPanel ratings={data.ratings} tips30d={data.tips30d} />
 
       {/* Clients + reach */}
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">

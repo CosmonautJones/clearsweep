@@ -21,6 +21,22 @@ No secrets go in this file. Name an environment variable, never its value.
 | Preview deployments | Point at the demo Supabase project (Preview-only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_MODE`). The live values are Production-only |
 | Leaked-password protection | Off. Supabase offers it on the Pro plan and above; the project is on Free |
 
+### Waiting for the owner's go-ahead: 0.8.0 (not applied)
+
+Draft PR for 0.8.0 (tips, ratings, texts, late-cancellation fees) is open and **nothing from it is
+on live yet**. When it is approved, in this order:
+
+1. Merge the PR and check the production deploy shows 0.8.0.
+2. Check migration 21 is on live, then apply `20261204000022_v08_tips_ratings_texts_fees.sql`.
+   The fee only counts card agreements made after this step, so the new wording must already be live.
+3. Check grants: `tip_job`, `rate_job`, `crew_rating_summary`, `set_sms_alerts`, `crew_on_the_way`,
+   `owner_waive_cancel_fee` and `owner_retry_cancel_fee` are callable by `authenticated` only, never `anon`.
+4. Optional: set the Google review link and the fee under Pricing (the fee defaults to $40).
+5. Texts stay off until a Twilio account is set up and registered for A2P 10DLC, its keys are set
+   (see `supabase/README.md`, Notifications delivery) and `NEXT_PUBLIC_SMS_ENABLED=true` is added.
+
+Log each step here with the time once it is done.
+
 ### Things to know
 
 - **Migrations on live are not tracked by the Supabase CLI.** Migrations 1–19 were applied as raw

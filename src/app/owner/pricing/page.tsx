@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Crown, PencilLine } from "lucide-react";
 import { Button, ErrorNote, PageLoader } from "@/components/ui";
 import { Panel } from "@/components/owner/OwnerUI";
-import { RateCardForm } from "@/components/owner/RateCardForm";
+import { RateCardForm, ReviewLinkForm } from "@/components/owner/RateCardForm";
 import { QuotePreview } from "@/components/owner/QuotePreview";
 import { usePlans, useRateCard } from "@/components/owner/data";
 import { pct } from "@/lib/format";
@@ -43,6 +43,7 @@ export default function OwnerPricing() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_minmax(0,22rem)] md:items-start">
         <div className="space-y-4 md:order-1">
           <RateCardForm rate={rate} onSaved={reload} onDirty={setDirty} />
+          <ReviewLinkForm rate={rate} onSaved={reload} />
         </div>
 
         <div className="space-y-4 md:sticky md:top-16 md:order-2">

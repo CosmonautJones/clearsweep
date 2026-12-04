@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
-import { BellRing, Loader2, Share } from "lucide-react";
+import { BellRing, Loader2, MessageSquareText, Share } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
-import { ErrorNote } from "@/components/ui";
+import { Button, ErrorNote } from "@/components/ui";
 import { supabase } from "@/lib/supabase";
 import { IS_DEMO } from "@/lib/mode";
 import { pushStateFor, type PushState } from "@/lib/notify/inbox";
 import { rpcErrorMessage } from "@/lib/authLogic";
+import { formatUsPhone } from "@/lib/format";
 import { currentSubscription, disablePush, enablePush, PUSH_CONFIGURED, pushPermission, pushSupport, syncSubscription } from "./pushClient";
 import { useNotificationsAvailability } from "./store";
 
@@ -154,7 +155,6 @@ export function PushToggle({ onEnabled }: { onEnabled?: () => void }) {
     </div>
   );
 }
-
 /**
  * Notifications card for the account menu (live) and the demo menu: this device's push switch plus
  * the account-wide `notify_push` / `notify_email` preferences. Hidden until the notifications
@@ -224,6 +224,94 @@ export function NotificationSettings() {
           />
         </div>
       </div>
+      <ErrorNote>{error}</ErrorNote>
+      <TextAlerts />
+    </div>
+  );
+}
+
+/**
+ * Text alerts are shown only once the business has a texting account (`NEXT_PUBLIC_SMS_ENABLED`)
+ * and the database has the 0.8 columns, so nobody turns on texts that would never come.
+ */
+export const SMS_ENABLED = process.env.NEXT_PUBLIC_SMS_ENABLED === "true";
+
+
+/**
+ * 0.8: opt in to texts for visit reminders and "on my way". Turning it on records consent with the
+ * time (`set_sms_alerts`); replying STOP to any text turns it off on Twilio's side and here.
+ */
+function TextAlerts() {
+  const { profile, refreshProfile } = useAuth();
+  const [phone, setPhone] = useState(() => formatUsPhone(profile?.sms_phone));
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!SMS_ENABLED || IS_DEMO || !profile || !("sms_consent_at" in profile)) return null;
+
+  const on = !!profile.sms_consent_at && !profile.sms_opted_out_at;
+  const stopped = !!profile.sms_opted_out_at;
+
+  async function save(next: boolean) {
+    setSaving(true);
+    setError(null);
+    const { error: e } = await supabase().rpc("set_sms_alerts", { p_phone: next ? phone : null, p_on: next });
+    if (e) {
+      setSaving(false);
+      return setError(rpcErrorMessage(e, "We couldn't save that. Please try again."));
+    }
+    await refreshProfile();
+    setSaving(false);
+    setEditing(false);
+  }
+
+  return (
+    <div className="mt-3 border-t border-line/70 pt-3" data-testid="text-alerts">
+      <p className="flex items-center gap-2 text-[15px] font-semibold">
+        <MessageSquareText className="h-4 w-4 text-brand" aria-hidden /> Text alerts
+      </p>
+      <p className="text-xs leading-snug text-ink-3">The day-before reminder for a clean, and a text when your cleaner is on the way. Nothing else.</p>
+      {on && !editing ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold">On for {formatUsPhone(profile.sms_phone)}</span>
+          <Button size="sm" variant="secondary" disabled={saving} onClick={() => { setPhone(formatUsPhone(profile.sms_phone)); setEditing(true); }}>
+            Change number
+          </Button>
+          <Button size="sm" variant="secondary" loading={saving} onClick={() => void save(false)}>
+            Turn off
+          </Button>
+        </div>
+      ) : (
+        <div className="mt-2 space-y-2">
+          {stopped && !editing && <p className="text-xs font-semibold text-amber-800">You replied STOP, so texts are off. To get them again, reply START to one of our texts, then turn them on here.</p>}
+          <label className="block">
+            <span className="text-xs font-semibold text-ink-2">US mobile number</span>
+            <input
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel-national"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="(734) 555-0123"
+              className="mt-1 w-full rounded-xl border border-line bg-surface-2 p-3 text-sm"
+            />
+          </label>
+          <p className="text-[11px] leading-snug text-ink-3">
+            By turning on texts you agree to get these automated texts from BrightClean at this number. Up to 2 per clean. Consent isn&apos;t a
+            condition of booking. Msg &amp; data rates may apply. Reply STOP to opt out, HELP for help.
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={phone.replace(/\D/g, "").length < 10} loading={saving} onClick={() => void save(true)}>
+              Turn on texts
+            </Button>
+            {editing && (
+              <Button size="sm" variant="secondary" disabled={saving} onClick={() => setEditing(false)}>
+                Keep {formatUsPhone(profile.sms_phone)}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <ErrorNote>{error}</ErrorNote>
     </div>
   );
