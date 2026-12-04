@@ -10,10 +10,15 @@ separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for eac
 
 ## 0.8.1 — 2026-12-04
 
+PR #17. Migration `20261204000023_sim_findings.sql` (apply before deploying; it cannot be applied twice).
+
 What a six-month simulation of the business turned up (about 610 cleans, 60 customers and 8 cleaners
 in the demo database; see `supabase/sim/FINDINGS.md`). Every screen works before the database
 migration too: where a new database function is missing the app does what 0.8.0 did.
 
+- **Fixed: a price change no longer re-rates the cleaner's whole payout.** Approving a scope change
+  used to recalculate the cleaner's pay for the entire clean at today's pay rate. The booked payout
+  now stays, and only the change is paid (or taken back) at the rate the clean was booked at.
 - **Owner Jobs is paged.** It used to draw every job at once (about 14,000 page elements and a
   90,000 px tall page with 610 jobs). It now loads 30 at a time, with "Load more" that also loads by
   itself as you scroll. New: a search box (customer, address or cleaner), a date filter (This week,
