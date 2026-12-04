@@ -27,12 +27,22 @@
 
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
-  --animate-slide-up: slide-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-slide-up: slide-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-slide-down: slide-down 0.2s cubic-bezier(0.4, 0, 1, 1) both;
   --animate-fade-in: fade-in 0.18s ease-out;
+  --animate-fade-out: fade-out 0.2s ease-in both;
 
   @keyframes slide-up {
     from { transform: translateY(100%); }
     to { transform: translateY(0); }
+  }
+  @keyframes slide-down {
+    from { transform: translateY(0); }
+    to { transform: translateY(100%); }
+  }
+  @keyframes fade-out {
+    from { opacity: 1; }
+    to { opacity: 0; }
   }
   @keyframes fade-in {
     from { opacity: 0; }
@@ -71,6 +81,20 @@ body {
 
 body:has(dialog.cs-sheet[open]) {
   overflow: hidden;
+}
+
+/* The dimmed backdrop fades with the sheet instead of snapping on and off. */
+dialog.cs-sheet::backdrop {
+  animation: fade-in 0.2s ease-out both;
+}
+dialog.cs-sheet.cs-sheet-closing::backdrop {
+  animation: fade-out 0.2s ease-in both;
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.cs-sheet::backdrop,
+  dialog.cs-sheet > div {
+    animation: none !important;
+  }
 }
 
 /* iOS Safari zooms the page when a focused field's text is under 16px. Keep form text at 16px on touch screens. */

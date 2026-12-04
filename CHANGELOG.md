@@ -8,6 +8,20 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.8.2 — 2026-12-04
+
+No database change.
+
+- **The owner's demand map opens uncluttered.** It used to pin every clean ever booked (hundreds
+  after a few months). It now opens on "Upcoming & active", with filters for "Needs a cleaner",
+  "Completed" (the history) and "All", each with its count. The "where to open the next hub" advice
+  still uses every clean.
+- **Crew screen buttons** (Call, Checks, Deactivate) are outlined, roomier and span the card, so they
+  read as buttons and the labels no longer crowd the edges.
+- **Sheets open and close smoothly.** On iPhone a sheet could appear near the top of the screen for
+  a moment before settling at the bottom. Every sheet now slides up from the bottom and slides back
+  down when closed, with the dimmed background fading in and out.
+
 ## 0.8.1 — 2026-12-04
 
 PR #17. Migration `20261204000023_sim_findings.sql` (apply before deploying; it cannot be applied twice).
