@@ -1,0 +1,251 @@
+# Six months of real use: the ClearSweep simulator
+
+Fills a **demo** database with about six months of realistic history (roughly 60 customers,
+8 cleaners, 550 to 600 cleans) by calling the app's own database functions as the right
+people, day by day, from 180 days ago up to this minute. Afterwards every screen has
+something real to show: finished cleans with photos and receipts, cleans in progress today,
+walk-throughs waiting, upcoming visits, cancelled and no-show cleans, plan members with
+recurring visits, a crew with checks on file, pending invites, a full notification bell.
+
+Everything lives in schema `sim`, which the API never sees. Nothing in the app is changed.
+
+## Safety
+
+- Every entry point refuses to run unless `app_settings.live = false` **and**
+  `payments_mode = 'simulated'`. Internal steps re-check once per transaction.
+- Simulated accounts are `sim+NNN@clearsweep.demo` (customers 001 to 060, cleaners 901 to
+  911). The app never emails a `@clearsweep.demo` address, and every notification the
+  simulator causes is marked delivered, so no push or email goes out.
+- The seven demo seats are not used as actors, except the demo owner (the only owner there
+  is): the simulator invites, assigns, reschedules and so on as that account. The demo owner
+  and the demo cleaner do receive the notifications any owner / active cleaner would get
+  about simulated cleans (they are removed again by teardown).
+- `sim.teardown()` removes what the simulator created and puts back the two settings its
+  owner changed (rate card, vetting requirement). It drops nothing else.
+
+## Run it (SQL only, one statement per call)
+
+1. **Install**: run `supabase/sim/install.sql` as one batch. If the tool limits batch size,
+   split it at the `-- ===== install.sql part N of 8 =====` lines and run the parts in order.
+2. Then, one call at a time:
+
+```sql
+select sim.setup(seed => 42);     -- the cast and the calendar; writes nothing to the app yet
+select sim.run_days(10);          -- repeat 18 times (each call returns what to run next)
+select sim.finish();              -- today, up to this minute
+select * from sim.check();        -- invariants: every row should have ok = true
+```
+
+Useful in between: `select sim.status();` and
+`select * from sim.log order by kind, n desc;`.
+
+To remove it all again: `select sim.teardown();` (returns what it removed and whether every
+table is back at its row count from before `setup`). To remove the simulator itself as well:
+`drop schema sim cascade;` after the teardown.
+
+### How long a call takes
+
+Measured on the local PostgreSQL 16 (one full run, seed 42):
+
+| call | time |
+| --- | --- |
+| `sim.setup(seed => 42)` | 0.03 s |
+| `sim.run_days(10)`, calls 1 to 18 | 0.26 s rising to 1.6 s (the later days hold more cleans); 17 s in total. A second run after a teardown is slower (up to 2.6 s a call) until autovacuum has caught up |
+| `sim.finish()` | 0.2 s |
+| `sim.check()` | 0.1 s |
+| `sim.teardown()` | 0.5 s |
+
+A small hosted database is several times slower; ten days per call leaves a wide margin
+under a 60-second limit. If a call ever takes more than about 25 seconds, switch to
+`select sim.run_days(5);`. Each call is one transaction: if it fails or times out, nothing
+of it is kept and it can simply be run again. `run_days` stops at yesterday by itself, so
+calling it once too often does no harm; `finish()` also catches up to three missing days.
+
+One run adds about 35 MB to the database (most of it reusable space left by row updates).
+
+### Options
+
+- `sim.setup(seed => 42, days => 180, password => null)`: another `seed` gives another
+  history (same seed, same history: see "What is deterministic"). `days` between 30 and 400.
+  `password` is what the simulated accounts sign in with. The default is the demo seats'
+  public password, so the demo's "view as" picker (`public.demo_cast()`, 0.8.1) can open
+  them; `password => null` gives every account a random password nobody knows.
+- `sim.enable_signin(password => 'clearsweep-demo')`: sets that password on every simulated
+  account of a run that is already in place. For a database populated before 0.8.1 (whose
+  `sim` schema does not have the function yet) run `enable-signin.sql` first. `go_live()`
+  locks every `@clearsweep.demo` account, these included.
+
+## How time works
+
+The app's functions stamp everything with `now()` and check their rules against `now()`
+(free-cancellation window, rush fee, booking horizon, "pick a time in the future", invite
+expiry, reminders, recurring visits two weeks ahead). The simulator cannot change `now()`, so
+it moves the data instead:
+
+**While day D is being simulated, every simulated job row is stored k = (real today − D)
+calendar days ahead of its true date.** The app therefore sees day D as today: a clean booked
+for D+5 really is five days away when `confirm_clean` runs, a cancellation the day before
+really is inside the 48 hours, a visit generated by `generate_recurring_visits()` really lands
+within its 14 days. After each simulated day all those rows are moved one day back, so when
+the simulation reaches the real today, k is 0 and every date is the true one.
+
+Everything that is *not* a job row never lives in that frame. Right after each app call the
+simulator re-stamps what the call just wrote (recognisable because it carries the
+transaction's `now()`) with the true historical moment, down to the minute of the simulated
+day: rooms, photos, messages, payments, scope requests, entry notes, owner notes,
+notifications, vetting, the new hub, accounts. Dates the app printed into notification text
+("…on Sat, Dec 5 at 8:00 AM") are replaced by the true date in the same step.
+
+What is shifted, precisely:
+
+| what | how |
+| --- | --- |
+| `jobs`: `scheduled_window`, `scheduled_end`, `created_at`, `accepted_at`, `started_at`, `submitted_at`, `approved_at`, `completed_at`, `cancelled_at`, `auto_approve_at` | stored in the frame, moved back one Detroit calendar day per simulated day (wall-clock time kept across DST) |
+| `jobs.updated_at` | set to the time of the simulator's last change to that job |
+| `crew_invites`: `created_at`, `expires_at`, `accepted_at`, `revoked_at`, `emailed_at` | in the frame, like jobs (so an invite really expires after 14 days) |
+| `profiles.visit_weekday` of simulated members | in the frame too: a weekday is a calendar value, so it rotates by one each night |
+| `job_rooms`, `job_photos`, `messages`, `payments`, `scope_adjustments`, `job_access`, `job_owner_notes`, `notifications` (`created_at`, `delivered_at`, `read_at`), `crew_vetting.checked_at`, `hubs.created_at`, `rate_card.updated_at`, `profiles.created_at`, `auth.users` / `auth.identities` | true time, written once, right after the call |
+
+A finished clean that nothing looks at any more is moved to its true dates the same night
+and left alone from then on ("frozen"); a member's baseline clean and latest maintenance
+visit stay in the frame because the recurring-visit generator counts the cadence from them.
+
+To re-date job rows the two UPDATE triggers on `jobs` have to be silent (`jobs_touch` would
+overwrite `updated_at`, `jobs_notify_update` would announce every shift as a reschedule).
+The simulator does that with `session_replication_role = replica` for the duration of the
+nightly statement, or, where the role may not set that, with
+`alter table public.jobs disable / enable trigger user` inside the same transaction. Both
+paths are tested; `sim.setup()` reports which one it will use (`trigger_mode`).
+
+If the real date changes between two calls (a run started before midnight), the next call
+first moves the frame along by a day. Nothing else needs to be done.
+
+### Where the real clock still shows
+
+The simulated day is "today", but the time of day the app sees is the real one. The
+simulator therefore only does things whose outcome is the same at any hour, and steps in at
+five places:
+
+1. **Rush cleans.** A rush fee applies to a window less than 24 hours from `now()`. An
+   emergency booking takes the 8 to 11 AM window of the next day (or of the same day when
+   the run happens before 7:24 AM Detroit time). The count of rush cleans is the same either
+   way; which morning they fall on depends on the hour of the run. Ordinary bookings are
+   always at least two days out, free cancellations at least three, late ones the day before.
+2. **Auto-approval.** After `submit_job` the job's `auto_approve_at` is parked two days out,
+   so neither the simulator's own cron call nor the database's real cron can approve it at
+   the wrong moment. When a customer never reviews, the simulator brings that one job's
+   `auto_approve_at` to an hour ahead, runs `notify_due()` (the four-hour reminder), brings
+   it just behind `now()` and runs `auto_approve_due()`; both land stamped at their true
+   moments (24 hours after submission). `finish()` gives cleans still waiting for their
+   walk-through their true auto-approval time back.
+3. **Recurring visits.** `generate_recurring_visits()` skips a member who still has an
+   upcoming visit, and "upcoming" for a visit *today* depends on the hour. Members with a
+   visit today therefore sit that day's run out (paused through `set_visit_preference` and
+   resumed right after); their next visit is booked the next morning. Generated visits are
+   stamped 15:00 UTC, the time of the real cron job.
+4. **Today.** `finish()` simulates the real today only up to `now()`: cleans whose window has
+   not started stay booked, a clean under way stops at the room it would be in. Two of
+   today's cleans that are under way are kept in progress (each the last one of its cleaner's
+   day). Should fewer than two be in progress or awaiting a walk-through (a run in the small
+   hours), the nearest upcoming assigned cleans are started so those screens are not empty;
+   they then show a start time before their window.
+
+5. **No-shows.** Since 0.8.1 a no-show can only be recorded once the arrival window has
+   started, and the app compares that window with the real clock. When the run happens
+   earlier in the day than the window, the clean is held on the day before for that one call
+   (triggers silent) and put back right after, with the date the app printed in its
+   notifications corrected. The history is the same at any hour.
+
+## What happens in the six months
+
+All through the app's functions, as the customer, the cleaner or the owner (JWT claims set
+the way PostgREST sets them and the role switched to `authenticated`, so grants and RLS
+apply; `service_role` for the two invite-email functions; no role for the cron functions).
+
+- **Customers** (60, joining over time, around Ypsilanti / Ann Arbor; 12 beyond the free
+  radius so travel fees occur; 3 outside the service area who are refused): sign up, book the
+  baseline deep clean through `quote_job` → `confirm_clean` (20 choose a plan), then book
+  again at their own rhythm: one-time cleans, extra maintenance visits, deep cleans paid with
+  a plan credit, rush cleans. Entry notes, chat messages, notification settings.
+- **Plan members**: `set_visit_preference`, recurring visits from the daily generator (and
+  now and then the owner's "book due visits now"), pauses, a changed weekday.
+- **Cleaners** (11 invited: 8 join over time, 1 invite is revoked and sent again, 1 runs out,
+  2 are still pending at the end): accept the invite, go online, claim cleans or get them
+  assigned, hand some back, start, before photo / checklist / after photo room by room,
+  extra checkpoint photos, scope-change requests, submit, touch-ups.
+- **Reviews**: approve the same day or the next morning, flag rooms for a touch-up (about
+  10%), or never answer (reminder and auto-approval by the cron functions).
+- **Cancellations and no-shows**: free cancellations (refund), late ones (deposit kept),
+  owner cancellations, customer no-shows, crew no-shows followed by a reschedule.
+- **Owner**: invites, the vetting checklist in two steps, vetting required from day 100 to
+  day 165 (off again at the end so the demo cleaner is not locked out), two rate changes
+  (day 62 and day 131), a second hub (day 88), a cleaner deactivated on day 118 after their
+  cleans were handed to others, assignments and reassignments, reschedules, private notes,
+  messages as BrightClean, the notification bell.
+- **Refusals on purpose** (counted in `sim.log` as `refusal`, about 200 over 39 different
+  rules): outside the service area, no baseline yet, stale quote, changed replay of a
+  checkout, booking beyond the horizon, room without a photo, too close to reschedule,
+  changed cancellation terms, cancelling a started clean, job already taken, checks not on
+  file, deactivated cleaner, submit with a photo missing, review twice, answering a scope
+  request twice, stale rate-card page, bad rate value, owner-only functions called by
+  customers and cleaners, functions and tables not open to the app's role, the owner's
+  payment tools on a clean with nothing owed, and the three rules of 0.8.1: a second clean in
+  a window the cleaner already holds (claiming, assigning, moving: `CS012`), a no-show before
+  the arrival window (`CS013`), and a submit without a Before and an After photo in every
+  room (`CS014`).
+
+**Living with the overlap rule.** The simulator plans a cleaner's day more strictly than the
+app (one clean per window, six hours apart, two a day), so claims and assignments are never
+refused. Moves can be: when the owner moves an assigned clean to a time at which its cleaner
+holds another one, the app refuses, the owner takes the cleaner off, moves the clean and it
+is dispatched again; a customer who is refused writes to the office and the owner moves it.
+
+`sim.log` has three more kinds: `error` (an app call that failed when it should not have:
+there were none in the test runs), `observation` (things the database allows that one might
+expect it to refuse, tried and rolled back at once; since 0.8.1 one is left: a submit with
+every photo but nothing ticked on the checklist) and `note`.
+
+### What is deterministic
+
+The cast, every decision and every time of day come from the seed through hashes, not from
+`random()`. Two runs with the same seed on the same day give the same history (the local
+test compares them). Three things follow the real clock instead: which morning a rush clean
+is on, how far today's cleans have got, and ids generated by the database.
+
+### Not covered, and why
+
+- **Balance failures, retries, unpaid balances, paid-offline, write-off**: in simulated
+  payment mode a balance is recorded as paid the moment a clean is approved and no payment
+  task ever exists, so there is nothing to fail. The simulator calls the owner's four payment
+  tools on finished cleans and counts their refusals; the "unpaid" lists stay empty.
+- **Stripe checkout and the `pay_*` functions**: card mode only.
+- **Push subscriptions**: a fake endpoint would make the app try to deliver to it.
+- **`reset_demo()`, `go_live()`, `lock_demo_accounts()`**: deliberately never called.
+- Emails are not sent (the invite functions are called, the mail is not).
+
+## Things to know while the data is in place
+
+- **Reset demo** (the demo menu, and the e2e suite's teardown) runs `reset_demo()`, which
+  deletes *all* rows of `crew_vetting` and `job_owner_notes`, every invite the demo owner
+  sent, and turns the vetting requirement off. The simulated cleaners' checks, the owner's
+  notes and the pending invites are gone after it. Jobs, people and everything else stay.
+- The e2e suite expects a demo with one cleaner and default prices (for example
+  "exactly one cleaner to choose from"). Run `sim.teardown()` before running it.
+- The owner's rate card ends at the simulated owner's values (deep base 475, cleaner pay
+  78%, …). Teardown restores the values from before `setup`, unless somebody changed the
+  rate card again in the meantime (then it is left alone and the result says so).
+- Between two calls the database's real cron jobs keep running. Auto-approval cannot touch a
+  simulated clean (see above); reminders the real cron writes for simulated cleans are
+  adopted and re-dated by the next call.
+- If a real person (the demo cleaner) takes a simulated clean between two calls, the
+  simulator leaves that clean to them.
+
+## Files
+
+| file | |
+| --- | --- |
+| `install.sql` | schema `sim`: state tables and functions |
+| `enable-signin.sql` | only for a database populated before 0.8.1: adds `sim.enable_signin()` to its existing `sim` schema |
+| `tests/sim.sql` | smoke test: a 45-day run, all checks, teardown, the safety switch; one transaction, rolled back |
+| `tests/local.sh` | full local proof: fresh database, install, smoke test, full run, check, teardown back to the starting row counts, second run with the same history |
+| `FINDINGS.md` | what the simulation turned up in the app |

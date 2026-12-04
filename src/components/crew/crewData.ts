@@ -84,6 +84,18 @@ export function normalizeJob(j: Job): Job {
   };
 }
 
+/** A row of `crew_jobs_page` (0.8.1): the job without its `quote`, plus what the card needs. */
+export type CrewPagedJob = Job & { sort_at: string | null; room_count: number | null; customer_name: string | null };
+
+export function pagedCrewJob(r: Record<string, unknown>): CrewPagedJob {
+  return {
+    ...normalizeJob({ quote: null, ...r } as unknown as Job),
+    sort_at: typeof r.sort_at === "string" ? r.sort_at : null,
+    room_count: r.room_count == null ? null : num(r.room_count),
+    customer_name: typeof r.customer_name === "string" && r.customer_name ? r.customer_name : null,
+  };
+}
+
 export function normalizeRoom(r: JobRoom): JobRoom {
   return {
     ...r,

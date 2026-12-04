@@ -17,6 +17,8 @@ import { RescheduleSheet } from "@/components/schedule/RescheduleSheet";
 import { supabase } from "@/lib/supabase";
 import { money, windowLabel } from "@/lib/format";
 import { NOTE_MAX, isNotSetUp, opsErrorMessage, ownerActions } from "@/lib/ops";
+import { noShowTooEarly, refusalOf, windowStartLabel } from "@/lib/refusals";
+import { Sheet } from "@/components/ui/Sheet";
 import type { Job } from "@/lib/types";
 
 type Open = null | "assign" | "reschedule" | "cancel" | "crew" | "customer" | "chat" | "retry" | "offline" | "resolve";
@@ -39,12 +41,24 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
   // The job row says so itself (`checking`); on a database without that value, the overview does.
   const looked = useOutcomeUnknown(job.id, owed?.status === "failed", noteVersion);
   const unknown = owed?.status === "checking" ? true : looked;
+  // 0.8.1: a no-show can only be recorded once the arrival window has started. Before that the two
+  // rows stay where people look for them, but lead to the right action instead (cancel / unassign).
+  // `early` also covers the server saying so (CS013) when this device's clock is ahead.
+  const [refusedEarly, setRefusedEarly] = useState(false);
+  const early = noShowTooEarly(job) || refusedEarly;
+  const noShow = async (who: "crew" | "customer") => {
+    const { error: e } = await opsRpc("report_no_show", { p_job_id: job.id, p_who: who });
+    // The confirmation gives way to the "too early" sheet, which offers what can be done now.
+    if (refusalOf(e)?.kind === "too_early") setRefusedEarly(true);
+    return e;
+  };
   const crewFirst = person(crew) || "The cleaner";
   const customerName = person(customer) || "The customer";
 
   useEffect(() => {
     setOpen(null);
     setNotice(null);
+    setRefusedEarly(false);
   }, [job.id]);
 
   // A status line describes the last action only: opening the next action clears it.
@@ -125,10 +139,10 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
           <p className="mb-1.5 text-xs font-semibold text-ink-3">If something went wrong</p>
           <Group>
             {a.crewNoShow && (
-              <Row icon={UserRoundX} label="Cleaner didn't show" sub="Back to open for reassignment" onClick={() => setOpen("crew")} />
+              <Row icon={UserRoundX} label="Cleaner didn't show" sub={early ? `Can be recorded from ${windowStartLabel(job.scheduled_window)}` : "Back to open for reassignment"} onClick={() => setOpen("crew")} />
             )}
             {a.customerNoShow && (
-              <Row icon={DoorClosed} label="Customer wasn't there" sub="Cancel and keep the deposit" onClick={() => setOpen("customer")} />
+              <Row icon={DoorClosed} label="Customer wasn't there" sub={early ? `Can be recorded from ${windowStartLabel(job.scheduled_window)}` : "Cancel and keep the deposit"} onClick={() => setOpen("customer")} />
             )}
             {a.cancel && (
               <Row
@@ -191,13 +205,24 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
         onClose={() => setOpen(null)}
         onDone={done}
       />
+      <TooEarlySheet
+        open={early && (open === "crew" || open === "customer")}
+        who={open === "crew" ? "crew" : "customer"}
+        starts={windowStartLabel(job.scheduled_window)}
+        name={open === "crew" ? crewFirst : customerName}
+        canCancel={a.cancel}
+        canUnassign={a.unassign}
+        onClose={() => setOpen(null)}
+        onCancelInstead={() => setOpen("cancel")}
+        onUnassignInstead={() => setOpen("assign")}
+      />
       <ConfirmSheet
-        open={open === "crew"}
+        open={!early && open === "crew"}
         onClose={() => setOpen(null)}
         title="Cleaner didn't show?"
         confirmLabel="Yes, send back to open"
         danger
-        run={async () => (await opsRpc("report_no_show", { p_job_id: job.id, p_who: "crew" })).error}
+        run={() => noShow("crew")}
         onDone={() => done(`Marked as a no-show. ${crewFirst} is off this clean and it's open again.`)}
       >
         <p>
@@ -210,12 +235,12 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
         </ul>
       </ConfirmSheet>
       <ConfirmSheet
-        open={open === "customer"}
+        open={!early && open === "customer"}
         onClose={() => setOpen(null)}
         title="Customer wasn't there?"
         confirmLabel={job.deposit_amount > 0 ? "Yes, cancel & keep deposit" : "Yes, cancel the clean"}
         danger
-        run={async () => (await opsRpc("report_no_show", { p_job_id: job.id, p_who: "customer" })).error}
+        run={() => noShow("customer")}
         onDone={() => done("Cancelled as a customer no-show. The deposit was kept.")}
       >
         <p>
@@ -238,6 +263,72 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
         </ul>
       </ConfirmSheet>
     </section>
+  );
+}
+
+/**
+ * Shown instead of the no-show confirmation while the arrival window hasn't started: says why, and
+ * offers what the owner can do now (cancel the clean; for a cleaner, unassign or reassign).
+ */
+function TooEarlySheet({
+  open,
+  who,
+  starts,
+  name,
+  canCancel,
+  canUnassign,
+  onClose,
+  onCancelInstead,
+  onUnassignInstead,
+}: {
+  open: boolean;
+  who: "crew" | "customer";
+  starts: string;
+  name: string;
+  canCancel: boolean;
+  canUnassign: boolean;
+  onClose: () => void;
+  onCancelInstead: () => void;
+  onUnassignInstead: () => void;
+}) {
+  const crew = who === "crew";
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Too early for a no-show"
+      footer={
+        <div className="flex gap-2">
+          <Button variant="secondary" size="lg" className="shrink-0 px-5 max-[379px]:px-4" onClick={onClose}>
+            Not now
+          </Button>
+          {crew && canUnassign ? (
+            <Button size="lg" className="min-w-0 flex-1 px-4 leading-tight" onClick={onUnassignInstead}>
+              Reassign or unassign
+            </Button>
+          ) : canCancel ? (
+            <Button variant="danger" size="lg" className="min-w-0 flex-1 px-4 leading-tight" onClick={onCancelInstead}>
+              Cancel this clean instead
+            </Button>
+          ) : null}
+        </div>
+      }
+    >
+      <div className="space-y-3 text-[15px] text-ink-2">
+        <p>
+          A no-show can only be recorded once the arrival window has started: <b className="text-ink">{starts}</b>. Until then nobody has missed anything.
+        </p>
+        {crew ? (
+          <p>
+            If <b className="text-ink">{name}</b> can&apos;t make it, take them off the clean now: it goes back to open, or you can give it to someone else. The customer&apos;s booking doesn&apos;t change.
+          </p>
+        ) : (
+          <p>
+            To call this clean off before then, <b className="text-ink">cancel it instead</b>. You choose there whether <b className="text-ink">{name === "The customer" ? "the customer" : name}</b> gets the deposit back.
+          </p>
+        )}
+      </div>
+    </Sheet>
   );
 }
 

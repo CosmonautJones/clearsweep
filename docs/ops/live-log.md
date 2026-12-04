@@ -10,9 +10,9 @@ No secrets go in this file. Name an environment variable, never its value.
 
 | Thing | State |
 | --- | --- |
-| App version on production | 0.8.0 (merge of PR #15) |
+| App version on production | 0.8.1 (merge of PR #17) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
-| Migrations applied | All 22 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03; see below |
+| Migrations applied | All 23 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
 | Text messages | Off. No Twilio account yet; `NEXT_PUBLIC_SMS_ENABLED` not set |
 | Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
@@ -50,6 +50,22 @@ No secrets go in this file. Name an environment variable, never its value.
   it was applied, not the file's own date. Migrations 1–21 on live are not recorded there.
 
 ## Log
+
+### 2026-12-04, overnight (Detroit time) — 0.8.1 live, six months of simulated history on the demo
+
+- **Demo database:** the simulator (`supabase/sim/install.sql`, schema `sim`) was installed and run
+  with seed 42: 180 days, 604 simulated cleans, 60 customers, 11 cleaners invited. `sim.check()`
+  36 of 36, no unexpected errors. Nothing was reset and nothing was torn down; the data is meant to
+  stay. `Reset demo data` and the end-to-end suite must not be run while it is wanted.
+- **Migration 23 (`sim_findings`)** applied to the demo and then to live through the Supabase
+  connector, each in one transaction. After each apply the 21 functions it creates or replaces were
+  compared with a local build of the file (source, grants, security and settings): identical on
+  both. The four new indexes exist on both. Live stayed `live = true`, `payments_mode = stripe`.
+- **Demo only:** `supabase/sim/enable-signin.sql` then `select sim.enable_signin();` gave the 68
+  simulated accounts the public demo password so the "More people" picker can sign in as them.
+- **Demo site** deployed from `release/0.8.1` before the merge and checked with Playwright against
+  the simulated data: owner Jobs 1,027 page elements (was 14,174), search and filters, and the
+  cleaner and customer screens viewed as simulated people. No browser errors.
 
 ### 2026-12-03, late evening (Detroit time) — 0.8.0 live
 
