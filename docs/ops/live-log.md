@@ -6,13 +6,15 @@ applied to live, a setting changes or a production deploy is made by hand.
 
 No secrets go in this file. Name an environment variable, never its value.
 
-## How live is set up (as of 2026-12-03, 5:40 PM Detroit time)
+## How live is set up (as of 2026-12-03, 11:45 PM Detroit time)
 
 | Thing | State |
 | --- | --- |
-| App version on production | 0.7.4 (merge of PR #14) |
+| App version on production | 0.8.0 (merge of PR #15) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
-| Migrations applied | All 21 in `supabase/migrations/`. 20 and 21 were applied on 2026-12-03; see below |
+| Migrations applied | All 22 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03; see below |
+| Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
+| Text messages | Off. No Twilio account yet; `NEXT_PUBLIC_SMS_ENABLED` not set |
 | Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
 | Extensions | `pg_cron` 1.6.4, `pg_net` 0.20.4 |
 | Notification hand-off | `private.notify_config` set to `https://clearsweep-live.vercel.app/api/notify/dispatch` with a 64-character secret that matches `NOTIFY_SECRET` |
@@ -21,21 +23,12 @@ No secrets go in this file. Name an environment variable, never its value.
 | Preview deployments | Point at the demo Supabase project (Preview-only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_MODE`). The live values are Production-only |
 | Leaked-password protection | Off. Supabase offers it on the Pro plan and above; the project is on Free |
 
-### Waiting for the owner's go-ahead: 0.8.0 (not applied)
+### Still to do for 0.8.0
 
-Draft PR for 0.8.0 (tips, ratings, texts, late-cancellation fees) is open and **nothing from it is
-on live yet**. When it is approved, in this order:
-
-1. Merge the PR and check the production deploy shows 0.8.0.
-2. Check migration 21 is on live, then apply `20261204000022_v08_tips_ratings_texts_fees.sql`.
-   The fee only counts card agreements made after this step, so the new wording must already be live.
-3. Check grants: `tip_job`, `rate_job`, `crew_rating_summary`, `set_sms_alerts`, `crew_on_the_way`,
-   `owner_waive_cancel_fee` and `owner_retry_cancel_fee` are callable by `authenticated` only, never `anon`.
-4. Optional: set the Google review link and the fee under Pricing (the fee defaults to $40).
-5. Texts stay off until a Twilio account is set up and registered for A2P 10DLC, its keys are set
-   (see `supabase/README.md`, Notifications delivery) and `NEXT_PUBLIC_SMS_ENABLED=true` is added.
-
-Log each step here with the time once it is done.
+- Optional: set the Google review link under Pricing.
+- Texts stay off until a Twilio account is set up and registered for A2P 10DLC (needs the LLC's
+  EIN), its keys are set (see `supabase/README.md`, Notifications delivery) and
+  `NEXT_PUBLIC_SMS_ENABLED=true` is added.
 
 ### Things to know
 
@@ -50,11 +43,28 @@ Log each step here with the time once it is done.
 
 - **The demo database is separate and runs ahead of live on purpose.** Preview deployments and the
   public demo use the demo Supabase project (simulated payments, demo accounts). A new migration is
-  applied there first and tested before it goes to live. As of 2026-12-04 the demo has migrations
-  1–22; live has 1–21. On the demo, migration 19 was applied without being recorded by the migration
+  applied there first and tested before it goes to live. As of 2026-12-04 the demo and live both
+  have migrations 1–22. On the demo, migration 19 was applied without being recorded by the migration
   tool; its functions were checked against the repo file before 20 was applied.
+- **Migration 22 on live is recorded by the migration tool** under the version stamp of the moment
+  it was applied, not the file's own date. Migrations 1–21 on live are not recorded there.
 
 ## Log
+
+### 2026-12-03, late evening (Detroit time) — 0.8.0 live
+
+- **About 11:00 PM** — PR #15 (0.8.0) merged by the owner. Production deploy Ready, no runtime
+  errors. The new parts stayed hidden until the migration.
+- **11:08 PM** — Owner said yes to applying migration 22 to live. The first two tries timed out
+  waiting for the approval prompt; checked after each that nothing had been half applied.
+- **11:41 PM** — Applied `20261204000022_v08_tips_ratings_texts_fees.sql` to live. Checked: the
+  ratings table and new functions exist, the fee setting is $40, no existing clean carries a fee
+  (it applies only to cleans booked from now on), the new functions are callable by signed-in
+  users only, the security check shows nothing new, and no runtime errors.
+- **11:43 PM** — Clicked through the 0.8.0 screens on the preview deploy (demo database): approving
+  a walk-through, rating a clean 4 stars with a comment, a $42 tip, the cleaner's Earnings showing
+  the tip and the 4.0 rating, the owner overview's "Ratings & tips" panel, and the $40 fee and
+  Google review link settings under Pricing. All worked. Texts stayed hidden, as expected.
 
 ### 2026-12-03, evening (Detroit time) — demo database only, live not touched
 
