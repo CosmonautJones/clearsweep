@@ -3,6 +3,22 @@
 Runs: seeds 42, 7 and 2026, 180 days each, about 22,000 app calls per run, on the local
 PostgreSQL 16 with migrations 1 to 21 (v0.7.4). Simulated payments, demo database.
 
+## Status since 0.8.1 (migration 20261204000023)
+
+Findings 1 to 4 are fixed in the app, and the simulator now expects the fixes:
+
+| finding | now |
+| --- | --- |
+| 1. scope change re-rates the payout | the booked payout stays; the difference is paid at the rate inside the clean's own quote. `sim.check()` requires it exactly |
+| 2. two cleans in one window | refused with `CS012` (claim, assign, move); checked, and probed on day 75 |
+| 3. early customer no-show | refused with `CS013` until the arrival window starts (cleaner no-shows too) |
+| 4. After photos only | refused with `CS014`: a Before and an After photo for every room. An unticked checklist is still accepted |
+| 6. two failing suites | all seven suites pass on migrations 1 to 23 |
+
+Re-run on migrations 1 to 23, seeds 42, 7 and 2026: 39 of 39 checks, no unexpected error,
+203 to 215 expected refusals. Findings 5, 7 (now with paged lists) and 8 stand as written.
+The text below is the report as it was written against 0.7.4.
+
 ## Summary
 
 - **No app function failed unexpectedly.** `sim.log` holds no `error` row in any run; about

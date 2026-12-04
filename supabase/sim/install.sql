@@ -562,7 +562,10 @@ end $$;
 -- ---------------------------------------------------------------------------------------------
 -- setup: the cast and the calendar (nothing is written to the app's tables yet)
 -- ---------------------------------------------------------------------------------------------
-create function sim.setup(seed integer default 42, days integer default 180, password text default null)
+-- password: what the simulated accounts sign in with. The default is the demo seats' public
+-- password, so the demo's "view as" picker (public.demo_cast()) can open them; null gives
+-- every account a random password nobody knows.
+create function sim.setup(seed integer default 42, days integer default 180, password text default 'clearsweep-demo')
 returns jsonb language plpgsql as $$
 declare
   v_owner uuid; v_n integer; v_start date; v_roles boolean := true; v_mode text := 'replica';
@@ -696,6 +699,25 @@ begin
 end $$;
 
 -- Row counts of the app's tables (used for the before / after comparison and by sim.check()).
+-- One-off for a database that was populated before the demo's "view as" picker existed: gives
+-- every simulated account the demo seats' password (or the one passed), and makes accounts the
+-- simulation creates later use it too. Demo databases only (sim.guard()); public.go_live()
+-- locks every @clearsweep.demo account, these included.
+create function sim.enable_signin(password text default 'clearsweep-demo') returns jsonb language plpgsql as $$
+declare v_hash text; n integer;
+begin
+  perform sim.guard();
+  if password is null or char_length(password) < 8 then raise exception 'sim: the password needs at least 8 characters'; end if;
+  if not exists (select 1 from sim.cfg where id = 1) then raise exception 'sim: no simulation is set up'; end if;
+  v_hash := extensions.crypt(password, extensions.gen_salt('bf'));
+  update auth.users u set encrypted_password = v_hash
+  where u.id in (select uid from sim.people) and u.email ~ '^sim\+[0-9]+@clearsweep\.demo$';
+  get diagnostics n = row_count;
+  update sim.cfg set pwd_hash = v_hash where id = 1;
+  return jsonb_build_object('accounts', n, 'sign_in_with', 'the demo password, like the demo seats',
+    'undo', 'select sim.enable_signin(gen_random_uuid()::text);');
+end $$;
+
 create function sim._counts() returns jsonb language plpgsql as $$
 declare r record; res jsonb := '{}'::jsonb; n bigint;
 begin
@@ -875,10 +897,19 @@ end $$;
 -- ---------------------------------------------------------------------------------------------
 -- Crew scheduling
 -- ---------------------------------------------------------------------------------------------
--- A cleaner is free for a job when they have at most one other clean that Detroit day and its
--- arrival window starts at least six hours away.
+-- The app's rule since 0.8.1 (CS012), written out again here so the simulator checks it
+-- independently: does this cleaner hold another clean whose arrival window overlaps this one?
+create function sim._busy(p_crew uuid, p_job uuid, p_window timestamptz, p_end timestamptz) returns boolean language sql stable as $$
+  select exists (select 1 from public.jobs h
+                 where h.crew_id = p_crew and h.id <> p_job and h.status in ('accepted', 'in_progress', 'scope_adjustment_pending')
+                   and h.scheduled_window < coalesce(p_end, p_window + interval '2 hours')
+                   and coalesce(h.scheduled_end, h.scheduled_window + interval '2 hours') > p_window);
+$$;
+-- A cleaner is free for a job when they have at most one other clean that Detroit day, its
+-- arrival window starts at least six hours away, and the app would not refuse it as overlapping.
 create function sim._crew_free(p_crew uuid, p_job uuid) returns boolean language sql stable as $$
   select count(*) < 2 and coalesce(min(abs(extract(epoch from (o.scheduled_window - j.scheduled_window)))), 1e9) >= 6 * 3600
+         and not sim._busy(p_crew, j.id, j.scheduled_window, j.scheduled_end)
   from public.jobs j
   left join public.jobs o on o.crew_id = p_crew and o.id <> j.id
     and o.status in ('accepted', 'in_progress', 'scope_adjustment_pending', 'pending_review', 'touch_up')
@@ -937,6 +968,31 @@ begin
 end $$;
 
 -- The owner sorts out a clean nobody can take: move it a day or two, or cancel with a refund.
+-- Moves a clean to a new window, as its customer or as the owner. Since 0.8.1 the app refuses
+-- to move an assigned clean onto another clean of its cleaner (CS012). The simulator knows
+-- beforehand (sim._busy) and plays it the way the screens suggest: the customer is refused and
+-- writes to the office (the caller's part); the owner is refused, takes the cleaner off the
+-- clean and moves it then. Returns null when the clean was not moved.
+create function sim._move(p_job uuid, p_owner boolean, p_w timestamptz, p_e timestamptz) returns text language plpgsql as $$
+declare j public.jobs; x text;
+  v_call text := format('public.reschedule_job(%L, %L::timestamptz, %L::timestamptz)', p_job, p_w, p_e);
+begin
+  select * into j from public.jobs where id = p_job;
+  if j.crew_id is null or not sim._busy(j.crew_id, j.id, p_w, p_e) then
+    if p_owner then return sim.as_owner('reschedule_job (owner)', v_call); end if;
+    return sim.as_user(j.customer_id, 'reschedule_job', v_call);
+  end if;
+  if not p_owner then
+    perform sim.as_user(j.customer_id, 'reschedule_job (cleaner not free)', v_call, 'CS012');
+    return null;
+  end if;
+  perform sim.as_owner('reschedule_job (owner, cleaner not free)', v_call, 'CS012');
+  x := sim.as_owner('assign_job (unassign)', format('public.assign_job(%L, null)', p_job));
+  if x is null then return null; end if;
+  update sim.jobs set crew = null where job_id = p_job;
+  return sim.as_owner('reschedule_job (owner)', v_call);
+end $$;
+
 create function sim._rescue(p_job uuid, p_t timestamptz) returns void language plpgsql as $$
 declare j public.jobs; s sim.jobs; w timestamptz; nw timestamptz; x text; key text;
 begin
@@ -946,14 +1002,15 @@ begin
   w := sim.tru(j.scheduled_window);
   if s.rescued < 2 then
     nw := sim.ts(greatest(sim.ldate(w) + sim.ui(key || 'd', 1, 2), sim.d() + 1), (w at time zone sim.tz())::time::interval);
-    x := sim.as_owner('reschedule_job (owner)', format('public.reschedule_job(%L, %L::timestamptz, %L::timestamptz)',
-           p_job, sim.live(nw), sim.live(nw) + (j.scheduled_end - j.scheduled_window)));
+    x := sim._move(p_job, true, sim.live(nw), sim.live(nw) + (j.scheduled_end - j.scheduled_window));
     if x is not null then
       perform sim._settle(p_job, p_t);
       update sim.jobs set rescued = rescued + 1 where job_id = p_job;
       delete from sim.events where job_id = p_job and kind in ('start', 'dispatch');
       perform sim.ev(nw + sim.mins(key || 'st', -5, 35), 'start', p_job);
-      if j.status = 'open' then perform sim.ev(p_t + sim.mins(key || 'dsp', 20, 90), 'dispatch', p_job); end if;
+      if (select status from public.jobs where id = p_job) = 'open' then   -- it was open, or its cleaner was not free at the new time
+        perform sim.ev(p_t + sim.mins(key || 'dsp', 20, 90), 'dispatch', p_job);
+      end if;
       perform sim.ev(p_t + interval '3 minutes', 'msg', p_job, null, '{"from":"owner","topic":"moved"}');
       return;
     end if;
@@ -1112,8 +1169,13 @@ begin
   if v_mode = 'cust' and w - sim.ts(sim.d() + 1, '0') < make_interval(secs => free_h * 3600) then v_mode := 'close'; end if;
   if v_mode = 'cust' then
     nw := sim.ts(sim.ldate(w) + sim.ui(key || 'd', 1, 6), sim._slot(key || 'slot', p.win));
-    x := sim.as_user(j.customer_id, 'reschedule_job', format('public.reschedule_job(%L, %L::timestamptz, %L::timestamptz)',
-           j.id, sim.live(nw), sim.live(nw) + interval '3 hours'));
+    x := sim._move(j.id, false, sim.live(nw), sim.live(nw) + interval '3 hours');
+    if x is null and j.crew_id is not null and sim._busy(j.crew_id, j.id, sim.live(nw), sim.live(nw) + interval '3 hours') then
+      -- "Your cleaner isn't free in that arrival window. Choose another time, or message us."
+      perform sim._msg(j.id, j.customer_id, 'Hi, I need to move my clean but the app says my cleaner isn''t free at the time I picked. Could you find me another slot that week?', e.at + interval '2 minutes');
+      perform sim.ev(e.at + sim.mins(key || 'own', 15, 90), 'resched', j.id, null, '{"mode":"owner","asked":true}');
+      return;
+    end if;
   elsif v_mode = 'close' then
     if w - sim.ts(sim.d(), '0') >= make_interval(secs => free_h * 3600) or w <= e.at then return; end if;
     nw := sim.ts(sim.ldate(w) + sim.ui(key || 'd', 2, 5), sim._slot(key || 'slot', p.win));
@@ -1125,11 +1187,15 @@ begin
   else
     if w <= e.at then return; end if;
     nw := sim.ts(greatest(sim.ldate(w) + sim.ui(key || 'd', 1, 3), sim.d() + 1), (w at time zone sim.tz())::time::interval);
-    x := sim.as_owner('reschedule_job (owner)', format('public.reschedule_job(%L, %L::timestamptz, %L::timestamptz)',
-           j.id, sim.live(nw), sim.live(nw) + (j.scheduled_end - j.scheduled_window)));
+    x := sim._move(j.id, true, sim.live(nw), sim.live(nw) + (j.scheduled_end - j.scheduled_window));
   end if;
   if x is null then return; end if;
   perform sim._settle(j.id, e.at);
+  if j.crew_id is not null and (select status from public.jobs where id = j.id) = 'open' then
+    -- the owner had to take the cleaner off to move it: somebody else is found for the new time
+    perform sim.ev(e.at + sim.mins(key || 'ra', 10, 60), 'dispatch', j.id);
+    j.crew_id := null;
+  end if;
   if v_mode = 'owner' then
     perform sim._msg(j.id, sim.owner(), case when e.data ? 'asked' then 'No problem, we''ve moved it. You''ll see the new time in the app.'
       else 'Heads up: we had to move your clean. The new time is in the app. Message us if it doesn''t work.' end, e.at + interval '1 minute');
@@ -1304,7 +1370,7 @@ begin
         r.checkpoints -> sim.ui(key || 'apc' || i, 0, jsonb_array_length(r.checkpoints) - 1) ->> 'label', clean));
     end if;
     if i = n and sim.u(key || 'early') < 0.03 then   -- taps Submit one photo too early
-      perform sim.as_user(j.crew_id, 'submit_job (photo missing)', format('public.submit_job(%L)', p_job), '% room(s) still need an After photo');
+      perform sim.as_user(j.crew_id, 'submit_job (photo missing)', format('public.submit_job(%L)', p_job), 'CS014');
     end if;
     perform sim.as_user(j.crew_id, 'crew_update_room (after)', format('public.crew_update_room(%L, null, %L, true)', r.id, clean));
     t := t + per;
@@ -1317,6 +1383,32 @@ begin
   x := sim.as_user(j.crew_id, 'submit_job', format('public.submit_job(%L)', p_job));
   if x is null then return; end if;
   perform sim._after_submit(p_job, t);
+end $$;
+
+-- A no-show, as the owner. Since 0.8.1 the app records one only once the arrival window has
+-- started (CS013), and it compares the window with the real clock. The simulated day is
+-- "today", but when the run happens earlier in the day than the window, that window is still
+-- ahead for the app. For this one call the clean is therefore held on the day before (triggers
+-- silent) and put back right after; the date the app printed meanwhile is put right as well.
+create function sim._no_show(p_job uuid, p_who text) returns text language plpgsql as $$
+declare j public.jobs; x text; n integer;
+begin
+  select * into j from public.jobs where id = p_job;
+  n := case when j.scheduled_window > now() then sim.ldate(j.scheduled_window) - sim.today() + 1 else 0 end;
+  if n > 0 then
+    perform sim._quiet(true);
+    update public.jobs set scheduled_window = sim.shift(j.scheduled_window, -n), scheduled_end = sim.shift(j.scheduled_end, -n) where id = p_job;
+    perform sim._quiet(false);
+  end if;
+  x := sim.as_owner('report_no_show (' || p_who || ')', format('public.report_no_show(%L, %L)', p_job, p_who));
+  if n > 0 then
+    perform sim._quiet(true);
+    update public.jobs set scheduled_window = j.scheduled_window, scheduled_end = j.scheduled_end where id = p_job;
+    perform sim._quiet(false);
+    update public.notifications set body = replace(body, public.notify_when(sim.shift(j.scheduled_window, -n)), public.notify_when(j.scheduled_window))
+    where job_id = p_job and created_at = now();
+  end if;
+  return x;
 end $$;
 
 create function sim._h_start(e sim.events) returns void language plpgsql as $$
@@ -1343,7 +1435,7 @@ begin
     t := w + sim.mins(key || 'ns', 35, 55);
     if cap is not null and t > cap then return; end if;
     perform sim._msg(j.id, j.crew_id, 'Hi, I''m at the door but nobody is answering. I''ll wait a little longer.', w + sim.mins(key || 'nsm', 8, 20));
-    x := sim.as_owner('report_no_show (customer)', format('public.report_no_show(%L, %L)', j.id, 'customer'));
+    x := sim._no_show(j.id, 'customer');
     if x is null then return; end if;
     perform sim._settle(j.id, t);
     perform sim._closed(j.id, t, true);
@@ -1353,7 +1445,7 @@ begin
     t := w + sim.mins(key || 'ns', 40, 80);
     if cap is not null and t > cap then return; end if;
     perform sim._msg(j.id, j.customer_id, 'Hi, nobody has arrived yet. Is the cleaner still coming?', w + sim.mins(key || 'nsm', 25, 38));
-    x := sim.as_owner('report_no_show (crew)', format('public.report_no_show(%L, %L)', j.id, 'crew'));
+    x := sim._no_show(j.id, 'crew');
     if x is null then return; end if;
     perform sim._settle(j.id, t);
     update sim.jobs set outcome = 'ok', excl = excl || j.crew_id, crew = null where job_id = j.id;
@@ -1790,14 +1882,37 @@ begin
   end if;
 end $$;
 
--- Things the database allows that a reader of the app might expect it to refuse. Each is tried
--- for real and rolled back at once, so nothing of it stays; what happened is kept in sim.log
--- as an 'observation' (see FINDINGS.md).
-create function sim._h_observe(e sim.events) returns void language plpgsql as $$
-declare
-  a public.jobs; b public.jobs; r record; x text; v_double text := 'not tried'; v_noshow text := 'not tried'; v_bare text := 'not tried';
+-- Rules that came out of the first runs of this simulator (FINDINGS.md 2 to 4, enforced since
+-- migration 20261204000023), each tried for real and rolled back at once so nothing of it
+-- stays. p_steps is a list of (user, call) pairs run in order. With p_expect the last call must
+-- be refused with that code (logged as a 'refusal', or as an 'error' if it went through);
+-- without it the outcome is only recorded, as an 'observation'.
+create function sim._rolled_back(p_label text, p_expect text, p_steps text[]) returns void language plpgsql as $$
+declare i integer; v_state text; v_msg text;
 begin
-  -- 1. a cleaner takes a second clean in the same arrival window
+  begin
+    for i in 1 .. cardinality(p_steps) / 2 loop
+      perform set_config('request.jwt.claims', jsonb_build_object('sub', p_steps[2 * i - 1], 'role', 'authenticated')::text, true);
+      execute 'select ' || p_steps[2 * i];
+    end loop;
+    raise exception 'sim-rollback';
+  exception when others then
+    get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+  end;
+  perform set_config('request.jwt.claims', '', true);
+  if v_msg = 'sim-rollback' then
+    if p_expect is null then perform sim.note('observation', p_label, '', 'accepted');
+    else perform sim.note('error', p_label, 'OK', 'expected to be refused (' || p_expect || ') but it succeeded');
+    end if;
+  elsif p_expect is null then perform sim.note('observation', p_label, v_state, 'refused: ' || v_msg);
+  elsif v_state = p_expect then perform sim.note('refusal', p_label, v_state, v_msg);
+  else perform sim.note('error', p_label, v_state, v_msg);
+  end if;
+end $$;
+
+create function sim._h_observe(e sim.events) returns void language plpgsql as $$
+declare a public.jobs; b public.jobs; v_after text; v_both text; v_owner text := sim.owner()::text;
+begin
   select j.* into a from public.jobs j join sim.jobs s on s.job_id = j.id
   where j.status = 'accepted' and j.scheduled_window > now() + interval '2 days' order by s.seq limit 1;
   select j.* into b from public.jobs j join sim.jobs s on s.job_id = j.id
@@ -1806,48 +1921,36 @@ begin
     perform sim.ev(e.at + interval '1 day', 'observe', null, null, jsonb_build_object('try', coalesce((e.data ->> 'try')::integer, 0) + 1));
     return;
   end if;
-  if a.id is not null and b.id is not null then
-    begin
-      perform set_config('request.jwt.claims', jsonb_build_object('sub', sim.owner(), 'role', 'authenticated')::text, true);
-      perform public.reschedule_job(b.id, a.scheduled_window, a.scheduled_end);
-      perform set_config('request.jwt.claims', jsonb_build_object('sub', a.crew_id, 'role', 'authenticated')::text, true);
-      perform public.accept_job(b.id);
-      v_double := 'accepted';
-      raise exception 'sim-rollback';
-    exception when others then
-      if sqlerrm <> 'sim-rollback' then v_double := 'refused: ' || sqlerrm; end if;
-    end;
+  if a.id is null then return; end if;
+  if b.id is not null then
+    -- 1. one cleaner, two cleans in the same arrival window: by claiming, by the owner's assignment,
+    --    and by moving an assigned clean onto the other one
+    perform sim._rolled_back('accept_job (already has a clean in that window)', 'CS012', array[
+      v_owner, format('public.reschedule_job(%L, %L, %L)', b.id, a.scheduled_window, a.scheduled_end),
+      a.crew_id::text, format('public.accept_job(%L)', b.id)]);
+    perform sim._rolled_back('assign_job (cleaner already has a clean in that window)', 'CS012', array[
+      v_owner, format('public.reschedule_job(%L, %L, %L)', b.id, a.scheduled_window + interval '1 hour', a.scheduled_end + interval '1 hour'),
+      v_owner, format('public.assign_job(%L, %L)', b.id, a.crew_id)]);
+    perform sim._rolled_back('reschedule_job (onto another clean of the same cleaner)', 'CS012', array[
+      v_owner, format('public.reschedule_job(%L, %L, %L)', b.id, a.scheduled_window + interval '1 day', a.scheduled_end + interval '1 day'),
+      v_owner, format('public.assign_job(%L, %L)', b.id, a.crew_id),
+      v_owner, format('public.reschedule_job(%L, %L, %L)', b.id, a.scheduled_window - interval '30 minutes', a.scheduled_end - interval '30 minutes')]);
   end if;
-  -- 2. the owner records a customer no-show days before the clean
-  if a.id is not null then
-    begin
-      perform set_config('request.jwt.claims', jsonb_build_object('sub', sim.owner(), 'role', 'authenticated')::text, true);
-      perform public.report_no_show(a.id, 'customer');
-      v_noshow := 'accepted, deposit kept';
-      raise exception 'sim-rollback';
-    exception when others then
-      if sqlerrm <> 'sim-rollback' then v_noshow := 'refused: ' || sqlerrm; end if;
-    end;
-  end if;
-  -- 3. a clean is submitted with After photos only: no Before photo, nothing ticked
-  if a.id is not null then
-    begin
-      perform set_config('request.jwt.claims', jsonb_build_object('sub', a.crew_id, 'role', 'authenticated')::text, true);
-      perform public.start_job(a.id);
-      for r in select id, room_type from public.job_rooms where job_id = a.id loop
-        perform public.crew_update_room(r.id, null, sim.photo(r.room_type, 'clean'), true);
-      end loop;
-      perform public.submit_job(a.id);
-      v_bare := 'accepted';
-      raise exception 'sim-rollback';
-    exception when others then
-      if sqlerrm <> 'sim-rollback' then v_bare := 'refused: ' || sqlerrm; end if;
-    end;
-  end if;
-  perform set_config('request.jwt.claims', '', true);
-  perform sim.note('observation', 'second clean in the same arrival window for one cleaner', '', v_double);
-  perform sim.note('observation', 'customer no-show reported days before the clean', '', v_noshow);
-  perform sim.note('observation', 'submit with After photos only (no Before photo, checklist unticked)', '', v_bare);
+  -- 2. a no-show recorded days before the clean
+  perform sim._rolled_back('report_no_show (customer, before the arrival window)', 'CS013', array[
+    v_owner, format('public.report_no_show(%L, %L)', a.id, 'customer')]);
+  perform sim._rolled_back('report_no_show (crew, before the arrival window)', 'CS013', array[
+    v_owner, format('public.report_no_show(%L, %L)', a.id, 'crew')]);
+  -- 3. a clean submitted with After photos only
+  select string_agg(format('public.crew_update_room(%L, null, %L, true)', r.id, sim.photo(r.room_type, 'clean')), ', '),
+         string_agg(format('public.crew_update_room(%L, %L, %L, true)', r.id, sim.photo(r.room_type, 'dirty'), sim.photo(r.room_type, 'clean')), ', ')
+    into v_after, v_both
+  from public.job_rooms r where r.job_id = a.id;
+  perform sim._rolled_back('submit_job (After photos only)', 'CS014', array[
+    a.crew_id::text, format('public.start_job(%L)', a.id), a.crew_id::text, v_after, a.crew_id::text, format('public.submit_job(%L)', a.id)]);
+  -- Still allowed, and only recorded: both photos in every room, nothing ticked on the checklist.
+  perform sim._rolled_back('submit with every photo but nothing ticked on the checklist', null, array[
+    a.crew_id::text, format('public.start_job(%L)', a.id), a.crew_id::text, v_both, a.crew_id::text, format('public.submit_job(%L)', a.id)]);
 end $$;
 
 create function sim._handle(e sim.events) returns void language plpgsql as $$
@@ -2154,6 +2257,11 @@ begin
   return query select 'no unexpected app errors during the run'::text, n = 0, coalesce(left(v, 900), 'none');
   select coalesce(sum(l.n), 0), count(*) into n, m from sim.log l where l.kind = 'refusal';
   return query select 'expected refusals were refused'::text, m >= 15, format('%s refusals across %s different rules (see sim.log)', n, m);
+  select count(distinct l.sqlstate) into m from sim.log l where l.kind = 'refusal' and l.sqlstate in ('CS012', 'CS013', 'CS014');
+  return query select 'the 0.8.1 rules were met and refused: overlap (CS012), early no-show (CS013), missing photo (CS014)'::text,
+    m = 3 or c.day < 100,   -- the probes run on day 75 (or the first day after it that has the cleans for them)
+    coalesce((select string_agg(l.sqlstate || ' x' || l.t, ', ' order by l.sqlstate)
+              from (select g.sqlstate, sum(g.n) as t from sim.log g where g.kind = 'refusal' and g.sqlstate in ('CS012', 'CS013', 'CS014') group by 1) l), 'none yet');
 
   -- Rooms, photos, checklists
   select count(*) into n from public.job_rooms r join public.jobs j on j.id = r.job_id join sim.jobs sj on sj.job_id = j.id
@@ -2194,9 +2302,10 @@ begin
   where case when not exists (select 1 from public.scope_adjustments a where a.job_id = j.id and a.status = 'approved')
              then abs((j.quote ->> 'crew_payout')::numeric + (j.quote ->> 'business_take')::numeric - (j.quote ->> 'total')::numeric) > 0.01
                   or j.crew_payout <> (j.quote ->> 'crew_payout')::numeric or j.estimated_price <> (j.quote ->> 'total')::numeric
-             else not exists (select 1 from (values ((c.orig_rate_card ->> 'cleaner_pay_pct')::numeric),
-                                                    ((coalesce(c.sim_rate_card, c.orig_rate_card) ->> 'cleaner_pay_pct')::numeric)) t(pct)
-                              where abs(j.crew_payout - (round((j.clean_subtotal + j.rush_fee) * t.pct, 2) + j.travel_fee_cleaner)) <= 0.01)
+             else abs(j.crew_payout - (round((j.clean_subtotal + j.rush_fee)
+                        * round(((j.quote ->> 'crew_payout')::numeric - (j.quote ->> 'travel_fee_cleaner')::numeric)
+                                / nullif((j.quote ->> 'clean_subtotal')::numeric + (j.quote ->> 'rush_fee')::numeric, 0), 3), 2)
+                        + j.travel_fee_cleaner)) > 0.01   -- the rate in the clean's own quote, not either rate card
         end;
   return query select 'price = clean + rush + travel; crew payout + business take = price (within a cent)'::text, n = 0 and m = 0,
     format('%s cleans where the parts do not sum, %s where payout and take do not', n, m);
@@ -2210,6 +2319,29 @@ begin
      or (a.status = 'pending' and j.status <> 'scope_adjustment_pending');
   select count(*) into m from public.scope_adjustments a join sim.jobs sj on sj.job_id = a.job_id;
   return query select 'scope changes: approved ones set the price, declined ones left it'::text, n = 0, format('%s of %s scope requests inconsistent', n, m);
+  -- 0.8.1: the cleaner's payout does not follow the owner's later pay-rate changes. Every clean
+  -- pays what its quote promised, plus the booked share (the rate inside that quote) of each
+  -- approved scope change. m counts the approved changes whose booked rate was no longer the
+  -- rate card's when the customer answered: the cases the old code re-rated.
+  select count(*) into n
+  from public.jobs j join sim.jobs sj on sj.job_id = j.id
+  cross join lateral (select round(((j.quote ->> 'crew_payout')::numeric - (j.quote ->> 'travel_fee_cleaner')::numeric)
+                                   / nullif((j.quote ->> 'clean_subtotal')::numeric + (j.quote ->> 'rush_fee')::numeric, 0), 3) as pct) q
+  where j.crew_payout is distinct from (j.quote ->> 'crew_payout')::numeric
+        + coalesce((select sum(round((x.proposed_price - x.prev_price) * q.pct, 2))
+                    from (select a.status, a.proposed_price,
+                                 coalesce(lag(a.proposed_price) over (order by a.responded_at, a.created_at, a.id),
+                                          (j.quote ->> 'total')::numeric) as prev_price
+                          from public.scope_adjustments a where a.job_id = j.id and a.status = 'approved') x), 0);
+  select count(*) into m
+  from public.scope_adjustments a join public.jobs j on j.id = a.job_id join sim.jobs sj on sj.job_id = j.id
+  where a.status = 'approved'
+    and round(((j.quote ->> 'crew_payout')::numeric - (j.quote ->> 'travel_fee_cleaner')::numeric)
+              / nullif((j.quote ->> 'clean_subtotal')::numeric + (j.quote ->> 'rush_fee')::numeric, 0), 3)
+        is distinct from (case when c.sim_rate_card is not null and a.responded_at >= (c.sim_rate_card ->> 'updated_at')::timestamptz
+                               then c.sim_rate_card else c.orig_rate_card end ->> 'cleaner_pay_pct')::numeric;
+  return query select 'payout fixed at booking: quoted payout + booked share of each approved scope change, whatever the pay rate is now'::text, n = 0,
+    format('%s cleans differ; %s approved changes were answered at another pay rate than the one booked', n, m);
 
   -- Owner overview against plain sums (as the owner, over the whole database: demo rows included)
   v_prev := current_setting('request.jwt.claims', true);
@@ -2301,6 +2433,15 @@ begin
     and ((a.scheduled_window < b.scheduled_end and b.scheduled_window < a.scheduled_end)
       or abs(extract(epoch from (a.started_at - b.started_at))) < 45 * 60);
   return query select 'no cleaner has two cleans in overlapping arrival windows or started within 45 minutes'::text, n = 0, format('%s overlapping pairs', n);
+  -- The app's own rule (0.8.1, CS012), over every clean and not only the simulated ones: nobody
+  -- holds two cleans whose arrival windows overlap. Pairs that existed before the rule would show here.
+  select count(*) into n from public.jobs a join public.jobs b on b.crew_id = a.crew_id and b.id > a.id
+  where a.status in ('accepted', 'in_progress', 'scope_adjustment_pending') and b.status in ('accepted', 'in_progress', 'scope_adjustment_pending')
+    and a.scheduled_window < coalesce(b.scheduled_end, b.scheduled_window + interval '2 hours')
+    and b.scheduled_window < coalesce(a.scheduled_end, a.scheduled_window + interval '2 hours');
+  select coalesce(sum(l.n), 0) into m from sim.log l where l.kind = 'refusal' and l.sqlstate = 'CS012';
+  return query select 'no cleaner holds two cleans whose arrival windows overlap (the app refuses it: CS012)'::text, n = 0,
+    format('%s overlapping pairs held; %s attempts refused during the run', n, m);
   select count(*) into n from public.jobs j join sim.jobs sj on sj.job_id = j.id
   where (j.status = 'open') is distinct from (j.crew_id is null and j.accepted_at is null)
     and j.status not in ('cancelled');

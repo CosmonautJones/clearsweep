@@ -51,8 +51,11 @@ or `scope_adjustment_pending`. Submitted, touch-up, completed and cancelled clea
 - Pairs that already overlap when the migration lands are left alone: both cleans can be
   started, finished, handed back and cancelled as before. Only *new* accepts, assignments
   and moves are checked.
-- All other refusals of these three functions and their order are unchanged, with one
-  exception in wording only: none.
+- All other refusals of these three functions, their wording and their order are unchanged;
+  the overlap is checked last. A clean that is both taken and overlapping answers
+  `This job was already taken`.
+- Two people acting at the same moment (two claims, a claim and an assignment, a move and a
+  claim) are decided one after the other per cleaner: exactly one wins, the other gets `CS012`.
 
 ## 3. No-shows only from the start of the arrival window — `CS013`
 
@@ -100,8 +103,18 @@ type Page<Row> = { rows: Row[]; has_more: boolean;
 ```
 
 To get the next page pass `next_before` / `next_before_id` back as `p_before` /
-`p_before_id` with the **same** other arguments. Pages never repeat or skip a row that was
-there throughout. `p_limit` is clamped to 1–100 (default 30).
+`p_before_id` with the **same** other arguments (both are `null` on the last page). Pages
+never repeat or skip a row that was there throughout, also when many cleans share the same
+time. `p_limit` is clamped to 1–100 (`null` = the default). On a realtime change, reload from
+the first page (and the counts); do not try to patch a loaded page.
+
+Measured on the simulated demo data (609 cleans, local PostgreSQL 16, as the signed-in user):
+`owner_jobs_page()` first page 2.5–4.6 ms and 45 kB of JSON (the old `select *` of every job:
+3 ms in the database but 1.5 MB on the wire), a deep page with a status 2.5 ms, a search
+1.5–3.7 ms, `owner_jobs_counts()` 1.1–1.5 ms, `crew_jobs_page('completed')` 2.5 ms,
+`crew_earnings_summary()` 1.3 ms, `customer_jobs_page('past')` 5 ms (rooms included).
+Search is a plain case-insensitive scan (`pg_trgm` is not installed): fine at thousands of
+cleans, to be revisited at tens of thousands.
 
 ### `owner_jobs_page(...)` — client, owner only (`Owners only` otherwise)
 
@@ -158,7 +171,8 @@ crew_jobs_page(p_group text default 'current', p_before timestamptz default null
 - `'cancelled'`: `sort_at = coalesce(cancelled_at, updated_at)`, same order. Paged.
 - Extra keys per row: `sort_at`, `room_count` (replaces `job_rooms(count)`), `customer_name`
   (what `people_names()` gives a cleaner for that customer).
-- Anyone who is not a cleaner gets `Only crews can list their jobs`.
+- Anyone who is not a cleaner gets `Only crews can list their jobs` (a cleaner who was
+  switched off still reads their own lists). Another `p_group`: `Unknown list`.
 
 ### `crew_earnings_summary()` — client, a cleaner's own money
 
@@ -188,6 +202,27 @@ customer_jobs_page(p_group text default 'current', p_before timestamptz default 
 - `'past'`: completed and cancelled, ordered `scheduled_window desc, id desc`; paged.
 - Extra key per row: `job_rooms` = the job's rooms, whole rows, ordered by `sort_order`
   (what `select('*, job_rooms(*)')` gives today), and `sort_at` (= `scheduled_window`).
+- Signed out: `Sign in first`. Another `p_group`: `Unknown list`. Someone with no cleans of
+  their own gets empty lists.
+
+### TypeScript
+
+```ts
+type Page<Row> = { rows: Row[]; has_more: boolean; next_before: string | null; next_before_id: string | null };
+type ListJob = Omit<Job, "quote">;                       // quote is not in list rows
+type OwnerJobRow = ListJob & { customer_name: string | null; customer_plan: string | null; crew_name: string | null };
+type CrewJobRow = ListJob & { sort_at: string; room_count: number; customer_name: string | null };
+type CustomerJobRow = ListJob & { sort_at: string; job_rooms: JobRoom[] };
+type Money = { count: number; value: number; payout: number; take: number; deposit: number };
+type OwnerJobsCounts = { all: Money; active: Money; by_status: Partial<Record<JobStatus, Money>> };
+type CrewEarnings = { total: number; clean: number; travel: number; tips: number; week: number; pending: number;
+                      completed_count: number; pending_count: number; days: { day: string; total: number }[] };
+type DemoCastMember = { id: string; email: string; name: string; role: "crew" | "customer"; tag: string;
+                        description: string; signin_ready: boolean };
+```
+
+Numbers in rows are JSON numbers already (no `normalizeJob` string handling needed, though it
+does no harm).
 
 What was unbounded before 0.8.1 (measured on the simulated data, see the migration header):
 owner Jobs (all jobs), cleaner My Jobs and Earnings (every clean the cleaner ever had),
@@ -204,12 +239,17 @@ simulated people themselves, so the picker keeps working after a switch). Anyone
 live site`. Returns `[]` when the simulator schema is not installed or holds no people.
 
 ```json
-[ { "id": "…", "email": "sim+903@clearsweep.demo", "name": "Dana Whitfield", "role": "crew",
-    "tag": "busiest_cleaner", "description": "Cleaner · 116 cleans · 3 on the calendar · 4.8★",
+[ { "id": "…", "email": "sim+901@clearsweep.demo", "name": "Umar Quintero", "role": "crew",
+    "tag": "busiest_cleaner", "description": "Cleaner · 98 cleans done · 5 on the calendar · working today",
+    "signin_ready": true },
+  { "id": "…", "email": "sim+003@clearsweep.demo", "name": "Caleb Gallagher", "role": "customer",
+    "tag": "plan_member", "description": "Premium plan member · 26 cleans · 1 coming up",
     "signin_ready": true } ]
 ```
 
-- Up to 12 people, cleaners first. `role` is `crew` or `customer`.
+- At most 12 people, cleaners first, in a fixed order of kinds (a kind nobody fits is left
+  out; on today's demo data 11 come back). `role` is `crew` or `customer`. About 50 ms (it
+  compares password hashes): call it when the picker opens, not on every page.
 - `tag` (stable, one per person; pick the icon from it): `busiest_cleaner`, `cleaner_today`
   (has a clean in progress or due today), `new_cleaner`, `plan_member`, `touch_up`
   (a clean in touch-up), `review_waiting` (walk-through waiting), `scope_change`
@@ -227,8 +267,11 @@ live site`. Returns `[]` when the simulator schema is not installed or holds no 
 
 - New runs: `sim.setup()` now gives every simulated account the demo password by default
   (`password => null` restores the old random one).
-- An already populated demo database: reinstall is not needed, run the one function
-  `select sim.enable_signin();` (definition shipped in `supabase/sim/install.sql`; exact
-  steps in the migration report). It refuses on a live database.
+- The demo database as it is today (history created before 0.8.1, random passwords): after
+  migration 23, run the file `supabase/sim/enable-signin.sql` once (it adds the function to
+  the existing `sim` schema; `install.sql` cannot be re-run while the history is in place),
+  then `select sim.enable_signin();`. Until then `demo_cast()` lists the people with
+  `signin_ready: false`. It refuses on a live database. Nothing else has to be re-run: the
+  migration changes no existing row, and the old `sim.check()` still passes.
 - Safety: `go_live()` now locks every remaining `@clearsweep.demo` account (random password,
   banned), so a simulated account can never be a way into a live site.

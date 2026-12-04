@@ -335,6 +335,19 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- 5. Paged lists
 -- ---------------------------------------------------------------------------
+-- Before this, three screens read whole tables for one person: the owner's Jobs (every job,
+-- whole rows: 1.5 MB of JSON at 609 cleans), a cleaner's My Jobs and Earnings (every clean they
+-- ever had) and a customer's cleans (every clean with all its rooms). The cleaner's home screen
+-- was already bounded.
+--
+-- Measured on the simulated history (609 cleans, 75 people, local PostgreSQL 16, EXPLAIN
+-- ANALYZE as the signed-in user): owner_jobs_page() first page 2.5-4.6 ms / 45 kB; a later
+-- page within a status 2.5 ms; a search 1.5-3.7 ms; owner_jobs_counts() 1.1-1.5 ms;
+-- crew_jobs_page('completed') 2.5 ms; crew_earnings_summary() 1.3 ms;
+-- customer_jobs_page('past') 5 ms. An unfiltered page is one range scan of jobs_window_idx
+-- (0.1 ms for the rows themselves). pg_trgm is not installed, so a search is a
+-- case-insensitive scan over the cleans of the chosen tab and dates: 1.4 ms here.
+--
 -- Keyset order of the owner's and the customer's lists; the cleaner's and customer's own lists
 -- start from their (already indexed) person.
 create index jobs_window_idx on public.jobs (scheduled_window desc, id desc);
@@ -598,7 +611,7 @@ create function public.demo_cast() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
   c_password constant text := 'clearsweep-demo';
-  v_chosen uuid[] := '{}'; v_out jsonb := '[]'::jsonb; r record; t record;
+  v_chosen uuid[] := '{}'; v_out jsonb := '[]'::jsonb; r record; t record; v_ready boolean;
   v_today date := (now() at time zone 'America/Detroit')::date;
 begin
   if auth.uid() is null
@@ -617,10 +630,7 @@ begin
       (10, 'regular', 'customer', 1)) as v(ord, tag, role, take) order by ord
   loop
     for r in
-      select p.id, u.email, p.full_name, p.subscription_plan, p.subscription_status,
-             (u.encrypted_password = extensions.crypt(c_password, u.encrypted_password)
-              and (u.banned_until is null or u.banned_until < now())) as ready,
-             s.*
+      select p.id, u.email, p.full_name, p.subscription_plan, p.subscription_status, s.*
       from profiles p
       join auth.users u on u.id = p.id
       cross join lateral (
@@ -655,8 +665,12 @@ begin
     loop
       exit when jsonb_array_length(v_out) >= 12;
       v_chosen := v_chosen || r.id;
+      -- (checked for the chosen few only: comparing a password hash is slow by design)
+      select u.encrypted_password = extensions.crypt(c_password, u.encrypted_password)
+             and (u.banned_until is null or u.banned_until < now())
+        into v_ready from auth.users u where u.id = r.id;
       v_out := v_out || jsonb_build_object(
-        'id', r.id, 'email', r.email, 'name', r.full_name, 'role', t.role, 'tag', t.tag, 'signin_ready', coalesce(r.ready, false),
+        'id', r.id, 'email', r.email, 'name', r.full_name, 'role', t.role, 'tag', t.tag, 'signin_ready', coalesce(v_ready, false),
         'description',
           case when t.role = 'crew' then
             format('Cleaner · %s clean%s done · %s on the calendar', r.done, case when r.done = 1 then '' else 's' end, r.upcoming)

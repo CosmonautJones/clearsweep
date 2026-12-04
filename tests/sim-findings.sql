@@ -159,6 +159,24 @@ begin
   assert (select crew_payout = 315.00 from jobs where id = j3), 'legacy job: rate from its own payout / subtotal';
   -- The quote wins over the columns once a change has moved the columns.
   assert private.job_pay_pct((select jobs from jobs where id = j)) = 0.750, 'the quote keeps the booked rate after changes';
+  -- A clean whose columns were already re-rated by the old code (60%) while its quote says 75%:
+  -- the next change is paid at the booked 75%, and what is there is not rewritten.
+  perform pg_temp.as_nobody();
+  j4 := pg_temp.mkjob(cora, remy, 'accepted', w + interval '4 days', null, 410, 246);
+  update jobs set quote = '{"clean_subtotal": 400, "rush_fee": 0, "travel_fee_cleaner": 0, "crew_payout": 300}' where id = j4;
+  perform pg_temp.as_user(remy); adj := request_scope_adjustment(j4, 430, 200, 'more');
+  perform pg_temp.as_user(cora); perform respond_scope_adjustment(adj, true);
+  assert (select crew_payout = 261.00 from jobs where id = j4), 'booked rate from the quote, on the difference only';
+  -- A booked payout that was rounded (632.50 x 75% = 474.375 -> 474.38): the rate is still exactly 75%.
+  perform pg_temp.as_nobody();
+  delete from jobs where id = j4;
+  j4 := pg_temp.mkjob(cora, remy, 'accepted', w + interval '4 days', null, 632.50, 474.38);
+  assert private.job_pay_pct((select jobs from jobs where id = j4)) = 0.750;
+  perform pg_temp.as_user(remy); adj := request_scope_adjustment(j4, 1632.50, 600, 'a lot more');
+  perform pg_temp.as_user(cora); perform respond_scope_adjustment(adj, true);
+  assert (select crew_payout = 1224.38 from jobs where id = j4), 'a rounded booked payout does not bend the rate';
+  perform pg_temp.as_nobody();
+  delete from jobs where id = j4;
   -- A payout that no three-decimal rate reproduces: the plain ratio.
   perform pg_temp.as_nobody();
   j4 := pg_temp.mkjob(cora, remy, 'accepted', w + interval '2 days', null, 200, 123.45);
@@ -224,6 +242,7 @@ begin
   -- Another cleaner is not affected.
   perform pg_temp.as_user(bea);
   perform accept_job(b);
+  perform pg_temp.fails(format('select public.accept_job(%L)', a), 'This job was already taken'); -- taken, and it would overlap b: taken answers
   perform pg_temp.fails(format('select public.accept_job(%L)', g), c_mine, 'CS012');
   perform pg_temp.as_user(cora);
   perform pg_temp.fails(format('select public.accept_job(%L)', d), 'Only crews can accept jobs');
@@ -267,6 +286,8 @@ begin
   perform reschedule_job(x, w + interval '6 hours', w + interval '8 hours');   -- right after c: fine
   assert (select scheduled_window = w + interval '6 hours' from jobs where id = x);
   perform reschedule_job(x, w + interval '6 hours', w + interval '8 hours');   -- same window again: nothing to check
+  perform reschedule_job(x, w + interval '7 hours', w + interval '9 hours');   -- a clean is never in its own way
+  assert (select scheduled_window = w + interval '7 hours' from jobs where id = x);
   -- A clean without a cleaner can be moved anywhere.
   perform pg_temp.as_user(boss);
   perform reschedule_job(g, w, w + interval '3 hours');
@@ -321,7 +342,7 @@ do $$
 declare
   cora uuid := 'c9000000-0000-4000-8000-000000000001'; remy uuid := 'c9000000-0000-4000-8000-000000000002';
   boss uuid := 'c9000000-0000-4000-8000-000000000003';
-  early uuid; started uuid; edge uuid; late uuid; openj uuid; inprog uuid;
+  early uuid; started uuid; edge uuid; late uuid; openj uuid; inprog uuid; mid uuid;
   c_cust constant text := 'A customer no-show can only be recorded once the arrival window has started. To call this clean off before then, cancel it instead.';
   c_crew constant text := 'A cleaner no-show can only be recorded once the arrival window has started. Before then, unassign or reassign the clean instead.';
 begin
@@ -357,6 +378,11 @@ begin
   assert not exists (select 1 from payments where job_id = started and kind = 'cancel_fee'), 'kept deposit (100) covers the fee (40): 0.8.0 logic intact';
   perform report_no_show(late, 'crew');
   assert (select status = 'open' and crew_id is null from jobs where id = late);
+  perform pg_temp.as_nobody();
+  mid := pg_temp.mkjob(cora, remy, 'accepted', now() - interval '10 minutes', now() + interval '3 hours');
+  perform pg_temp.as_user(boss);
+  perform report_no_show(mid, 'crew');   -- ten minutes into the window is enough
+  assert (select status = 'open' and crew_id is null from jobs where id = mid);
   assert (select note = 'Crew no-show: Remy Cleaner' from job_owner_notes where job_id = late);
   -- A fee larger than the kept deposit is still charged for the shortfall (simulated mode: recorded).
   perform pg_temp.as_nobody();
@@ -405,6 +431,7 @@ begin
   d := pg_temp.detail_of(format('select public.submit_job(%L)', j), 'CS014')::jsonb;
   assert d = jsonb_build_object('before', jsonb_build_array(r[2], r[4], r[5]), 'after', '[]'::jsonb), d::text;
   perform add_job_photo(r[2], 'after', null, clean);             -- an extra After photo is not a Before photo
+  perform pg_temp.fails(format('select public.submit_job(%L)', j), 'Add a Before photo for Bathroom 1, Bedroom 2 and Den before you submit.', 'CS014');
   perform crew_update_room(r[2], dirty);
   perform pg_temp.fails(format('select public.submit_job(%L)', j), 'Add a Before photo for Bedroom 2 and Den before you submit.', 'CS014');
   perform add_job_photo(r[4], 'before', 'Counters', dirty);
@@ -559,6 +586,12 @@ begin
   assert cardinality(pg_temp.walk('public.owner_jobs_page(p_search => ''Elm S'',', 50)) = 0, '_ does not match any character';
   assert cardinality(pg_temp.walk('public.owner_jobs_page(p_search => ''5%0'',', 50)) = 0, '% does not match any run';
   assert cardinality(pg_temp.walk('public.owner_jobs_page(p_search => ''\'',', 50)) = 0, 'a backslash is a plain character';
+  perform pg_temp.as_nobody();
+  update jobs set address = '1 Back\slash Rd, Ypsilanti' where address = '1 Oak Avenue, Ypsilanti';
+  update jobs set address = repeat('y', 100) where address = '2 Oak Avenue, Ypsilanti';
+  perform pg_temp.as_user(boss);
+  assert cardinality(pg_temp.walk('public.owner_jobs_page(p_search => ''k\S'',', 50)) = 1, 'a backslash in the search finds a backslash';
+  assert cardinality(pg_temp.walk(format('public.owner_jobs_page(p_search => %L,', repeat('Y', 100) || 'zzz'), 50)) = 1, 'only the first 100 characters are searched for';
   assert cardinality(pg_temp.walk('public.owner_jobs_page(p_search => ''nobody of that name'',', 50)) = 0;
   assert cardinality(pg_temp.walk('public.owner_jobs_page(p_search => ''   '',', 50)) = 97, 'blank search = no search';
   got := pg_temp.walk('public.owner_jobs_page(p_status => ''completed'', p_search => ''remy'',', 3);
@@ -575,6 +608,27 @@ begin
   assert cardinality(pg_temp.walk(format('public.owner_jobs_page(p_from => %L,', d1), 50)) = (select count(*) from jobs where scheduled_window >= d1::timestamp at time zone 'America/Detroit');
   assert cardinality(pg_temp.walk(format('public.owner_jobs_page(p_to => %L,', d1), 50)) = (select count(*) from jobs where scheduled_window < (d1 + 1)::timestamp at time zone 'America/Detroit');
   assert cardinality(pg_temp.walk(format('public.owner_jobs_page(p_from => %L, p_to => %L,', d2, d1), 50)) = 0, 'an empty range is empty';
+  -- Days are Detroit days: 11:30 at night belongs to that day, half past midnight to the next.
+  perform pg_temp.as_nobody();
+  v_new := pg_temp.mkjob(cora, null, 'open', (d2 + time '23:30') at time zone 'America/Detroit', null);
+  v_status := pg_temp.mkjob(cora, null, 'open', (d2 + 1 + time '00:30') at time zone 'America/Detroit', null)::text;
+  perform pg_temp.as_user(boss);
+  got := pg_temp.walk(format('public.owner_jobs_page(p_from => %L, p_to => %L,', d2, d2), 50);
+  assert v_new = any (got) and not (v_status::uuid = any (got)), 'local day, late evening';
+  got := pg_temp.walk(format('public.owner_jobs_page(p_from => %L, p_to => %L,', d2 + 1, d2 + 1), 50);
+  assert v_status::uuid = any (got) and not (v_new = any (got)), 'local day, just after midnight';
+  assert (owner_jobs_counts(p_from => d2, p_to => d2) -> 'all' ->> 'count')::int = cardinality(pg_temp.walk(format('public.owner_jobs_page(p_from => %L, p_to => %L,', d2, d2), 50));
+  -- With more than 100 cleans, 100 is the most one call returns.
+  perform pg_temp.as_nobody();
+  perform pg_temp.mkjob(cora, null, 'open', base + interval '200 days', null) from generate_series(1, 8);
+  perform pg_temp.as_user(boss);
+  p := owner_jobs_page(p_limit => 100000);
+  assert jsonb_array_length(p -> 'rows') = 100 and (p ->> 'has_more')::boolean, 'at most 100 rows a call';
+  perform pg_temp.as_user(cora);
+  assert jsonb_array_length(customer_jobs_page('current') -> 'rows') > 40;
+  perform pg_temp.as_nobody();
+  delete from jobs where scheduled_window >= base + interval '200 days' or id in (v_new, v_status::uuid);
+  perform pg_temp.as_user(boss);
 
   -- ---- owner_jobs_counts against plain sums
   c := owner_jobs_counts();
@@ -597,6 +651,18 @@ begin
   assert (select sum((value ->> 'count')::int) from jsonb_each(c -> 'by_status')) = (c -> 'all' ->> 'count')::int;
   c := owner_jobs_counts(p_search => 'nobody of that name');
   assert c = '{"all": {"count": 0, "value": 0, "payout": 0, "take": 0, "deposit": 0}, "active": {"count": 0, "value": 0, "payout": 0, "take": 0, "deposit": 0}, "by_status": {}}'::jsonb, c::text;
+
+  -- ---- many cleans in the very same window: still each exactly once, at any page size
+  perform pg_temp.as_nobody();
+  update jobs set scheduled_window = base + interval '9 hours' where status in ('touch_up', 'accepted');
+  perform pg_temp.as_user(boss);
+  foreach lim in array array[1, 2, 5, 7] loop
+    got := pg_temp.walk('public.owner_jobs_page(', lim);
+    assert got = array(select id from jobs order by scheduled_window desc, id desc) and cardinality(got) = 97, format('ties, limit %s', lim);
+    got := pg_temp.walk('public.owner_jobs_page(p_status => ''active'',', lim);
+    assert got = array(select id from jobs where status in ('accepted', 'in_progress', 'scope_adjustment_pending', 'pending_review', 'touch_up')
+                       order by scheduled_window desc, id desc), format('ties in a tab, limit %s', lim);
+  end loop;
 
   -- ---- owner only
   foreach s in array array[cora::text, remy::text] loop
@@ -657,6 +723,10 @@ begin
   where id = (select id from jobs where crew_id = bea and status = 'completed' order by id limit 1);
   update jobs set approved_at = now() - interval '400 days', completed_at = now() - interval '400 days'
   where id = (select id from jobs where crew_id = bea and status = 'completed' order by id offset 1 limit 1);
+  -- one more, earned in the last minute of last week (Sunday night, Detroit time)
+  update jobs set approved_at = (date_trunc('week', now() at time zone 'America/Detroit') at time zone 'America/Detroit') - interval '1 minute',
+                  completed_at = (date_trunc('week', now() at time zone 'America/Detroit') at time zone 'America/Detroit') - interval '1 minute'
+  where id = (select id from jobs where crew_id = bea and status = 'completed' order by id offset 2 limit 1);
   perform pg_temp.as_user(bea);
   c := crew_earnings_summary();
   assert c - 'days' - 'week' = (select jsonb_build_object(
@@ -697,7 +767,24 @@ begin
     assert got = array(select id from jobs where customer_id = cora and status in ('completed', 'cancelled') order by scheduled_window desc, id desc)
        and cardinality(got) >= 10, format('past, limit %s', lim);
   end loop;
-  assert jsonb_array_length(customer_jobs_page('past') -> 'rows') = least(20, cardinality(got)), 'default page of 20';
+  assert (select bool_and(jsonb_array_length(x -> 'job_rooms') = 2 and x -> 'job_rooms' -> 0 ->> 'room_name' = 'Bath' and not x ? 'quote'
+                          and x ->> 'sort_at' = x ->> 'scheduled_window')
+          from jsonb_array_elements(customer_jobs_page('past', p_limit => 100) -> 'rows') x), 'past cleans carry their rooms too';
+  perform pg_temp.as_nobody();
+  update jobs set status = 'completed' where customer_id = cora and status in ('open', 'accepted');
+  perform pg_temp.as_user(cora);
+  p := customer_jobs_page('past');
+  assert jsonb_array_length(p -> 'rows') = 20 and (p ->> 'has_more')::boolean, 'default page of 20';
+  assert jsonb_array_length(customer_jobs_page('past', p_limit => null) -> 'rows') = 20, 'no limit given = 20';
+  -- Every past clean in the very same window: each still exactly once.
+  perform pg_temp.as_nobody();
+  update jobs set scheduled_window = base - interval '30 days' where customer_id = cora and status in ('completed', 'cancelled');
+  perform pg_temp.as_user(cora);
+  foreach lim in array array[1, 3, 7] loop
+    got := pg_temp.walk('public.customer_jobs_page(p_group => ''past'',', lim);
+    assert got = array(select id from jobs where customer_id = cora and status in ('completed', 'cancelled') order by id desc) and cardinality(got) > 25,
+      format('past with ties, limit %s', lim);
+  end loop;
   perform pg_temp.fails('select public.customer_jobs_page(''all'')', 'Unknown list');
   perform pg_temp.as_user(otto);
   assert cardinality(pg_temp.walk('public.customer_jobs_page(p_group => ''past'',', 50)) = (select count(*) from jobs where customer_id = otto and status in ('completed', 'cancelled'));
@@ -730,14 +817,11 @@ begin
 
   -- A stand-in for what supabase/sim creates: the schema and accounts sim+NNN@clearsweep.demo.
   perform pg_temp.as_nobody();
-  create schema sim;
-  create table sim.people (uid uuid primary key);
   for i in 1..20 loop
     v_id := ('5e000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid; ids := ids || v_id;
     insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data, encrypted_password)
     values (v_id, format('sim+%s@clearsweep.demo', lpad((case when i <= 6 then 900 + i else i end)::text, 3, '0')), now(),
             jsonb_build_object('full_name', 'Sim Person ' || i), extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf', 4)));
-    insert into sim.people values (v_id);
   end loop;
   -- 1..6 cleaners (6 switched off), 7..20 customers.
   update profiles set role = 'crew', crew_active = (id <> ids[6]) where id = any (ids[1:6]);
@@ -762,6 +846,13 @@ begin
   -- A demo seat that merely looks busy is not part of the cast.
   perform pg_temp.mkjob(demo_cust, ids[1], 'completed', w - interval '30 days', null);
 
+  -- Accounts alone are not enough: without the simulator's schema there is no cast.
+  perform pg_temp.as_user(demo_owner);
+  assert demo_cast() = '[]'::jsonb, 'simulated accounts but no simulator: nothing';
+  perform pg_temp.as_nobody();
+  create schema sim;
+  create table sim.people (uid uuid primary key);
+  insert into sim.people select unnest(ids);
   perform pg_temp.as_user(demo_owner);
   cast_ := demo_cast();
   assert jsonb_array_length(cast_) = 12, format('twelve people, got %s: %s', jsonb_array_length(cast_), cast_);
