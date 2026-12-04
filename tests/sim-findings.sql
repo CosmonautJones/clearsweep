@@ -197,6 +197,83 @@ begin
   delete from jobs where id in (j2, j3, j4, j5);
 end $$;
 
+-- Cleans paid with a plan credit: the customer pays nothing for the clean itself
+-- (clean_subtotal = 0) while the cleaner is paid on its full value (quote.full_value). The
+-- booked rate is the share of (full value + rush). The app does not offer a scope change on a
+-- credit clean (request_scope_adjustment refuses), so the requests here are written directly:
+-- the answer must be right whichever way such a request came to exist.
+create function pg_temp.scope(p_job uuid, p_delta numeric) returns uuid language plpgsql as $$
+declare v_id uuid;
+begin
+  insert into public.scope_adjustments (job_id, proposed_price, proposed_duration_mins, reason, prev_status)
+  select id, estimated_price + p_delta, 200, 'fixture', status from public.jobs where id = p_job returning id into v_id;
+  update public.jobs set status = 'scope_adjustment_pending' where id = p_job;
+  return v_id;
+end $$;
+do $$
+declare
+  cora uuid := 'c9000000-0000-4000-8000-000000000001'; remy uuid := 'c9000000-0000-4000-8000-000000000002';
+  w timestamptz := date_trunc('hour', now()) + interval '50 days';
+  j uuid; k uuid; steps numeric[] := array[40, 40, -80]; want numeric[]; i integer; adj uuid;
+begin
+  perform pg_temp.as_nobody();
+  update rate_card set cleaner_pay_pct = 0.60 where id = 1;   -- booked at 75%, answered at 60%
+
+  -- (1) credit clean, full value 400, travel 10 (5 to the cleaner): price 10, payout 300 + 5.
+  j := pg_temp.mkjob(cora, remy, 'accepted', w, null, 10, 305);
+  update jobs set booking_type = 'credit_deep', service_tier = 'deep', credits_redeemed = 1, clean_subtotal = 0, travel_fee = 10, travel_fee_cleaner = 5,
+    quote = '{"clean_subtotal": 0, "full_value": 400, "rush_fee": 0, "travel_fee": 10, "travel_fee_cleaner": 5, "crew_payout": 305, "total": 10}' where id = j;
+  assert private.job_pay_pct((select jobs from jobs where id = j)) = 0.750, 'credit clean: 300 of 400';
+  perform pg_temp.as_user(remy);
+  perform pg_temp.fails(format('select public.request_scope_adjustment(%L, 50, 200, ''more'')', j), 'Scope changes aren''t available on credit-redeemed cleans');
+  -- (2) the same with a rush fee of 100: price 110, payout 75% of 500 + 5.
+  perform pg_temp.as_nobody();
+  k := pg_temp.mkjob(cora, remy, 'accepted', w + interval '1 day', null, 110, 380);
+  update jobs set booking_type = 'credit_deep', service_tier = 'deep', credits_redeemed = 1, clean_subtotal = 0, rush = true, rush_fee = 100, travel_fee = 10, travel_fee_cleaner = 5,
+    quote = '{"clean_subtotal": 0, "full_value": 400, "rush_fee": 100, "travel_fee": 10, "travel_fee_cleaner": 5, "crew_payout": 380, "total": 110}' where id = k;
+  assert private.job_pay_pct((select jobs from jobs where id = k)) = 0.750, 'credit clean with rush: 375 of 500';
+  -- +40, +40 again, then -80: 75% of each change, and back to exactly the booked payout.
+  want := array[335, 365, 305];
+  for i in 1..3 loop
+    perform pg_temp.as_nobody(); adj := pg_temp.scope(j, steps[i]);
+    perform pg_temp.as_user(cora); perform respond_scope_adjustment(adj, true);
+    assert (select crew_payout = want[i] and status = 'accepted' from jobs where id = j),
+      format('credit clean, step %s (%s): payout %s, expected %s', i, steps[i], (select crew_payout from jobs where id = j), want[i]);
+  end loop;
+  assert (select estimated_price = 10 and clean_subtotal = 0 and crew_payout = (quote ->> 'crew_payout')::numeric from jobs where id = j), 'back where it was booked';
+  want := array[410, 440, 380];
+  for i in 1..3 loop
+    perform pg_temp.as_nobody(); adj := pg_temp.scope(k, steps[i]);
+    perform pg_temp.as_user(cora); perform respond_scope_adjustment(adj, true);
+    assert (select crew_payout = want[i] from jobs where id = k),
+      format('credit clean with rush, step %s (%s): payout %s, expected %s', i, steps[i], (select crew_payout from jobs where id = k), want[i]);
+  end loop;
+  assert (select estimated_price = 110 and clean_subtotal = 0 and rush_fee = 100 and crew_payout = (quote ->> 'crew_payout')::numeric from jobs where id = k);
+
+  -- (3) legacy credit cleans with no quote: nothing says what they are worth, so the columns
+  -- (clean 0 + rush) cannot give the rate. Today's rate card (60%) is used, never 100%.
+  perform pg_temp.as_nobody();
+  update jobs set quote = null where id in (j, k);
+  assert private.job_pay_pct((select jobs from jobs where id = j)) = 0.600, 'no quote, clean 0, no rush: rate card';
+  assert private.job_pay_pct((select jobs from jobs where id = k)) = 0.600, 'no quote, clean 0, rush 100, share 375: rate card, not 100%';
+  want := array[404, 428, 380];
+  for i in 1..3 loop
+    perform pg_temp.as_nobody(); adj := pg_temp.scope(k, steps[i]);
+    perform pg_temp.as_user(cora); perform respond_scope_adjustment(adj, true);
+    assert (select crew_payout = want[i] from jobs where id = k),
+      format('legacy credit clean with rush, step %s (%s): payout %s, expected %s', i, steps[i], (select crew_payout from jobs where id = k), want[i]);
+  end loop;
+  perform pg_temp.as_nobody(); adj := pg_temp.scope(j, 40);
+  perform pg_temp.as_user(cora); perform respond_scope_adjustment(adj, true);
+  assert (select crew_payout = 329 from jobs where id = j), format('legacy credit clean: %s', (select crew_payout from jobs where id = j));
+  -- A share that is exactly the whole base is a rate of 100%, not a fallback.
+  perform pg_temp.as_nobody();
+  update jobs set clean_subtotal = 200, rush_fee = 0, travel_fee_cleaner = 0, crew_payout = 200 where id = j;
+  assert private.job_pay_pct((select jobs from jobs where id = j)) = 1;
+  update rate_card set cleaner_pay_pct = 0.75 where id = 1;
+  delete from jobs where id in (j, k);
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- 2. One cleaner, one clean per arrival window
 -- ---------------------------------------------------------------------------
