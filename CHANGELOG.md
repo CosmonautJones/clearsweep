@@ -18,6 +18,9 @@ No database change.
   still uses every clean.
 - **Crew screen buttons** (Call, Checks, Deactivate) are outlined, roomier and span the card, so they
   read as buttons and the labels no longer crowd the edges.
+- **Sheets open and close smoothly.** On iPhone a sheet could appear near the top of the screen for
+  a moment before settling at the bottom. Every sheet now slides up from the bottom and slides back
+  down when closed, with the dimmed background fading in and out.
 
 ## 0.8.1 — 2026-12-04
 
