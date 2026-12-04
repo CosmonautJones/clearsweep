@@ -499,27 +499,27 @@ export default function OwnerCrewPage() {
                         )}
                       </div>
                     </div>
-                    <div className="mt-2.5 flex gap-2 pl-[52px] max-[359px]:pl-0">
+                    <div className="mt-3 flex flex-wrap gap-2">
                       {m.phone && (
                         <a
                           href={`tel:${m.phone}`}
                           aria-label={`Call ${m.full_name} at ${formatPhone(m.phone)}`}
-                          className="flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-surface-2 px-3 text-sm font-semibold text-ink hover:bg-line"
+                          className="flex h-11 min-w-[104px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-zinc-300 bg-white px-4 text-sm font-bold text-ink shadow-sm hover:bg-surface-2 active:scale-[0.98]"
                         >
                           <Phone className="h-4 w-4 shrink-0" /> Call
                         </a>
                       )}
                       {m.vetting && (
-                        <Button variant="secondary" className="h-10 min-w-0 flex-1 px-3 text-sm" disabled={!!busyId} onClick={() => setVetting(m)}>
+                        <Button variant="secondary" className="h-11 min-w-[104px] flex-1 gap-2 px-4 text-sm font-bold border border-zinc-300 bg-white! shadow-sm hover:bg-surface-2!" disabled={!!busyId} onClick={() => setVetting(m)}>
                           <ShieldCheck className="h-4 w-4 shrink-0" /> Checks
                         </Button>
                       )}
                       {m.crew_active ? (
-                        <Button variant="secondary" className="h-10 flex-1 px-3 text-sm" disabled={!!busyId} onClick={() => setConfirm(m)}>
+                        <Button variant="secondary" className="h-11 min-w-[104px] flex-1 px-4 text-sm font-bold border border-zinc-300 bg-white! shadow-sm hover:bg-surface-2!" disabled={!!busyId} onClick={() => setConfirm(m)}>
                           Deactivate
                         </Button>
                       ) : (
-                        <Button variant="dark" className="h-10 flex-1 px-3 text-sm" loading={busyId === m.id} disabled={!!busyId} onClick={() => setActive(m, true)}>
+                        <Button variant="dark" className="h-11 min-w-[104px] flex-1 px-4 text-sm font-bold" loading={busyId === m.id} disabled={!!busyId} onClick={() => setActive(m, true)}>
                           Reactivate
                         </Button>
                       )}

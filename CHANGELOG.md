@@ -16,6 +16,8 @@ No database change.
   after a few months). It now opens on "Upcoming & active", with filters for "Needs a cleaner",
   "Completed" (the history) and "All", each with its count. The "where to open the next hub" advice
   still uses every clean.
+- **Crew screen buttons** (Call, Checks, Deactivate) are outlined, roomier and span the card, so they
+  read as buttons and the labels no longer crowd the edges.
 
 ## 0.8.1 — 2026-12-04
 
