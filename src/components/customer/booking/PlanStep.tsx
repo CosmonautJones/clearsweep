@@ -33,7 +33,7 @@ export function PlanStep({
         type="button"
         onClick={() => onPlan(null)}
         className={clsx(
-          "flex w-full items-center gap-3 rounded-2xl border-2 bg-white p-4 text-left transition active:scale-[0.99]",
+          "flex w-full items-center gap-3 rounded-2xl border-2 bg-card p-4 text-left transition active:scale-[0.99]",
           plan === null ? "border-brand" : "border-line",
         )}
       >
@@ -62,7 +62,7 @@ export function PlanStep({
               type="button"
               onClick={() => onPlan(p.id)}
               className={clsx(
-                "relative w-full overflow-hidden rounded-2xl border-2 bg-white text-left shadow-card transition active:scale-[0.99]",
+                "relative w-full overflow-hidden rounded-2xl border-2 bg-card text-left shadow-card transition active:scale-[0.99]",
                 on ? "border-brand" : "border-line",
               )}
             >

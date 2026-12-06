@@ -28,8 +28,8 @@ export function Toast({
       <div
         role="status"
         className={clsx(
-          "pointer-events-auto flex max-w-md items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-2xl animate-slide-up",
-          tone === "error" ? "bg-danger" : tone === "success" ? "bg-brand" : "bg-ink",
+          "pointer-events-auto flex max-w-md items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold shadow-2xl animate-slide-up",
+          tone === "error" ? "bg-danger text-white" : tone === "success" ? "bg-brand text-white" : "bg-ink text-on-ink",
         )}
       >
         <Icon className="h-4 w-4 shrink-0" />
@@ -43,7 +43,7 @@ export function Toast({
 export function BottomBar({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[450] flex justify-center">
-      <div className={clsx("pointer-events-auto w-full max-w-md border-t border-line bg-white/95 px-4 py-3 backdrop-blur", className)}>
+      <div className={clsx("pointer-events-auto w-full max-w-md border-t border-line bg-card/95 px-4 py-3 backdrop-blur", className)}>
         {children}
       </div>
     </div>

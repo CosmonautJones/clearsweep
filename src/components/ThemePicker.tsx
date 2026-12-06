@@ -1,16 +1,46 @@
 "use client";
 
-import { Check, Palette } from "lucide-react";
+import { Check, Monitor, Moon, Palette, Sun } from "lucide-react";
 import { useTheme } from "@/lib/themes";
+import { useColorScheme, type ColorMode } from "@/lib/colorScheme";
 
-/** Brand-colour picker card. Shared by the demo settings sheet and the live account menu. */
+const MODE_ICON: Record<ColorMode, typeof Sun> = { light: Sun, dark: Moon, system: Monitor };
+
+/**
+ * Look card: light / dark / system, then the brand colour. Shared by the demo settings sheet and the live
+ * account menu. Both choices are saved on this device.
+ */
 export function ThemePicker({ hint, roomy }: { hint: React.ReactNode; roomy?: boolean }) {
   const { theme, setTheme, themes } = useTheme();
+  const { mode, setMode, modes } = useColorScheme();
   return (
     <div className="rounded-2xl border border-line p-4">
       <div className="flex items-center gap-2 font-bold">
         <Palette className="h-5 w-5 text-brand" /> Theme
       </div>
+
+      <div role="radiogroup" aria-label="Appearance" className="mt-3 grid grid-cols-3 gap-1 rounded-full bg-surface-2 p-1">
+        {modes.map((m) => {
+          const Icon = MODE_ICON[m.id];
+          const on = mode === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => setMode(m.id)}
+              className={`flex items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition ${roomy ? "h-10" : "h-9"} ${
+                on ? "bg-card text-ink shadow-card" : "text-ink-3 hover:text-ink"
+              }`}
+            >
+              <Icon className="h-4 w-4" aria-hidden />
+              {m.label}
+            </button>
+          );
+        })}
+      </div>
+
       <div className="mt-3 flex flex-wrap gap-2">
         {themes.map((t) => (
           <button

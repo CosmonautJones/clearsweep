@@ -92,7 +92,7 @@ export function PaidOfflineSheet({
             aria-invalid={touched && !text ? true : undefined}
             aria-describedby={touched && !text ? "paid-offline-error" : undefined}
             placeholder="Cash at the door on Friday, cheque #1042, Zelle…"
-            className="w-full resize-none rounded-xl border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand disabled:bg-surface-2"
+            className="w-full resize-none rounded-xl border border-line bg-card px-3 py-2 text-sm text-ink outline-none focus:border-brand disabled:bg-surface-2"
           />
           {touched && !text && (
             <p id="paid-offline-error" role="alert" className="mt-1 text-sm font-semibold text-danger">

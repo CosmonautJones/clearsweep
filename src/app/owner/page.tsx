@@ -160,7 +160,7 @@ export default function OwnerOverview() {
               onClick={() => setMapView(v.id)}
               className={clsx(
                 "flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-bold transition-colors",
-                mapView === v.id ? "border-ink bg-ink text-white" : "border-line bg-white text-ink-2",
+                mapView === v.id ? "border-ink bg-ink text-on-ink" : "border-line bg-card text-ink-2",
               )}
             >
               {v.label}
@@ -180,12 +180,12 @@ export default function OwnerOverview() {
             className="h-72 md:h-96"
           />
           {pins.length === 0 && (
-            <p className="pointer-events-none absolute inset-x-6 top-1/2 z-[400] -translate-y-1/2 rounded-2xl bg-white/95 p-3 text-center text-sm font-semibold text-ink-2 shadow-lg">
+            <p className="pointer-events-none absolute inset-x-6 top-1/2 z-[400] -translate-y-1/2 rounded-2xl bg-card/95 p-3 text-center text-sm font-semibold text-ink-2 shadow-lg">
               {mapView === "open" ? "No cleans are waiting for a cleaner." : mapView === "active" ? "No upcoming or active cleans right now." : "Nothing to show yet."}
             </p>
           )}
           {selected && (
-            <div className="absolute inset-x-3 bottom-3 z-[400] flex items-center gap-3 rounded-2xl bg-white p-3 shadow-2xl animate-fade-in">
+            <div className="absolute inset-x-3 bottom-3 z-[400] flex items-center gap-3 rounded-2xl bg-card p-3 shadow-2xl animate-fade-in">
               <div className="min-w-0 flex-1">
                 <p className="text-lg font-black tabular-nums">{money(selected.value)}</p>
                 <p className="text-xs text-ink-3">
@@ -198,7 +198,7 @@ export default function OwnerOverview() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-xs text-ink-3">
-          <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-full border border-line bg-white" /> Needs a cleaner / done</span>
+          <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-full border border-line bg-card" /> Needs a cleaner / done</span>
           <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-full bg-ink" /> Crew assigned</span>
           <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-brand bg-brand-soft" /> Free radius</span>
         </div>

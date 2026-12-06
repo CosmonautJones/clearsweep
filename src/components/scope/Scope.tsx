@@ -136,7 +136,7 @@ export function ScopeAdjustmentPrompt({ job }: { job: Job }) {
   return (
     <div className="space-y-3">
       {pending && (
-        <div className="overflow-hidden rounded-2xl border-2 border-orange-400 bg-white shadow-card">
+        <div className="overflow-hidden rounded-2xl border-2 border-orange-400 bg-card shadow-card">
           <div className="flex items-center gap-2 bg-orange-50 px-4 py-2.5 text-orange-800">
             <Scale className="h-5 w-5" />
             <p className="font-bold">Crew requested a scope change</p>
@@ -175,7 +175,7 @@ export function ScopeAdjustmentPrompt({ job }: { job: Job }) {
         </div>
       )}
       {past.length > 0 && (
-        <div className="space-y-2.5 rounded-2xl border border-line/60 bg-white px-4 py-3 shadow-card">
+        <div className="space-y-2.5 rounded-2xl border border-line/60 bg-card px-4 py-3 shadow-card">
           <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">Scope changes</p>
           {past.map((a) => (
             <HistoryLine key={a.id} a={a} />
@@ -355,7 +355,7 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
               <span className="text-xs font-bold uppercase tracking-wider text-ink-3">New total price</span>
-              <div className="mt-1 flex h-12 items-center rounded-xl border border-line bg-white px-3 focus-within:border-brand">
+              <div className="mt-1 flex h-12 items-center rounded-xl border border-line bg-card px-3 focus-within:border-brand">
                 <span className="text-ink-3">$</span>
                 <input
                   type="number"
@@ -371,7 +371,7 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
             </label>
             <label className="block">
               <span className="text-xs font-bold uppercase tracking-wider text-ink-3">Revised time</span>
-              <div className="mt-1 flex h-12 items-center rounded-xl border border-line bg-white px-3 focus-within:border-brand">
+              <div className="mt-1 flex h-12 items-center rounded-xl border border-line bg-card px-3 focus-within:border-brand">
                 <input
                   type="number"
                   inputMode="numeric"
@@ -412,7 +412,7 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
               rows={3}
               maxLength={500}
               placeholder="What's different from the booking?"
-              className="mt-1 w-full resize-none rounded-xl border border-line bg-white px-3 py-2.5 text-[15px] outline-none focus:border-brand"
+              className="mt-1 w-full resize-none rounded-xl border border-line bg-card px-3 py-2.5 text-[15px] outline-none focus:border-brand"
             />
           </label>
           <div className="flex flex-wrap gap-2">

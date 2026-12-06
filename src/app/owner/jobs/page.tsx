@@ -144,18 +144,18 @@ function OwnerJobs() {
               aria-pressed={on}
               className={clsx(
                 "flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-bold",
-                on ? "border-ink bg-ink text-white" : "border-line bg-white text-ink-2",
+                on ? "border-ink bg-ink text-on-ink" : "border-line bg-card text-ink-2",
               )}
             >
               {t.label}
-              <span className={clsx("rounded-full px-1.5 tabular-nums", on ? "bg-white/20" : "bg-surface-2")}>{(summary[t.id]?.count ?? 0).toLocaleString("en-US")}</span>
+              <span className={clsx("rounded-full px-1.5 tabular-nums", on ? "bg-on-ink/20" : "bg-surface-2")}>{(summary[t.id]?.count ?? 0).toLocaleString("en-US")}</span>
             </button>
           );
         })}
       </div>
 
       {(rows.length > 0 || (loading && total > 0)) && (
-        <div className={clsx("grid grid-cols-3 gap-2 rounded-2xl bg-ink p-3 text-white transition-opacity", loading && "opacity-60")}>
+        <div className={clsx("grid grid-cols-3 gap-2 rounded-2xl bg-hero p-3 text-white transition-opacity", loading && "opacity-60")}>
           <Sum label="Value" value={money(Math.round(totals.value))} />
           <Sum label="Crew payouts" value={money(Math.round(totals.payouts))} />
           <Sum label="Business take" value={money(Math.round(totals.take))} />
@@ -249,7 +249,7 @@ function JobRow({ job: j, onOpen }: { job: OwnerJobRow; onOpen: (id: string) => 
     <li>
       <button
         onClick={() => onOpen(j.id)}
-        className="w-full rounded-2xl border border-line/60 bg-white p-3.5 text-left shadow-card transition hover:border-line active:scale-[0.99]"
+        className="w-full rounded-2xl border border-line/60 bg-card p-3.5 text-left shadow-card transition hover:border-line active:scale-[0.99]"
       >
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
@@ -299,7 +299,7 @@ function Skeletons() {
     <div role="status" className="space-y-2">
       <span className="sr-only">Loading jobs</span>
       {Array.from({ length: 6 }, (_, i) => (
-        <div key={i} aria-hidden className="animate-pulse rounded-2xl border border-line/60 bg-white p-3.5 shadow-card">
+        <div key={i} aria-hidden className="animate-pulse rounded-2xl border border-line/60 bg-card p-3.5 shadow-card">
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1 space-y-2">
               <div className="h-4 w-2/5 rounded bg-surface-2" />

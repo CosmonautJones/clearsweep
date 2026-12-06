@@ -135,7 +135,7 @@ export default function CustomerHome() {
                 {credits >= 1 && (
                   <Link
                     href="/customer/book?type=credit_deep"
-                    className="flex h-12 items-center justify-center gap-2 rounded-full bg-ink font-bold text-white hover:opacity-90"
+                    className="flex h-12 items-center justify-center gap-2 rounded-full bg-ink font-bold text-on-ink hover:opacity-90"
                   >
                     <Gem className="h-4 w-4" /> Use a deep-clean credit
                   </Link>
@@ -218,7 +218,7 @@ function BaselineHero() {
     { icon: ClipboardCheck, text: "Every future clean is checked against that standard." },
   ];
   return (
-    <div className="overflow-hidden rounded-2xl bg-ink text-white shadow-card">
+    <div className="overflow-hidden rounded-2xl bg-hero text-white shadow-card">
       <div className="p-5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-brand px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide">
           <Sparkles className="h-3 w-3" /> Step 1
@@ -311,7 +311,7 @@ function ActiveCleanCard({ job }: { job: JobWithRooms }) {
             : "Cleaning live";
   return (
     <Link href={`/customer/jobs/${job.id}`} className="block">
-      <div className="rounded-2xl bg-ink p-4 text-white shadow-card transition active:scale-[0.99]">
+      <div className="rounded-2xl bg-hero p-4 text-white shadow-card transition active:scale-[0.99]">
         <div className="flex items-center justify-between">
           <span
             className={clsx(
@@ -346,7 +346,7 @@ function ActiveCleanCard({ job }: { job: JobWithRooms }) {
           </div>
         )}
         {scope && (
-          <p className="mt-3 flex items-center gap-1.5 rounded-xl border border-orange-400/40 bg-orange-500/20 px-3 py-1.5 text-[11px] font-bold text-orange-100">
+          <p className="mt-3 flex items-center gap-1.5 rounded-xl border border-orange-400/40 bg-orange-500/20 px-3 py-1.5 text-[11px] font-bold text-[#ffedd5]">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-orange-300" /> Action needed: crew requested a scope change
           </p>
         )}

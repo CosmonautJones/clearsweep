@@ -31,7 +31,8 @@ import { cardLabel } from "@/lib/payments/receipt";
 import { OrderSummary, type CheckoutLine } from "./OrderSummary";
 import { ConsentBox } from "./ConsentBox";
 import { StripeTestTag } from "./ModeTag";
-import { APPEARANCE, CARD_ONLY, PAYMENT_ELEMENT_OPTIONS, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
+import { CARD_ONLY, PAYMENT_ELEMENT_OPTIONS, STRIPE_LOAD_ERROR, getStripe, stripeAppearance } from "./stripeLoader";
+import { useColorScheme } from "@/lib/colorScheme";
 
 export interface StripeCheckoutProps {
   open: boolean;
@@ -84,17 +85,18 @@ export function StripeCheckout(props: StripeCheckoutProps) {
   if (props.lines && props.total !== total) setTotal(props.total);
   // What will really be charged: amounts under Stripe's minimum are waived and only the card is saved.
   const cents = chargeCents(total);
-  const options = useMemo<StripeElementsOptions>(
-    () =>
-      cents > 0
-        ? { mode: "payment", amount: cents, currency: "usd", setupFutureUsage: "off_session", allowedPaymentMethodTypes: CARD_ONLY, appearance: APPEARANCE }
-        : // Setup mode as in Stripe's deferred-intent guide: a SetupIntent is for later (off-session) use by default.
-          { mode: "setup", currency: "usd", allowedPaymentMethodTypes: CARD_ONLY, appearance: APPEARANCE },
-    [cents],
-  );
+  const { dark } = useColorScheme();
+  const options = useMemo<StripeElementsOptions>(() => {
+    const appearance = stripeAppearance(dark);
+    return cents > 0
+      ? { mode: "payment", amount: cents, currency: "usd", setupFutureUsage: "off_session", allowedPaymentMethodTypes: CARD_ONLY, appearance }
+      : // Setup mode as in Stripe's deferred-intent guide: a SetupIntent is for later (off-session) use by default.
+        { mode: "setup", currency: "usd", allowedPaymentMethodTypes: CARD_ONLY, appearance };
+  }, [cents, dark]);
 
   return (
-    <Elements stripe={stripe} options={options}>
+    // Keyed on light/dark: Elements can't change its appearance once mounted.
+    <Elements key={dark ? "dark" : "light"} stripe={stripe} options={options}>
       <CheckoutSheet {...props} total={total} loadError={loadError} retryLoad={() => setAttempt((n) => n + 1)} />
     </Elements>
   );
@@ -463,7 +465,7 @@ function CheckoutSheet({
                     onChange={() => setChoice(value)}
                     className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
                   />
-                  <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-ink-3 bg-white peer-checked:border-brand">
+                  <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-ink-3 bg-card peer-checked:border-brand">
                     <span className={clsx("h-2.5 w-2.5 rounded-full", method === value && "bg-brand")} />
                   </span>
                   <span className="min-w-0 text-[15px] font-semibold text-ink">{label}</span>

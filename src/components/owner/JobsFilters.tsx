@@ -65,7 +65,7 @@ export function JobSearch({ value, onChange }: { value: string; onChange: (q: st
         value={text}
         onChange={(e) => type(e.target.value)}
         placeholder="Name, address or cleaner"
-        className="h-12 w-full rounded-2xl border border-line bg-white pl-10 pr-12 text-base text-ink shadow-card outline-none placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand/20 [&::-webkit-search-cancel-button]:hidden"
+        className="h-12 w-full rounded-2xl border border-line bg-card pl-10 pr-12 text-base text-ink shadow-card outline-none placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand/20 [&::-webkit-search-cancel-button]:hidden"
       />
       {text && (
         <button
@@ -105,7 +105,7 @@ export function usePressedInView(dep: string) {
 const chip = (on: boolean) =>
   clsx(
     "flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[13px] font-semibold transition",
-    on ? "border-brand bg-brand-soft text-brand-dark" : "border-line bg-white text-ink-2 hover:border-ink-3",
+    on ? "border-brand bg-brand-soft text-brand-dark" : "border-line bg-card text-ink-2 hover:border-ink-3",
   );
 
 /** Which scheduled days to show: four presets, or a from–to pair on the device's own date picker. */
@@ -153,7 +153,7 @@ export function JobDates({ filter, onChange }: { filter: JobsFilter; onChange: (
         </button>
       </div>
       {open && (
-        <div className="mt-2 grid grid-cols-2 gap-2 rounded-2xl border border-line bg-white p-2.5">
+        <div className="mt-2 grid grid-cols-2 gap-2 rounded-2xl border border-line bg-card p-2.5">
           <div className="min-w-0">
             <label htmlFor={fromId} className="mb-1 block px-1 text-[11px] font-bold uppercase tracking-wider text-ink-3">
               From

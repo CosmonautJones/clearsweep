@@ -152,7 +152,7 @@ export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; ope
               rows={2}
               maxLength={300}
               placeholder="Plans changed, found another time…"
-              className="w-full resize-none rounded-xl border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand"
+              className="w-full resize-none rounded-xl border border-line bg-card px-3 py-2 text-sm outline-none focus:border-brand"
             />
           </div>
           <ErrorNote>{error}</ErrorNote>

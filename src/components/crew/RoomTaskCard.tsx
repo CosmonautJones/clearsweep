@@ -102,7 +102,7 @@ export function RoomTaskCard({
   return (
     <div
       className={clsx(
-        "overflow-hidden rounded-2xl border bg-white shadow-card transition",
+        "overflow-hidden rounded-2xl border bg-card shadow-card transition",
         needsFix ? "border-orange-300 ring-1 ring-orange-200" : room.is_completed ? "border-emerald-300" : "border-line/60",
       )}
     >
@@ -118,7 +118,7 @@ export function RoomTaskCard({
           <span
             className={clsx(
               "absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-extrabold shadow",
-              room.is_completed ? "bg-emerald-600 text-white" : "bg-white text-ink",
+              room.is_completed ? "bg-emerald-600 text-white" : "bg-card text-ink",
             )}
           >
             {room.is_completed ? <Check className="h-3 w-3" strokeWidth={3} /> : index + 1}
@@ -204,7 +204,7 @@ export function RoomTaskCard({
                       onClick={() => toggleCheckpoint(i)}
                       className={clsx(
                         "flex min-h-11 w-full items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm font-semibold transition active:scale-[0.99] disabled:active:scale-100",
-                        c.done ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-line bg-white text-ink",
+                        c.done ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-line bg-card text-ink",
                       )}
                     >
                       <span

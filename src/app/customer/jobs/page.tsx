@@ -96,7 +96,7 @@ function Section({ title, jobs, empty, paged, more }: { title: string; jobs: Job
           {more}
         </>
       ) : (
-        <p className="rounded-2xl bg-white px-4 py-5 text-center text-sm text-ink-3">{empty}</p>
+        <p className="rounded-2xl bg-card px-4 py-5 text-center text-sm text-ink-3">{empty}</p>
       )}
     </>
   );

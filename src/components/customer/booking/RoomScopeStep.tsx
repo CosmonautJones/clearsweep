@@ -133,7 +133,7 @@ export function RoomScopeStep({
               type="button"
               disabled={full}
               onClick={() => add(q.name, q.type)}
-              className="flex h-10 items-center gap-1 rounded-full border border-line bg-white px-3.5 text-sm font-semibold text-ink-2 hover:border-brand hover:text-brand active:scale-95 disabled:opacity-40"
+              className="flex h-10 items-center gap-1 rounded-full border border-line bg-card px-3.5 text-sm font-semibold text-ink-2 hover:border-brand hover:text-brand active:scale-95 disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5" /> {q.name}
             </button>
@@ -143,7 +143,7 @@ export function RoomScopeStep({
               type="button"
               disabled={full}
               onClick={() => setCustom("")}
-              className="flex h-10 items-center gap-1 rounded-full border border-dashed border-ink-3 bg-white px-3.5 text-sm font-semibold text-ink-2 active:scale-95 disabled:opacity-40"
+              className="flex h-10 items-center gap-1 rounded-full border border-dashed border-ink-3 bg-card px-3.5 text-sm font-semibold text-ink-2 active:scale-95 disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5" /> Custom
             </button>
@@ -162,7 +162,7 @@ export function RoomScopeStep({
                 onChange={(e) => setCustom(e.target.value)}
                 placeholder="e.g. Sunroom, Kids' playroom"
                 maxLength={40}
-                className="h-11 flex-1 rounded-full border border-line bg-white px-4 text-sm outline-none focus:border-brand"
+                className="h-11 flex-1 rounded-full border border-line bg-card px-4 text-sm outline-none focus:border-brand"
               />
               <button
                 type="submit"
@@ -185,7 +185,7 @@ export function RoomScopeStep({
       </div>
 
       {rooms.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-line bg-white px-6 py-10 text-center">
+        <div className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-line bg-card px-6 py-10 text-center">
           <Camera className="h-8 w-8 text-ink-3" />
           <p className="font-semibold">No rooms yet</p>
           <p className="text-sm text-ink-3">Tap a room above to add it.</p>
@@ -198,7 +198,7 @@ export function RoomScopeStep({
             return (
               <Card key={room.key} className="space-y-3 p-3.5">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-bold text-white">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-bold text-on-ink">
                     {i + 1}
                   </span>
                   <input
@@ -269,7 +269,7 @@ export function RoomScopeStep({
                   placeholder="Focus areas or notes (e.g. grease on stovetop, skip the desk)"
                   rows={2}
                   maxLength={300}
-                  className="w-full resize-none rounded-xl border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand"
+                  className="w-full resize-none rounded-xl border border-line bg-card px-3 py-2 text-sm outline-none focus:border-brand"
                 />
               </Card>
             );
@@ -286,7 +286,7 @@ export function RoomScopeStep({
           aria-label="Home layout notes"
           rows={3}
           maxLength={500}
-          className="w-full resize-none rounded-2xl border border-line bg-white px-3 py-2.5 text-sm outline-none focus:border-brand"
+          className="w-full resize-none rounded-2xl border border-line bg-card px-3 py-2.5 text-sm outline-none focus:border-brand"
         />
         <p className="mt-1 text-xs text-ink-3">
           Crews see these before they accept. Keep door and lockbox codes in Entry instructions on the first step.
@@ -354,7 +354,7 @@ function DetailShotTile({
             type="button"
             onClick={() => onChange(null)}
             aria-label={`Remove ${label} shot`}
-            className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink text-white shadow before:absolute before:-inset-2 before:content-['']"
+            className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink text-on-ink shadow before:absolute before:-inset-2 before:content-['']"
           >
             <X className="h-3.5 w-3.5" />
           </button>

@@ -121,7 +121,7 @@ export function RegularVisits({
                   onClick={() => setDay(d.id)}
                   className={clsx(
                     "flex h-11 items-center justify-center rounded-xl border-2 text-sm font-bold transition active:scale-95",
-                    day === d.id ? "border-brand bg-brand text-white" : "border-line bg-white text-ink-2",
+                    day === d.id ? "border-brand bg-brand text-white" : "border-line bg-card text-ink-2",
                   )}
                 >
                   {d.short}
@@ -144,7 +144,7 @@ export function RegularVisits({
                   onClick={() => setWin(w.key)}
                   className={clsx(
                     "flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border-2 px-2 text-sm font-bold transition active:scale-95",
-                    win === w.key ? "border-brand bg-brand-soft text-brand-dark" : "border-line bg-white text-ink-2",
+                    win === w.key ? "border-brand bg-brand-soft text-brand-dark" : "border-line bg-card text-ink-2",
                   )}
                 >
                   {w.label} <span className="font-medium tabular-nums opacity-80">{w.hours}</span>

@@ -8,6 +8,25 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.9.0 — 2026-12-06
+
+No database change.
+
+- **Dark mode.** Every screen for every role (landing, sign-in, booking, the customer's cleans and
+  walk-through, the crew radar, jobs and earnings, the owner's overview, jobs, crew, hubs and pricing,
+  sheets, toasts and forms) has a dark look: near-black greys and off-white text rather than pure black
+  and white, which is easier on the eyes at night. Text keeps at least WCAG AA contrast.
+- **Light, Dark or System.** The Theme card (account menu on the live site, Demo menu on the demo) now
+  starts with a Light / Dark / System switch. System is the default and follows the phone or computer,
+  including when it changes at sunset. The landing and sign-in pages have a sun/moon button. The choice is
+  saved on the device and applied before the page draws, so a dark page never flashes white. A link with
+  `?appearance=dark` (or `light`, `system`) presets it, like `?theme=`.
+- **Maps go dark too.** In dark mode every map uses the dark basemap the crew radar already had.
+- **Card form.** Stripe's card form uses its dark style in dark mode.
+- Brand colours work in both modes: their pale tints become dark tints, brand-coloured text is lifted so
+  it stays readable, and Graphite's near-black brand becomes a mid grey in dark mode so buttons don't
+  disappear. Emails are unchanged.
+
 ## 0.8.2 — 2026-12-04
 
 No database change.

@@ -201,7 +201,7 @@ export default function CrewEarningsPage() {
       <ErrorNote>{error}</ErrorNote>
 
       {/* Dasher-style dark hero */}
-      <div className="mt-3 overflow-hidden rounded-3xl bg-ink text-white shadow-card">
+      <div className="mt-3 overflow-hidden rounded-3xl bg-hero text-white shadow-card">
         <div className="px-5 pb-4 pt-5">
           {/* Months of history make this a five-figure sum: the week pill sits beside the label, and the
               figure steps down a size when it wouldn't fit a small phone. */}
@@ -273,10 +273,10 @@ export default function CrewEarningsPage() {
       </div>
 
       <div className="mt-3 grid grid-cols-3 gap-2">
-        <Stat className="bg-white shadow-card" label="Jobs" value={<span className="text-lg">{stats.count}</span>} />
-        <Stat className="bg-white shadow-card" label="Avg / job" value={<span className="text-lg">{money(stats.avg)}</span>} />
+        <Stat className="bg-card shadow-card" label="Jobs" value={<span className="text-lg">{stats.count}</span>} />
+        <Stat className="bg-card shadow-card" label="Avg / job" value={<span className="text-lg">{money(stats.avg)}</span>} />
         <Stat
-          className="bg-white shadow-card"
+          className="bg-card shadow-card"
           label="Pending"
           value={<span className="text-lg text-violet-700">{money(stats.pending)}</span>}
         />
@@ -348,7 +348,7 @@ export default function CrewEarningsPage() {
           </div>
         ) : (
           <div className="space-y-3 pb-2">
-            <div className="rounded-2xl bg-ink px-4 py-5 text-center text-white">
+            <div className="rounded-2xl bg-hero px-4 py-5 text-center text-white">
               <div className="text-[11px] font-bold uppercase tracking-widest text-white/50">Available now</div>
               <div className="mt-1 text-4xl font-black tracking-tight text-brand tabular-nums">{money(available)}</div>
             </div>

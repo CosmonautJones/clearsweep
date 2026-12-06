@@ -71,7 +71,7 @@ export function WindowPicker({
                 aria-pressed={on}
                 className={clsx(
                   "flex w-[62px] shrink-0 flex-col items-center rounded-2xl border-2 py-2.5 transition active:scale-95 disabled:opacity-40",
-                  on ? "border-brand bg-brand text-white" : "border-line bg-white text-ink",
+                  on ? "border-brand bg-brand text-white" : "border-line bg-card text-ink",
                 )}
               >
                 <span className={clsx("text-[11px] font-semibold uppercase", on ? "text-white/80" : "text-ink-3")}>
@@ -89,7 +89,7 @@ export function WindowPicker({
             disabled={disabled}
             onClick={() => setCalendar(true)}
             aria-haspopup="dialog"
-            className="flex w-[62px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-line bg-white py-2.5 text-ink-2 transition hover:border-ink-3 active:scale-95 disabled:opacity-40"
+            className="flex w-[62px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-line bg-card py-2.5 text-ink-2 transition hover:border-ink-3 active:scale-95 disabled:opacity-40"
           >
             <CalendarDays className="h-5 w-5 text-brand" aria-hidden />
             <span className="text-[11px] font-bold leading-[1.15]">
@@ -126,7 +126,7 @@ export function WindowPicker({
                 aria-pressed={on}
                 className={clsx(
                   "flex items-center gap-2 rounded-2xl border-2 px-3 py-3 text-left transition active:scale-[0.98] disabled:opacity-40",
-                  on ? "border-brand bg-brand-soft" : "border-line bg-white",
+                  on ? "border-brand bg-brand-soft" : "border-line bg-card",
                 )}
               >
                 <Clock className={clsx("h-4 w-4 shrink-0", on ? "text-brand" : "text-ink-3")} />

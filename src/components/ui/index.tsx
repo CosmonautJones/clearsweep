@@ -34,7 +34,7 @@ export function Button({
           secondary: "bg-surface-2 text-ink hover:bg-line",
           ghost: "bg-transparent text-ink hover:bg-surface-2",
           danger: "bg-danger text-white hover:opacity-90",
-          dark: "bg-ink text-white hover:opacity-90",
+          dark: "bg-ink text-on-ink hover:opacity-90",
         }[variant],
         { sm: "h-9 px-4 text-sm", md: "h-11 px-5 text-[15px]", lg: "h-14 px-6 text-base" }[size],
         full && "w-full",
@@ -49,7 +49,7 @@ export function Button({
 
 // ---------- Card ----------
 export function Card({ className, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div {...rest} className={clsx("rounded-2xl bg-white shadow-card border border-line/60", className)} />;
+  return <div {...rest} className={clsx("rounded-2xl bg-card shadow-card border border-line/60", className)} />;
 }
 
 // ---------- Status badge ----------
@@ -60,8 +60,8 @@ const STATUS_STYLE: Record<JobStatus, string> = {
   scope_adjustment_pending: "bg-orange-100 text-orange-800",
   pending_review: "bg-violet-100 text-violet-800",
   touch_up: "bg-orange-100 text-orange-800",
-  completed: "bg-zinc-100 text-zinc-700",
-  cancelled: "bg-zinc-100 text-zinc-500 line-through",
+  completed: "bg-surface-2 text-ink-2",
+  cancelled: "bg-surface-2 text-ink-3 line-through",
 };
 export function StatusBadge({ status, label, className }: { status: JobStatus; label?: string; className?: string }) {
   return (

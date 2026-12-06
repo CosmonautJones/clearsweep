@@ -105,7 +105,7 @@ export function EntryNotesCard({ jobId, status }: { jobId: string; status: JobSt
             maxLength={ENTRY_NOTES_MAX}
             autoComplete="off"
             disabled={saving}
-            className="w-full resize-none rounded-2xl border border-line bg-white px-3 py-2.5 text-sm outline-none focus:border-brand"
+            className="w-full resize-none rounded-2xl border border-line bg-card px-3 py-2.5 text-sm outline-none focus:border-brand"
           />
           <ErrorNote>{error}</ErrorNote>
           <div className="flex items-center gap-2">

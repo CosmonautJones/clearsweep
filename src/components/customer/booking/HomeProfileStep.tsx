@@ -82,7 +82,7 @@ export function HomeProfileStep({
   return (
     <div className="space-y-6">
       {bookingType === "baseline_deep" ? (
-        <div className="overflow-hidden rounded-2xl bg-ink p-4 text-white shadow-card">
+        <div className="overflow-hidden rounded-2xl bg-hero p-4 text-white shadow-card">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-brand px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide">
             <ShieldCheck className="h-3 w-3" /> Baseline Deep Clean
           </span>
@@ -108,7 +108,7 @@ export function HomeProfileStep({
                     type="button"
                     onClick={() => onBookingType(t)}
                     className={clsx(
-                      "flex w-full items-center gap-3 rounded-2xl border-2 bg-white p-3.5 text-left transition active:scale-[0.99]",
+                      "flex w-full items-center gap-3 rounded-2xl border-2 bg-card p-3.5 text-left transition active:scale-[0.99]",
                       on ? "border-brand" : "border-line",
                     )}
                   >
@@ -160,7 +160,7 @@ export function HomeProfileStep({
           rows={3}
           maxLength={ENTRY_NOTES_MAX}
           autoComplete="off"
-          className="w-full resize-none rounded-2xl border border-line bg-white px-3 py-2.5 text-sm outline-none focus:border-brand"
+          className="w-full resize-none rounded-2xl border border-line bg-card px-3 py-2.5 text-sm outline-none focus:border-brand"
         />
         <p id="entry-notes-help" className="mt-1 flex items-center gap-1.5 text-xs text-ink-3">
           <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> Only you and your assigned cleaner can see this
@@ -169,7 +169,7 @@ export function HomeProfileStep({
 
       <div>
         <FieldLabel hint="Drives labor time & price">Home size</FieldLabel>
-        <div className="rounded-2xl border border-line bg-white p-3.5">
+        <div className="rounded-2xl border border-line bg-card p-3.5">
           <div className="flex items-baseline justify-between">
             <p className="text-xs font-bold uppercase tracking-wider text-ink-3">Square feet</p>
             <p className="text-2xl font-extrabold tabular-nums">
@@ -234,7 +234,7 @@ export function HomeProfileStep({
                 type="button"
                 onClick={() => onHome({ condition: c.id })}
                 className={clsx(
-                  "flex w-full items-center gap-3 rounded-2xl border-2 bg-white p-3.5 text-left transition active:scale-[0.99]",
+                  "flex w-full items-center gap-3 rounded-2xl border-2 bg-card p-3.5 text-left transition active:scale-[0.99]",
                   on ? "border-brand" : "border-line",
                 )}
               >

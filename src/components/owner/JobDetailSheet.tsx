@@ -198,7 +198,7 @@ export function JobDetailSheet({
 
 function Cell({ label, value, strong, brand }: { label: string; value: string; strong?: boolean; brand?: boolean }) {
   return (
-    <div className="bg-white px-3 py-2">
+    <div className="bg-card px-3 py-2">
       <p className="text-[11px] font-semibold text-ink-3">{label}</p>
       <p className={clsx("tabular-nums", strong && "text-base font-black", brand ? "font-black text-brand" : "font-bold")}>{value}</p>
     </div>

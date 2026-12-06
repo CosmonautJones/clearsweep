@@ -21,7 +21,7 @@ export function NumberStepper({
 }) {
   const set = (v: number) => onChange(Math.min(max, Math.max(min, Math.round(v * 2) / 2)));
   return (
-    <div className="rounded-2xl border border-line bg-white p-3">
+    <div className="rounded-2xl border border-line bg-card p-3">
       <p className="text-xs font-bold uppercase tracking-wider text-ink-3">{label}</p>
       <div className="mt-1.5 flex items-center justify-between">
         <button
@@ -39,7 +39,7 @@ export function NumberStepper({
           aria-label={`More ${label.toLowerCase()}`}
           disabled={value >= max}
           onClick={() => set(value + step)}
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-white active:scale-95 disabled:opacity-40"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-on-ink active:scale-95 disabled:opacity-40"
         >
           <Plus className="h-4 w-4" />
         </button>
@@ -67,7 +67,7 @@ export function Chip({
       onClick={onClick}
       className={clsx(
         "flex h-10 items-center gap-1.5 rounded-full border-2 px-3.5 text-sm font-bold transition active:scale-95",
-        on ? "border-brand bg-brand-soft text-brand-dark" : "border-line bg-white text-ink-2 hover:border-ink-3",
+        on ? "border-brand bg-brand-soft text-brand-dark" : "border-line bg-card text-ink-2 hover:border-ink-3",
         className,
       )}
     >
@@ -83,7 +83,7 @@ export function RadioDot({ on }: { on: boolean }) {
     <span
       className={clsx(
         "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition",
-        on ? "border-brand bg-brand text-white" : "border-line bg-white",
+        on ? "border-brand bg-brand text-white" : "border-line bg-card",
       )}
     >
       {on && <Check className="h-4 w-4" />}

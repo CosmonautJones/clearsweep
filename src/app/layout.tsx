@@ -5,6 +5,7 @@ import "leaflet/dist/leaflet.css";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { RegisterSW } from "@/components/RegisterSW";
 import { THEME_BOOT_SCRIPT } from "@/lib/themes";
+import { COLOR_MODE_BOOT_SCRIPT } from "@/lib/colorScheme";
 
 export const metadata: Metadata = {
   title: "ClearSweep — See every room get clean",
@@ -25,10 +26,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
-        {/* Theme boot runs during parse (no flash of the default color). It lives at the top of <body>, not in
+        {/* Theme and light/dark boot run during parse (no flash of the default color or a white page in dark mode). It lives at the top of <body>, not in
             <head>: a React-rendered inline <script> in <head> raced webpack's chunk <script> inserts/removals during
             head hydration and intermittently threw hydration error #418. */}
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT + COLOR_MODE_BOOT_SCRIPT }} />
         <AuthProvider>{children}</AuthProvider>
         <RegisterSW />
       </body>

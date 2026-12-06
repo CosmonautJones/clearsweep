@@ -26,7 +26,7 @@ export function PayoutBreakdown({ data, label = "You earned", note }: { data: Pa
   const fallback = mode === "simulated" ? "Simulated payout · demo mode" : mode ? "Paid by BrightClean through payroll" : "\u00a0";
   return (
     <div className="space-y-3">
-      <div className="rounded-2xl bg-ink px-4 py-5 text-center text-white">
+      <div className="rounded-2xl bg-hero px-4 py-5 text-center text-white">
         <div className="text-xs font-bold uppercase tracking-widest text-white/60">{label}</div>
         <div className="mt-1 text-5xl font-black tracking-tight text-brand tabular-nums">{money(data.payout)}</div>
         <div className="mt-1 text-xs text-white/70">{note ?? fallback}</div>
@@ -118,7 +118,7 @@ export function PendingReviewCard({ autoApproveAt, payout }: { autoApproveAt: st
           <Hourglass className="h-5 w-5 animate-pulse" /> Customer is reviewing
         </div>
         <p className="mt-1 text-sm">They&apos;re walking through your photos room by room. They can approve or flag rooms for a touch-up.</p>
-        <div className="mt-3 rounded-xl bg-white/70 px-3 py-2 text-center">
+        <div className="mt-3 rounded-xl bg-card/70 px-3 py-2 text-center">
           <div className="text-[11px] font-bold uppercase tracking-wider text-violet-700">Auto-approves in</div>
           <div className="text-2xl font-black tabular-nums">{left ?? "any moment"}</div>
         </div>

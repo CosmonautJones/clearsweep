@@ -138,7 +138,7 @@ export function VettingSheet({
             onChange={(e) => setNote(e.target.value)}
             disabled={busy}
             placeholder="Where the paperwork is, renewal dates…"
-            className="w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-base text-ink outline-none placeholder:text-ink-3/70 focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:bg-surface-2"
+            className="w-full rounded-xl border border-line bg-card px-3.5 py-2.5 text-base text-ink outline-none placeholder:text-ink-3/70 focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:bg-surface-2"
           />
           <p className="mt-1 text-xs text-ink-3">Only you can read this.{savedOn(v?.checked_at ?? null) ? ` Last saved ${savedOn(v?.checked_at ?? null)}.` : ""}</p>
         </div>

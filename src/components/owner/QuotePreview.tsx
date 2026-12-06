@@ -187,7 +187,7 @@ export function QuotePreview({ dirty, version }: { dirty: boolean; version: stri
                 </li>
               ))}
             </ul>
-            <div className="flex items-center justify-between bg-ink px-3 py-3 text-white">
+            <div className="flex items-center justify-between bg-hero px-3 py-3 text-white">
               <span className="font-bold">Total</span>
               <span className="text-xl font-black tabular-nums">{money(quote.total)}</span>
             </div>
@@ -221,7 +221,7 @@ export function QuotePreview({ dirty, version }: { dirty: boolean; version: stri
 
 function Stat({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className="bg-white px-3 py-2">
+    <div className="bg-card px-3 py-2">
       <p className="text-[11px] font-semibold text-ink-3">{label}</p>
       <p className={clsx("tabular-nums", strong ? "text-base font-black text-brand" : "font-bold")}>{value}</p>
     </div>

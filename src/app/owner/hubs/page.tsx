@@ -197,7 +197,7 @@ export default function OwnerHubs() {
             <li
               key={h.id}
               className={clsx(
-                "rounded-2xl border bg-white p-4 shadow-card transition",
+                "rounded-2xl border bg-card p-4 shadow-card transition",
                 sel === h.id ? "border-brand" : "border-line/60",
                 !h.active && "opacity-70",
               )}
