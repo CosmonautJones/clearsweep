@@ -4,8 +4,8 @@ import "./globals.css";
 import "leaflet/dist/leaflet.css";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { RegisterSW } from "@/components/RegisterSW";
-import { THEME_BOOT_SCRIPT } from "@/lib/themes";
-import { COLOR_MODE_BOOT_SCRIPT } from "@/lib/colorScheme";
+import { THEME_BOOT_SCRIPT } from "@/lib/themeList";
+import { COLOR_MODE_BOOT_SCRIPT } from "@/lib/colorMode";
 
 export const metadata: Metadata = {
   title: "ClearSweep — See every room get clean",
