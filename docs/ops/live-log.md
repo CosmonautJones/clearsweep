@@ -6,11 +6,11 @@ applied to live, a setting changes or a production deploy is made by hand.
 
 No secrets go in this file. Name an environment variable, never its value.
 
-## How live is set up (as of 2026-12-03, 11:45 PM Detroit time)
+## How live is set up (as of 2026-12-05, 11:15 PM Central time)
 
 | Thing | State |
 | --- | --- |
-| App version on production | 0.8.2 (merge of PR #19) |
+| App version on production | 0.9.0 (merge of PR #20) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
 | Migrations applied | All 23 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
@@ -50,6 +50,16 @@ No secrets go in this file. Name an environment variable, never its value.
   it was applied, not the file's own date. Migrations 1–21 on live are not recorded there.
 
 ## Log
+
+### 2026-12-05, late evening (Central time) — 0.9.0 live and on the demo
+
+- **11:10 PM** — Merged PR #20 (0.9.0, dark mode with a Light / Dark / System switch, no database
+  change) at the owner's request. Production deploy of `646259f` Ready, no runtime errors.
+- **11:12 PM** — Deployed the demo site from `main` at the same commit, at the owner's request (the
+  demo project doesn't build on its own when `main` changes). Ready, no runtime errors, serving the
+  new appearance boot script. Its simulated history is untouched.
+- Before the merge, every role's screens were clicked through in dark mode on the PR's preview.
+  Not checked on a real iPhone yet.
 
 ### 2026-12-04, morning (Detroit time) — 0.8.2 live and on the demo
 
