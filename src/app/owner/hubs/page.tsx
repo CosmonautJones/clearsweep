@@ -176,7 +176,7 @@ export default function OwnerHubs() {
           className="h-64 md:h-80"
         />
         <p className="px-4 py-2.5 text-xs text-ink-3">
-          Circle = free radius of {primary ? `the ${primary.name} hub` : "your main hub"}. Dark tags are active hubs.
+          Circle = free radius of {primary ? `the ${primary.name} hub` : "your main hub"}. Solid tags are active hubs.
         </p>
       </Panel>
 

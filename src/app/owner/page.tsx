@@ -164,7 +164,7 @@ export default function OwnerOverview() {
               )}
             >
               {v.label}
-              <span className={clsx("tabular-nums", mapView === v.id ? "text-white/70" : "text-ink-3")}>{mapCounts[v.id]}</span>
+              <span className={clsx("tabular-nums", mapView === v.id ? "text-on-ink/70" : "text-ink-3")}>{mapCounts[v.id]}</span>
             </button>
           ))}
         </div>
