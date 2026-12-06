@@ -25,8 +25,8 @@ export function KpiTile({
       className={clsx(
         "rounded-2xl p-3.5 shadow-card",
         tone === "brand" && "bg-brand text-white",
-        tone === "dark" && "bg-ink text-white",
-        tone === "plain" && "border border-line/60 bg-white",
+        tone === "dark" && "bg-hero text-white",
+        tone === "plain" && "border border-line/60 bg-card",
         className,
       )}
     >
@@ -117,7 +117,7 @@ export function NumField({
       <span className="text-xs font-semibold text-ink-2">{label}</span>
       <div
         className={clsx(
-          "mt-1 flex h-11 items-center rounded-xl border bg-white px-3 focus-within:border-brand",
+          "mt-1 flex h-11 items-center rounded-xl border bg-card px-3 focus-within:border-brand",
           invalid ? "border-danger" : "border-line",
         )}
       >
@@ -159,7 +159,7 @@ export function TextField({
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1 h-11 w-full rounded-xl border border-line bg-white px-3 text-[15px] outline-none focus:border-brand"
+        className="mt-1 h-11 w-full rounded-xl border border-line bg-card px-3 text-[15px] outline-none focus:border-brand"
       />
       {hint && <span className="mt-0.5 block text-[11px] text-ink-3">{hint}</span>}
     </label>
@@ -219,7 +219,7 @@ export function Chips<T extends string>({
           aria-pressed={sel(o.id)}
           className={clsx(
             "rounded-full border px-3 py-1.5 text-xs font-bold transition",
-            sel(o.id) ? "border-ink bg-ink text-white" : "border-line bg-white text-ink-2 hover:bg-surface-2",
+            sel(o.id) ? "border-ink bg-ink text-on-ink" : "border-line bg-card text-ink-2 hover:bg-surface-2",
           )}
         >
           {o.label}
@@ -231,7 +231,7 @@ export function Chips<T extends string>({
 
 export function Panel({ title, action, children, className }: { title?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <section className={clsx("rounded-2xl border border-line/60 bg-white p-4 shadow-card", className)}>
+    <section className={clsx("rounded-2xl border border-line/60 bg-card p-4 shadow-card", className)}>
       {(title || action) && (
         <div className="mb-3 flex items-center justify-between gap-2">
           {title && <h2 className="text-[15px] font-extrabold">{title}</h2>}

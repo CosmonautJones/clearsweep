@@ -426,7 +426,7 @@ export default function CrewRadarPage() {
       </div>
 
       {/* ===== Bottom offer sheet ===== */}
-      <div className="relative z-[420] -mt-6 min-h-[34vh] rounded-t-[28px] bg-white pb-4 shadow-[0_-10px_30px_rgba(0,0,0,0.35)]">
+      <div className="relative z-[420] -mt-6 min-h-[34vh] rounded-t-[28px] bg-card pb-4 shadow-[0_-10px_30px_rgba(0,0,0,0.35)]">
         <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-line" />
 
         {!online ? (

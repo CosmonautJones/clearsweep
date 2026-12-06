@@ -106,7 +106,7 @@ export function ChatButton({
         aria-label={`Chat with ${otherPartyName}${unread ? " (new message)" : ""}`}
         className={clsx(
           inline
-            ? "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-brand/30 bg-white text-brand transition hover:bg-brand-soft active:scale-95"
+            ? "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-brand/30 bg-card text-brand transition hover:bg-brand-soft active:scale-95"
             : "fixed bottom-[calc(4rem+var(--cs-bar-h,1.25rem)+0.75rem+env(safe-area-inset-bottom))] right-[max(1rem,calc(50vw-13rem))] z-[600] flex h-14 w-14 items-center justify-center rounded-full bg-brand text-white shadow-lg shadow-brand/30 transition hover:bg-brand-dark active:scale-95 max-[379px]:h-12 max-[379px]:w-12",
           className,
         )}
@@ -300,7 +300,7 @@ function ChatSheet({ jobId, otherPartyName, onClose, asOwner }: { jobId: string;
             onChange={(e) => setDraft(e.target.value)}
             maxLength={2000}
             placeholder={asOwner ? `Message as ${BUSINESS_NAME}…` : `Message ${otherPartyName.split(" ")[0]}…`}
-            className="h-12 min-w-0 flex-1 rounded-full border border-line bg-surface-2 px-4 text-[15px] outline-none focus:border-brand focus:bg-white"
+            className="h-12 min-w-0 flex-1 rounded-full border border-line bg-surface-2 px-4 text-[15px] outline-none focus:border-brand focus:bg-card"
             enterKeyHint="send"
           />
           <button

@@ -11,6 +11,7 @@ import { homeFor, type DemoAccount } from "@/lib/supabase";
 import { errMsg } from "@/lib/format";
 import { IS_LIVE } from "@/lib/mode";
 import { ButtonLink } from "@/components/auth/AuthUI";
+import { ColorModeButton } from "@/components/ColorModeButton";
 
 const ENTRIES: {
   role: DemoAccount;
@@ -21,13 +22,13 @@ const ENTRIES: {
 }[] = [
   { role: "customer", title: "Continue as Customer", who: "Alex · Plus member", icon: Home, tone: "bg-brand text-white hover:bg-brand-dark" },
   { role: "newcomer", title: "Try a first clean", who: "Sam · new customer", icon: Sparkles, tone: "bg-brand-soft text-brand-dark hover:bg-surface-2" },
-  { role: "crew", title: "Continue as Cleaning Crew", who: "Jordan · Sparkle Squad", icon: Truck, tone: "bg-ink text-white hover:opacity-90" },
+  { role: "crew", title: "Continue as Cleaning Crew", who: "Jordan · Sparkle Squad", icon: Truck, tone: "bg-ink text-on-ink hover:opacity-90" },
   {
     role: "owner",
     title: "Continue as Business Owner",
     who: "BrightClean · rates, hubs & jobs",
     icon: Briefcase,
-    tone: "bg-white text-ink border-2 border-ink hover:bg-surface-2",
+    tone: "bg-card text-ink border-2 border-ink hover:bg-surface-2",
   },
 ];
 
@@ -82,6 +83,7 @@ export default function Landing() {
             <p className="text-[11px] font-semibold uppercase tracking-wider text-white/80">by BrightClean</p>
           </div>
           <span className="ml-auto rounded-md bg-white/20 px-1.5 py-0.5 text-[11px] font-bold">v{APP_VERSION}</span>
+          <ColorModeButton />
         </div>
 
         <h1 className="relative mt-9 text-[36px] font-black leading-[1.02] tracking-tight">
@@ -102,7 +104,7 @@ export default function Landing() {
           {PROPS.map((p) => {
             const Icon = p.icon;
             return (
-              <div key={p.title} className="rounded-2xl border border-line/60 bg-white p-3.5 shadow-card">
+              <div key={p.title} className="rounded-2xl border border-line/60 bg-card p-3.5 shadow-card">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-soft text-brand">
                   <Icon className="h-5 w-5" />
                 </span>

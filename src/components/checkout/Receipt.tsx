@@ -29,10 +29,10 @@ const KIND_STYLE: Record<Payment["kind"], string> = {
   deposit: "bg-sky-100 text-sky-800",
   balance: "bg-brand-soft text-brand-dark",
   refund: "bg-emerald-100 text-emerald-800",
-  forfeit: "bg-zinc-200 text-zinc-700",
+  forfeit: "bg-line text-ink-2",
   adjustment: "bg-orange-100 text-orange-800",
-  authorization: "bg-zinc-100 text-zinc-600",
-  capture: "bg-zinc-100 text-zinc-600",
+  authorization: "bg-surface-2 text-ink-2",
+  capture: "bg-surface-2 text-ink-2",
   tip: "bg-emerald-100 text-emerald-800",
   cancel_fee: "bg-amber-100 text-amber-800",
 };
@@ -108,7 +108,7 @@ export function PaymentHistory({ jobId }: { jobId: string }) {
   if (profile?.role === "crew" && !loading && items.length === 0) return null;
 
   return (
-    <div className="rounded-2xl border border-line/60 bg-white shadow-card">
+    <div className="rounded-2xl border border-line/60 bg-card shadow-card">
       <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
         <p className="flex items-center gap-1.5 font-bold">
           <Receipt className="h-4 w-4 text-ink-3" /> Receipt

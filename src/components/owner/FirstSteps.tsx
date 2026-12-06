@@ -65,7 +65,7 @@ export function FirstSteps({ totalJobs, rate, hub }: { totalJobs: number; rate: 
   }
 
   return (
-    <section aria-labelledby="first-steps-title" className="overflow-hidden rounded-2xl border-2 border-brand/30 bg-white shadow-card">
+    <section aria-labelledby="first-steps-title" className="overflow-hidden rounded-2xl border-2 border-brand/30 bg-card shadow-card">
       <div className="bg-brand-soft/60 px-4 pb-3 pt-4">
         <p className="text-xs font-bold uppercase tracking-wider text-brand-dark">First steps</p>
         <h2 id="first-steps-title" className="mt-0.5 text-lg font-black leading-tight tracking-tight">
@@ -114,7 +114,7 @@ export function FirstSteps({ totalJobs, rate, hub }: { totalJobs: number; rate: 
                         confirmHubOnDevice(ownerId);
                         setHubOk(true);
                       }}
-                      className="inline-flex h-11 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-white transition hover:opacity-90 active:scale-[0.98]"
+                      className="inline-flex h-11 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-on-ink transition hover:opacity-90 active:scale-[0.98]"
                     >
                       It&apos;s right
                     </button>

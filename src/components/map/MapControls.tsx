@@ -160,14 +160,14 @@ export function MapControls({
 
   const btn = clsx(
     "flex h-11 w-11 items-center justify-center rounded-full shadow-lg ring-1 transition active:scale-95",
-    dark ? "bg-zinc-900/95 text-white ring-white/15" : "bg-white text-ink ring-black/10",
+    dark ? "bg-zinc-900/95 text-white ring-white/15" : "bg-card text-ink ring-black/10",
   );
   const LocIcon = live.status === "on" ? LocateFixed : Locate;
 
   return (
     <>
       <div ref={box} className="absolute right-3 z-[1000] flex flex-col items-end gap-2" style={{ bottom }}>
-        <div className={clsx("hidden flex-col overflow-hidden rounded-full shadow-lg ring-1 pointer-fine:flex", dark ? "bg-zinc-900/95 text-white ring-white/15" : "bg-white text-ink ring-black/10")}>
+        <div className={clsx("hidden flex-col overflow-hidden rounded-full shadow-lg ring-1 pointer-fine:flex", dark ? "bg-zinc-900/95 text-white ring-white/15" : "bg-card text-ink ring-black/10")}>
           <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => map.zoomIn()} className="flex h-10 w-11 items-center justify-center">
             <Plus className="h-4 w-4" />
           </button>

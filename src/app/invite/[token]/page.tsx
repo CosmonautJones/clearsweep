@@ -167,7 +167,7 @@ export default function InvitePage() {
     >
       <Card className="space-y-4 p-5">
         <div className="flex items-center gap-3 rounded-2xl bg-surface-2 p-3.5">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-ink text-white">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-ink text-on-ink">
             <Truck className="h-5 w-5" />
           </span>
           <div className="min-w-0">

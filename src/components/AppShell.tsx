@@ -75,7 +75,7 @@ function RoleSwitcher({ role }: { role: Role }) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-[600] mt-2 max-h-[min(calc(100dvh-5rem),36rem)] w-64 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-white p-1.5 shadow-2xl animate-fade-in max-[359px]:-right-9"
+          className="absolute right-0 top-full z-[600] mt-2 max-h-[min(calc(100dvh-5rem),36rem)] w-64 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-card p-1.5 shadow-2xl animate-fade-in max-[359px]:-right-9"
         >
           {process.env.NEXT_PUBLIC_APP_MODE !== "live" && simulated && (
             <div role="status" className="mb-1 rounded-xl bg-amber-50 px-3 py-2 text-amber-950">
@@ -174,7 +174,7 @@ export function AppShell({
 
   return (
     <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
-      <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-white/95 px-4 py-2.5 backdrop-blur max-[359px]:gap-1.5 max-[359px]:px-2.5">
+      <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-card/95 px-4 py-2.5 backdrop-blur max-[359px]:gap-1.5 max-[359px]:px-2.5">
         <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ClearSweep home, version ${APP_VERSION}`}>
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
             <Sparkles className="h-4 w-4" />
@@ -201,7 +201,7 @@ export function AppShell({
 
       <nav
         className={clsx(
-          "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-white pb-[env(safe-area-inset-bottom)]",
+          "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]",
           width,
         )}
       >

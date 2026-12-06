@@ -16,7 +16,7 @@ export function StepIndicator({
   backLabel: string;
 }) {
   return (
-    <div className="-mx-4 -mt-3 mb-4 border-b border-line bg-white px-4 pb-3 pt-2.5">
+    <div className="-mx-4 -mt-3 mb-4 border-b border-line bg-card px-4 pb-3 pt-2.5">
       <div className="mb-2 flex items-center justify-between text-xs font-extrabold">
         <button
           type="button"

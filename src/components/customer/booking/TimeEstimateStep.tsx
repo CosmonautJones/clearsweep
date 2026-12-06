@@ -132,7 +132,7 @@ export function QuoteCard({
 export function PolicyBox({ quote }: { quote: Quote }) {
   const free = quote.total <= 0;
   return (
-    <div className="rounded-2xl border-2 border-ink/10 bg-white p-4">
+    <div className="rounded-2xl border-2 border-ink/10 bg-card p-4">
       <p className="mb-2 flex items-center gap-1.5 text-sm font-extrabold">
         <ShieldCheck className="h-4 w-4 text-brand" /> How you pay
       </p>

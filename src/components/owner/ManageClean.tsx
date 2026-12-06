@@ -350,7 +350,7 @@ function Row({
   danger?: boolean;
 }) {
   return (
-    <button type="button" onClick={onClick} className="flex min-h-14 w-full items-center gap-3 bg-white px-3 py-2.5 text-left transition hover:bg-surface-2 active:bg-surface-2">
+    <button type="button" onClick={onClick} className="flex min-h-14 w-full items-center gap-3 bg-card px-3 py-2.5 text-left transition hover:bg-surface-2 active:bg-surface-2">
       <span className={clsx("flex h-9 w-9 shrink-0 items-center justify-center rounded-full", danger ? "bg-red-50 text-danger" : "bg-surface-2 text-ink-2")}>
         <Icon className="h-[18px] w-[18px]" />
       </span>
@@ -434,7 +434,7 @@ function OwnerNote({ jobId }: { jobId: string }) {
             rows={3}
             maxLength={NOTE_MAX}
             placeholder={state === "loading" ? "Loading…" : "Gate code changed, prefers texts, follow up Friday…"}
-            className="w-full resize-none rounded-xl border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand disabled:bg-surface-2"
+            className="w-full resize-none rounded-xl border border-line bg-card px-3 py-2 text-sm outline-none focus:border-brand disabled:bg-surface-2"
           />
           <div className="mt-1 flex items-center justify-between gap-3">
             <span role="status" className="text-xs text-ink-3">

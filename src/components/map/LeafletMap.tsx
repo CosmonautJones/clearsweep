@@ -46,13 +46,13 @@ function hubIcon(label: string) {
 type Offset = [number, number];
 /** Price-tag pin. `off` shifts the tag away from its true spot (decluttering); a dot + leader line marks the real location. */
 function priceIcon(label: string, selected: boolean, active: boolean, dark: boolean, off: Offset = [0, 0]) {
-  const idle = dark ? "bg-white text-ink border-ink border-2" : "bg-white text-ink border-line";
+  const idle = dark ? "bg-card text-ink border-ink border-2" : "bg-card text-ink border-line";
   const tone = selected
     ? `bg-brand text-white ${dark ? "border-white border-2" : "border-brand"} scale-110`
     : active
-      ? "bg-ink text-white border-white border-2"
+      ? "bg-ink text-on-ink border-card border-2"
       : idle;
-  const tail = selected ? "bg-brand border-brand" : active ? "bg-ink border-ink" : dark ? "bg-white border-ink" : "bg-white border-line";
+  const tail = selected ? "bg-brand border-brand" : active ? "bg-ink border-ink" : dark ? "bg-card border-ink" : "bg-card border-line";
   const [dx, dy] = off;
   const moved = dx !== 0 || dy !== 0;
   const lead = moved

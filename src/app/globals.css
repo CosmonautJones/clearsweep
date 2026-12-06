@@ -1,26 +1,51 @@
 @import "tailwindcss";
 
+/* `dark:` utilities follow the class on <html> (src/lib/colorScheme.ts), not only the device setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Brand colors are runtime-swappable (see src/lib/themes.ts). Defaults = Dasher Red. */
 :root {
   --brand: #eb1700;
   --brand-dark: #c41300;
   --brand-soft: #ffe8e3;
+
+  /* What the brand utilities actually paint. Dark mode re-points these (see html.dark below). */
+  --brand-fill: var(--brand);
+  --brand-soft-fill: var(--brand-soft);
+
+  /* App neutrals (light). Dark values are in html.dark below. */
+  --cs-ink: #111214;
+  --cs-ink-2: #3d4047;
+  --cs-ink-3: #767a83;
+  --cs-line: #e7e8eb;
+  --cs-surface: #f6f7f8;
+  --cs-surface-2: #eff0f2;
+  --cs-card: #ffffff;
+  /* Dark feature panels (earnings, active job, quote total…) stay dark in both modes. */
+  --cs-hero: #111214;
+  /* Text on an ink-filled chip or button (selected tabs, "Continue as Cleaning Crew"). */
+  --cs-on-ink: #ffffff;
+  --cs-danger: #d92d20;
 }
 
 @theme inline {
-  --color-brand: var(--brand);
+  --color-brand: var(--brand-fill);
   --color-brand-dark: var(--brand-dark);
-  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft: var(--brand-soft-fill);
+
+  --color-ink: var(--cs-ink);
+  --color-ink-2: var(--cs-ink-2);
+  --color-ink-3: var(--cs-ink-3);
+  --color-line: var(--cs-line);
+  --color-surface: var(--cs-surface);
+  --color-surface-2: var(--cs-surface-2);
+  --color-card: var(--cs-card);
+  --color-hero: var(--cs-hero);
+  --color-on-ink: var(--cs-on-ink);
+  --color-danger: var(--cs-danger);
 }
 
 @theme {
-  --color-ink: #111214;
-  --color-ink-2: #3d4047;
-  --color-ink-3: #767a83;
-  --color-line: #e7e8eb;
-  --color-surface: #f6f7f8;
-  --color-surface-2: #eff0f2;
-  --color-danger: #d92d20;
   --color-warn: #f59e0b;
 
   --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 2px 8px rgb(16 24 40 / 0.06);
@@ -48,6 +73,90 @@
     from { opacity: 0; }
     to { opacity: 1; }
   }
+}
+
+/* ---------- Dark mode (html.dark, set by src/lib/colorScheme.ts) ----------
+   Neutrals are near-black greys rather than pure black, and text is off-white, which is easier on the eyes
+   at night. Every pair below meets WCAG AA for body text (ink-3 on card is about 6:1). */
+html.dark {
+  color-scheme: dark;
+
+  --cs-ink: #eceef1;
+  --cs-ink-2: #c3c7cf;
+  --cs-ink-3: #959aa4;
+  --cs-line: #2e3139;
+  --cs-surface: #0f1115;
+  --cs-surface-2: #1d2027;
+  --cs-card: #171a1f;
+  --cs-hero: #242832;
+  --cs-on-ink: #111214;
+  --cs-danger: #f04438;
+
+  /* Brand tints become dark tints of the same colour; brand text is lifted so it reads on dark grey. */
+  --brand-soft-fill: color-mix(in oklab, var(--brand-fill) 22%, var(--cs-card));
+  --brand-text: color-mix(in oklab, var(--brand-fill) 58%, #ffffff);
+
+  /* Status tints (paid, warnings, reviews, info…): pale backgrounds become dark tints and their dark text
+     becomes light. Mid shades (300–600: dots, solid badges, buttons) are unchanged. */
+  --color-emerald-50: color-mix(in oklab, #10b981 13%, #171a1f);
+  --color-emerald-100: color-mix(in oklab, #10b981 22%, #171a1f);
+  --color-emerald-200: color-mix(in oklab, #10b981 36%, #171a1f);
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #a7f3d0;
+  --color-emerald-950: #d1fae5;
+
+  --color-amber-50: color-mix(in oklab, #f59e0b 12%, #171a1f);
+  --color-amber-100: color-mix(in oklab, #f59e0b 20%, #171a1f);
+  --color-amber-200: color-mix(in oklab, #f59e0b 34%, #171a1f);
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fde68a;
+  --color-amber-950: #fef3c7;
+
+  --color-orange-50: color-mix(in oklab, #f97316 12%, #171a1f);
+  --color-orange-100: color-mix(in oklab, #f97316 20%, #171a1f);
+  --color-orange-200: color-mix(in oklab, #f97316 34%, #171a1f);
+  --color-orange-700: #fdba74;
+  --color-orange-800: #fed7aa;
+  --color-orange-900: #fed7aa;
+  --color-orange-950: #ffedd5;
+
+  --color-red-50: color-mix(in oklab, #ef4444 12%, #171a1f);
+  --color-red-100: color-mix(in oklab, #ef4444 20%, #171a1f);
+  --color-red-200: color-mix(in oklab, #ef4444 34%, #171a1f);
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-red-900: #fecaca;
+  --color-red-950: #fee2e2;
+
+  --color-violet-50: color-mix(in oklab, #8b5cf6 14%, #171a1f);
+  --color-violet-100: color-mix(in oklab, #8b5cf6 22%, #171a1f);
+  --color-violet-200: color-mix(in oklab, #8b5cf6 36%, #171a1f);
+  --color-violet-700: #c4b5fd;
+  --color-violet-800: #ddd6fe;
+  --color-violet-900: #ddd6fe;
+  --color-violet-950: #ede9fe;
+
+  --color-sky-50: color-mix(in oklab, #0ea5e9 12%, #171a1f);
+  --color-sky-100: color-mix(in oklab, #0ea5e9 20%, #171a1f);
+  --color-sky-200: color-mix(in oklab, #0ea5e9 34%, #171a1f);
+  --color-sky-700: #7dd3fc;
+  --color-sky-800: #bae6fd;
+  --color-sky-900: #bae6fd;
+  --color-sky-950: #e0f2fe;
+
+}
+
+/* Graphite's near-black brand would vanish on a dark background: use a mid grey for brand fills instead. */
+html.dark[data-theme="graphite"] {
+  --brand-fill: #52525b;
+}
+
+/* Brand-coloured text and links. A white tile with brand text (the logo square, the white button on the
+   red "Action needed" card) keeps the saturated brand colour. */
+html.dark :is(.text-brand, .text-brand-dark, .hover\:text-brand:hover, .hover\:text-brand-dark:hover):not(.bg-white) {
+  color: var(--brand-text);
 }
 
 html,

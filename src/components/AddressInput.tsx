@@ -228,7 +228,7 @@ export function AddressInput({
       )}
       <div
         className={clsx(
-          "flex items-center gap-2 bg-white px-3 focus-within:border-brand",
+          "flex items-center gap-2 bg-card px-3 focus-within:border-brand",
           variant === "hero" ? "rounded-2xl border-2" : "rounded-xl border",
           showLabel && "mt-1",
           needsPick && !open ? "border-warn" : "border-line",
@@ -246,7 +246,7 @@ export function AddressInput({
         role="listbox"
         aria-label="Address suggestions"
         hidden={!showList}
-        className="mt-1.5 scroll-mb-[calc(var(--cs-bar-h,0px)+88px)] overflow-hidden rounded-2xl border border-line bg-white shadow-card"
+        className="mt-1.5 scroll-mb-[calc(var(--cs-bar-h,0px)+88px)] overflow-hidden rounded-2xl border border-line bg-card shadow-card"
       >
         {results.map((r, i) => (
           <li

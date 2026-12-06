@@ -15,7 +15,8 @@ import { cardOutcome, mayRetry } from "@/lib/payments/cardFlow";
 import { cardLabel } from "@/lib/payments/receipt";
 import { ConsentBox } from "./ConsentBox";
 import { StripeTestTag } from "./ModeTag";
-import { APPEARANCE, CARD_ONLY, PAYMENT_ELEMENT_OPTIONS, STRIPE_LOAD_ERROR, getStripe } from "./stripeLoader";
+import { CARD_ONLY, PAYMENT_ELEMENT_OPTIONS, STRIPE_LOAD_ERROR, getStripe, stripeAppearance } from "./stripeLoader";
+import { useColorScheme } from "@/lib/colorScheme";
 
 export interface CardSheetProps {
   open: boolean;
@@ -28,7 +29,6 @@ export interface CardSheetProps {
   onSaved?: (result: { saved: boolean; retryQueued: boolean }) => void;
 }
 
-const OPTIONS: StripeElementsOptions = { mode: "setup", currency: "usd", allowedPaymentMethodTypes: CARD_ONLY, appearance: APPEARANCE };
 
 /** "Update card": saves a new card with a SetupIntent, then optionally retries a failed balance. */
 export function CardSheet(props: CardSheetProps) {
@@ -47,10 +47,15 @@ export function CardSheet(props: CardSheetProps) {
       alive = false;
     };
   }, [props.open, attempt]);
-  const options = useMemo(() => OPTIONS, []);
+  const { dark } = useColorScheme();
+  const options = useMemo<StripeElementsOptions>(
+    () => ({ mode: "setup", currency: "usd", allowedPaymentMethodTypes: CARD_ONLY, appearance: stripeAppearance(dark) }),
+    [dark],
+  );
   if (!props.open) return null;
   return (
-    <Elements stripe={stripe} options={options}>
+    // Keyed on light/dark: Elements can't change its appearance once mounted.
+    <Elements key={dark ? "dark" : "light"} stripe={stripe} options={options}>
       <Inner {...props} loadError={loadError} retryLoad={() => setAttempt((n) => n + 1)} />
     </Elements>
   );

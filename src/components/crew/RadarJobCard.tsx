@@ -91,7 +91,7 @@ export function RadarJobCard({
       aria-label={`Offer: ${firstName(job.customerName) || "Customer"} · ${areaOf(job.address)} · ${money(payoutOf(job))}`}
       onClick={onSelect}
       className={clsx(
-        "w-[calc(100%-2.5rem)] shrink-0 snap-center cursor-pointer rounded-3xl border bg-white p-4 shadow-card transition",
+        "w-[calc(100%-2.5rem)] shrink-0 snap-center cursor-pointer rounded-3xl border bg-card p-4 shadow-card transition",
         selected ? "border-brand/60 ring-2 ring-brand/70" : "border-line/70",
       )}
     >

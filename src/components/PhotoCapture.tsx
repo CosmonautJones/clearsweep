@@ -56,7 +56,7 @@ export function PhotoCapture({
         onClick={() => input.current?.click()}
         className={clsx(
           "relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-xl border-2 border-dashed transition",
-          value ? "border-transparent" : "border-line bg-white hover:border-brand",
+          value ? "border-transparent" : "border-line bg-card hover:border-brand",
           (disabled || busy) && "opacity-70",
         )}
       >
@@ -76,7 +76,7 @@ export function PhotoCapture({
           </span>
         )}
         {busy && (
-          <span className="absolute inset-0 flex items-center justify-center bg-white/70 text-sm font-semibold text-brand">
+          <span className="absolute inset-0 flex items-center justify-center bg-card/70 text-sm font-semibold text-brand">
             Uploading…
           </span>
         )}

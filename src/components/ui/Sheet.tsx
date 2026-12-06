@@ -111,7 +111,7 @@ export function Sheet({ open, onClose, title, children, footer, tall, modal = tr
       )}
     >
       <div className={clsx(
-        "absolute inset-x-0 bottom-0 mx-auto flex w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl will-change-transform",
+        "absolute inset-x-0 bottom-0 mx-auto flex w-full max-w-md flex-col rounded-t-3xl bg-card shadow-2xl will-change-transform",
         closing ? "animate-slide-down" : "animate-slide-up",
         tall ? "h-[90dvh]" : "max-h-[90dvh]",
       )}>

@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { Camera, ClipboardCheck, Eye, EyeOff, Lock, Receipt, Sparkles } from "lucide-react";
 import { APP_VERSION } from "@/lib/version";
 import { MIN_PASSWORD } from "@/lib/authLogic";
+import { ColorModeButton } from "@/components/ColorModeButton";
 
 const POINTS: { icon: React.ComponentType<{ className?: string }>; text: string }[] = [
   { icon: Camera, text: "Before and after photos of every room" },
@@ -43,6 +44,7 @@ export function AuthFrame({
             </span>
           </Link>
           <span className="ml-auto rounded-md bg-white/20 px-1.5 py-0.5 text-[11px] font-bold">v{APP_VERSION}</span>
+          <ColorModeButton />
         </div>
         <div className="relative md:my-auto md:py-10">
           <h1 className="mt-6 text-[28px] font-black leading-[1.08] tracking-tight md:mt-0 md:text-[40px] lg:text-[44px]">{title}</h1>
@@ -69,7 +71,7 @@ export function AuthFrame({
 }
 
 const INPUT =
-  "h-12 w-full min-w-0 rounded-xl border bg-white px-3.5 text-base text-ink outline-none transition placeholder:text-ink-3/70 focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:bg-surface-2 disabled:text-ink-2 read-only:bg-surface-2 read-only:text-ink-2";
+  "h-12 w-full min-w-0 rounded-xl border bg-card px-3.5 text-base text-ink outline-none transition placeholder:text-ink-3/70 focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:bg-surface-2 disabled:text-ink-2 read-only:bg-surface-2 read-only:text-ink-2";
 
 type InputProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> & {
   label: string;
@@ -189,7 +191,7 @@ export function ButtonLink({
         {
           primary: "bg-brand text-white hover:bg-brand-dark",
           secondary: "bg-surface-2 text-ink hover:bg-line",
-          outline: "border-2 border-ink bg-white text-ink hover:bg-surface-2",
+          outline: "border-2 border-ink bg-card text-ink hover:bg-surface-2",
         }[variant],
         className,
       )}

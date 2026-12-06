@@ -69,7 +69,7 @@ export function ResolveUnknownSheet({
       onClick={() => setChoice(value)}
       className={clsx(
         "flex min-h-14 w-full items-start gap-3 rounded-2xl border-2 px-3 py-2.5 text-left",
-        choice === value ? "border-ink bg-surface-2" : "border-line bg-white",
+        choice === value ? "border-ink bg-surface-2" : "border-line bg-card",
       )}
     >
       <span aria-hidden className={clsx("mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2", choice === value ? "border-ink" : "border-ink-3")}>
@@ -122,7 +122,7 @@ export function ResolveUnknownSheet({
               autoCorrect="off"
               spellCheck={false}
               aria-invalid={touched && idError ? true : undefined}
-              className="h-12 w-full rounded-xl border border-line bg-white px-3 font-mono text-sm text-ink outline-none focus:border-brand disabled:bg-surface-2"
+              className="h-12 w-full rounded-xl border border-line bg-card px-3 font-mono text-sm text-ink outline-none focus:border-brand disabled:bg-surface-2"
             />
             <p className="mt-1 text-xs text-ink-3">On the payment&apos;s page in Stripe, copy the id that starts with pi_.</p>
           </div>

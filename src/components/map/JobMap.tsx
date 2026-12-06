@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import clsx from "clsx";
+import { useColorScheme } from "@/lib/colorScheme";
 
 /** A job pin on the crew radar map. `label` is the price tag text (e.g. "$191"). `active` = the crew's own active job. */
 export interface MapPin {
@@ -50,7 +51,10 @@ const LeafletMap = dynamic(() => import("./LeafletMap"), {
  * Crew radar / owner map: base location (pulsing dot), radius circle, hubs and price-tag job pins over OSM tiles,
  * plus the device's own position (blue dot), a locate / re-center button, "show everything" and desktop zoom.
  */
-export function JobMap({ className, dark, ...props }: JobMapProps) {
+export function JobMap({ className, dark: darkProp, ...props }: JobMapProps) {
+  // In dark mode every map uses the dark basemap, not only the crew radar.
+  const { dark: appDark } = useColorScheme();
+  const dark = !!darkProp || appDark;
   return (
     <div className={clsx("relative isolate overflow-hidden", dark ? "cs-dark bg-[#16181d]" : "bg-surface-2", className)}>
       <LeafletMap {...props} dark={dark} />

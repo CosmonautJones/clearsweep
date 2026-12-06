@@ -114,7 +114,7 @@ function InviteLinkCard({ invite, mail, onDone }: { invite: CrewInviteCreated; m
           {mail.message ?? "We couldn't email the invite this time."} Send them the link below yourself.
         </p>
       )}
-      <p className="mt-3 select-all [overflow-wrap:anywhere] rounded-xl border border-emerald-200 bg-white px-3 py-2.5 font-mono text-[13px] leading-snug text-ink" data-testid="invite-link">
+      <p className="mt-3 select-all [overflow-wrap:anywhere] rounded-xl border border-emerald-200 bg-card px-3 py-2.5 font-mono text-[13px] leading-snug text-ink" data-testid="invite-link">
         {url}
       </p>
       <div className="mt-3 flex gap-2">
@@ -471,7 +471,7 @@ export default function OwnerCrewPage() {
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <p className={clsx("min-w-0 truncate font-bold", !m.crew_active && "text-ink-3")}>{m.full_name}</p>
                           {!m.crew_active ? (
-                            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-bold text-zinc-600">Deactivated</span>
+                            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-bold text-ink-2">Deactivated</span>
                           ) : m.online ? (
                             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">Online</span>
                           ) : (
@@ -504,18 +504,18 @@ export default function OwnerCrewPage() {
                         <a
                           href={`tel:${m.phone}`}
                           aria-label={`Call ${m.full_name} at ${formatPhone(m.phone)}`}
-                          className="flex h-11 min-w-[96px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-300 bg-white px-3 text-sm font-bold text-ink shadow-sm hover:bg-surface-2 active:scale-[0.98]"
+                          className="flex h-11 min-w-[96px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-300 bg-card px-3 text-sm font-bold text-ink shadow-sm hover:bg-surface-2 active:scale-[0.98]"
                         >
                           <Phone className="h-4 w-4 shrink-0" /> Call
                         </a>
                       )}
                       {m.vetting && (
-                        <Button variant="secondary" className="h-11 min-w-[96px] flex-1 gap-1.5 px-3 text-sm font-bold border border-zinc-300 bg-white! shadow-sm hover:bg-surface-2!" disabled={!!busyId} onClick={() => setVetting(m)}>
+                        <Button variant="secondary" className="h-11 min-w-[96px] flex-1 gap-1.5 px-3 text-sm font-bold border border-zinc-300 bg-card! shadow-sm hover:bg-surface-2!" disabled={!!busyId} onClick={() => setVetting(m)}>
                           <ShieldCheck className="h-4 w-4 shrink-0" /> Checks
                         </Button>
                       )}
                       {m.crew_active ? (
-                        <Button variant="secondary" className="h-11 min-w-[96px] flex-1 px-3 text-sm font-bold border border-zinc-300 bg-white! shadow-sm hover:bg-surface-2!" disabled={!!busyId} onClick={() => setConfirm(m)}>
+                        <Button variant="secondary" className="h-11 min-w-[96px] flex-1 px-3 text-sm font-bold border border-zinc-300 bg-card! shadow-sm hover:bg-surface-2!" disabled={!!busyId} onClick={() => setConfirm(m)}>
                           Deactivate
                         </Button>
                       ) : (

@@ -18,10 +18,17 @@ export function getStripe(): Promise<Stripe | null> {
 }
 
 // 16px base: iOS Safari zooms the page when a focused field's text is smaller.
-export const APPEARANCE: Appearance = {
-  theme: "stripe",
-  variables: { borderRadius: "12px", fontFamily: "Inter, system-ui, sans-serif", fontSizeBase: "16px", spacingUnit: "4px" },
+const BASE_VARIABLES: Appearance["variables"] = { borderRadius: "12px", fontFamily: "Inter, system-ui, sans-serif", fontSizeBase: "16px", spacingUnit: "4px" };
+export const APPEARANCE: Appearance = { theme: "stripe", variables: BASE_VARIABLES };
+/** Stripe's own dark card form, tuned to the app's dark greys (globals.css html.dark). */
+export const APPEARANCE_DARK: Appearance = {
+  theme: "night",
+  variables: { ...BASE_VARIABLES, colorBackground: "#1d2027", colorText: "#eceef1", colorTextSecondary: "#959aa4", colorDanger: "#f04438" },
 };
+/** The card form's look for the current light/dark mode. Elements can't change it after mounting, so callers key on it. */
+export function stripeAppearance(dark: boolean): Appearance {
+  return dark ? APPEARANCE_DARK : APPEARANCE;
+}
 
 export const STRIPE_LOAD_ERROR = "The secure card form couldn't load. Check your connection and try again.";
 

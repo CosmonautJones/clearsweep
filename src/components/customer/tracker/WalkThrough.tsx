@@ -126,7 +126,7 @@ export function WalkThrough({
                     onClick={() => set(room.id, { flag: false })}
                     className={clsx(
                       "flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border-2 px-2 text-sm font-extrabold transition active:scale-[0.98] max-[379px]:text-[13px]",
-                      !d?.flag ? "border-emerald-600 bg-emerald-50 text-emerald-800" : "border-line bg-white text-ink-2",
+                      !d?.flag ? "border-emerald-600 bg-emerald-50 text-emerald-800" : "border-line bg-card text-ink-2",
                     )}
                   >
                     <ThumbsUp className="h-4 w-4 shrink-0" /> Looks great
@@ -137,7 +137,7 @@ export function WalkThrough({
                     onClick={() => set(room.id, { flag: true })}
                     className={clsx(
                       "flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border-2 px-2 text-sm font-extrabold transition active:scale-[0.98] max-[379px]:text-[13px]",
-                      d?.flag ? "border-orange-500 bg-orange-50 text-orange-800" : "border-line bg-white text-ink-2",
+                      d?.flag ? "border-orange-500 bg-orange-50 text-orange-800" : "border-line bg-card text-ink-2",
                     )}
                   >
                     <Wrench className="h-4 w-4 shrink-0" />
@@ -154,7 +154,7 @@ export function WalkThrough({
                     aria-label={`Touch-up note for ${room.room_name}`}
                     rows={2}
                     maxLength={300}
-                    className="w-full resize-none rounded-xl border-2 border-orange-200 bg-white px-3 py-2 text-sm outline-none focus:border-orange-400"
+                    className="w-full resize-none rounded-xl border-2 border-orange-200 bg-card px-3 py-2 text-sm outline-none focus:border-orange-400"
                   />
                 )}
               </div>

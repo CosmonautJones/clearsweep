@@ -260,7 +260,7 @@ export default function JobTrackerPage() {
       <div className="flex items-center gap-2 pt-1">
         <Link
           href="/customer/jobs"
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-card"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-card shadow-card"
           aria-label="Back to My Cleans"
         >
           <ArrowLeft className="h-5 w-5" />
@@ -426,7 +426,7 @@ export default function JobTrackerPage() {
                   aria-label={compare ? "Showing baseline" : "Compare to baseline"}
                   className={clsx(
                     "flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-extrabold transition disabled:opacity-40",
-                    compare ? "bg-violet-600 text-white" : "bg-white text-violet-700 shadow-card",
+                    compare ? "bg-violet-600 text-white" : "bg-card text-violet-700 shadow-card",
                   )}
                 >
                   <Columns2 className="h-3.5 w-3.5" />
@@ -453,7 +453,7 @@ export default function JobTrackerPage() {
           {rooms.length ? (
             <RoomFeed rooms={rooms} photos={photoMap} flash={flash} compare={compare && canCompare} baseline={baselineMap} />
           ) : (
-            <p className="rounded-2xl bg-white px-4 py-5 text-center text-sm text-ink-3">No rooms on this clean.</p>
+            <p className="rounded-2xl bg-card px-4 py-5 text-center text-sm text-ink-3">No rooms on this clean.</p>
           )}
         </>
       )}
@@ -535,7 +535,7 @@ function CrewCard({ name, status, badges }: { name: string | null; status: Job["
               : "Cleaning now · photos post live";
   return (
     <Card className="flex items-center gap-3 p-4">
-      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-ink text-base font-extrabold text-white">
+      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-ink text-base font-extrabold text-on-ink">
         {name ? initials : "…"}
       </span>
       <div className="min-w-0 flex-1">

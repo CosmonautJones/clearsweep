@@ -158,7 +158,7 @@ export function DemoMenu() {
 
           <NotificationSettings />
 
-          <ThemePicker hint="Saved on this device. Share a link with ?theme=ocean to preset it." />
+          <ThemePicker hint="Saved on this device. Share a link with ?theme=ocean or ?appearance=dark to preset it." />
 
           <div className="rounded-2xl bg-brand-soft/60 p-4">
             <div className="flex items-center gap-2 font-bold text-brand-dark">

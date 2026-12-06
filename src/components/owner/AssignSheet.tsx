@@ -201,7 +201,7 @@ export function AssignSheet({
                       onClick={() => setPick(c.id)}
                       className={clsx(
                         "flex min-h-14 w-full items-center gap-3 rounded-2xl border-2 px-3 py-2.5 text-left transition active:scale-[0.99]",
-                        on ? "border-brand bg-brand-soft" : "border-line bg-white",
+                        on ? "border-brand bg-brand-soft" : "border-line bg-card",
                         (isCurrent || taken) && "bg-surface-2",
                       )}
                     >
@@ -228,7 +228,7 @@ export function AssignSheet({
                           aria-hidden
                           className={clsx(
                             "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2",
-                            on ? "border-brand bg-brand text-white" : "border-line bg-white",
+                            on ? "border-brand bg-brand text-white" : "border-line bg-card",
                           )}
                         >
                           {on && <Check className="h-4 w-4" />}

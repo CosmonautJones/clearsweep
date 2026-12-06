@@ -236,7 +236,7 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
 
       {dirty || stale || saving || error ? (
         // Only pinned while there is something to save, so it never sits over the fields otherwise.
-        <div className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[400] rounded-2xl border border-line bg-white/95 p-2.5 shadow-2xl backdrop-blur">
+        <div className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[400] rounded-2xl border border-line bg-card/95 p-2.5 shadow-2xl backdrop-blur">
           <ErrorNote>{stale ? "Another session updated the rates. Use the latest rates to review and reapply your edits." : error}</ErrorNote>
           <div className={clsx("flex items-center gap-2", error && "mt-2")}>
             <p className="min-w-0 flex-1 truncate text-xs font-semibold text-ink-2">
@@ -322,7 +322,7 @@ export function ReviewLinkForm({ rate, onSaved }: { rate: RateCard; onSaved: () 
           setSaved(false);
         }}
         aria-invalid={!ok}
-        className={clsx("w-full rounded-xl border bg-white p-3 text-sm", ok ? "border-line" : "border-danger")}
+        className={clsx("w-full rounded-xl border bg-card p-3 text-sm", ok ? "border-line" : "border-danger")}
       />
       {!ok && <p className="mt-1 text-xs text-danger">Use the full link, starting with https://</p>}
       <ErrorNote>{error}</ErrorNote>

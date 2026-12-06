@@ -13,7 +13,7 @@ export function ActiveJobHeader({ job, customerName, roomCount }: { job: Job; cu
   const facts = [sqftLabel(job.sqft), bedBath(job), job.condition && `${CONDITION_LABEL[job.condition]} condition`].filter(Boolean);
   return (
     <Card className="overflow-hidden p-0">
-      <div className="bg-ink px-4 pb-4 pt-3.5 text-white">
+      <div className="bg-hero px-4 pb-4 pt-3.5 text-white">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <StatusBadge status={job.status} className="max-[379px]:px-2 max-[379px]:text-[11px]" />

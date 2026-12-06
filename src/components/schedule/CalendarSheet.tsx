@@ -126,7 +126,7 @@ export function CalendarSheet({
             onClick={() => page(-1)}
             disabled={!canPrev}
             aria-label="Previous month"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-white text-ink transition hover:bg-surface-2 disabled:opacity-30"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-card text-ink transition hover:bg-surface-2 disabled:opacity-30"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -138,7 +138,7 @@ export function CalendarSheet({
             onClick={() => page(1)}
             disabled={!canNext}
             aria-label="Next month"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-white text-ink transition hover:bg-surface-2 disabled:opacity-30"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-card text-ink transition hover:bg-surface-2 disabled:opacity-30"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
