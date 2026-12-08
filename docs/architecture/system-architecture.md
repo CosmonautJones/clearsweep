@@ -49,7 +49,7 @@ flowchart TB
         PG["Postgres (24 public + 4 private tables, RLS, 80+ RPCs)"]
         RT["Supabase Realtime (10 published tables)"]
         STOR["Private Storage Bucket: job-photos (signed URLs)"]
-        CRON["pg_cron (6 jobs) + pg_net Triggers"]
+        CRON["pg_cron (7 jobs) + pg_net Triggers"]
     end
 
     subgraph External["Third-Party Services"]
@@ -144,6 +144,7 @@ Used in Stripe mode for off-session `balance`, `deposit_visit`, `tip`, `cancel_f
 | `clearsweep-notify-flush` | `*/5 * * * *` | `private.flush_notifications()` | Invokes `/api/notify/dispatch` via `pg_net` using crash-safe `notify_claim_batch` |
 | `clearsweep-payments-flush` | `*/5 * * * *` | `private.flush_payments()` | Expires stale checkouts, sweeps paid unbooked checkouts, parks >23h unknown tasks, kicks `/api/payments/run` |
 | `clearsweep-cleanup` | `0 7 * * 0` | `private.cleanup_old_data()` | Weekly retention cleanup of expired checkouts (90d), read notifications (180d), and cron logs (30d) |
+| `clearsweep-overdue` | `*/10 * * * *` | `private.flag_overdue_jobs()` | 1.5.0 (migration 26). Alerts owners and the cleaner once when a booked clean is 30 min late to start, owners when an open clean has no cleaner 2h before its window, and the customer once that window starts. Windows from the last 12h only; nothing is cancelled or charged |
 
 ---
 
