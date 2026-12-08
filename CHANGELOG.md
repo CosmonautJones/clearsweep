@@ -8,6 +8,19 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.1.0 — 2026-12-08
+
+No database change. Builds on 1.0.0 (branch `release/1.0.0`).
+
+- **Opening animation:** on a black screen the ScrubSite scrubber drops in, tilts and scrubs across, and its
+  bubble trail reveals the name in white before the app opens. It runs 3 seconds, plays once per browser tab,
+  and a tap or key press skips it. It doesn't play for automated browsers or when the device asks for less
+  motion. `?splash=on` forces it, `?splash=off` skips it and `?splash=at:<seconds>` holds one moment for
+  screenshots.
+- **Brand files:** the name lives in one place (`BRAND_NAME` in `src/lib/brand.ts`), and the scrubber mark and
+  the logo on black and on white are in `public/brand/` as placeholder vector art. See
+  [docs/brand/README.md](docs/brand/README.md).
+
 ## 1.0.0 — 2026-12-08
 
 Migrations `20261208000024_v10_security_payments_integrity.sql` and `20261208000025_v10_complete_roles.sql` (apply in order to Demo first, then Live, before deploying).

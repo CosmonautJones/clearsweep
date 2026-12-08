@@ -1,11 +1,14 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/inter";
 import "./globals.css";
+import "./splash.css";
 import "leaflet/dist/leaflet.css";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { RegisterSW } from "@/components/RegisterSW";
 import { THEME_BOOT_SCRIPT } from "@/lib/themeList";
 import { COLOR_MODE_BOOT_SCRIPT } from "@/lib/colorMode";
+import { SPLASH_BOOT_SCRIPT } from "@/lib/brand";
+import { Splash } from "@/components/brand/Splash";
 
 export const metadata: Metadata = {
   title: "ClearSweep — See every room get clean",
@@ -29,7 +32,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* Theme and light/dark boot run during parse (no flash of the default color or a white page in dark mode). It lives at the top of <body>, not in
             <head>: a React-rendered inline <script> in <head> raced webpack's chunk <script> inserts/removals during
             head hydration and intermittently threw hydration error #418. */}
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT + COLOR_MODE_BOOT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT + COLOR_MODE_BOOT_SCRIPT + SPLASH_BOOT_SCRIPT }} />
+        {/* Opening animation (scrubber + bubble trail reveal). Plays once per tab; ?splash=on forces it, ?splash=off skips it. */}
+        <Splash />
         <AuthProvider>{children}</AuthProvider>
         <RegisterSW />
       </body>
