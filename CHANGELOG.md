@@ -8,6 +8,18 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.4.0 — 2026-12-08
+
+No database change. Builds on 1.3.0.
+
+- **Blue buttons:** the app's buttons, links, highlights and map pins are ScrubSite blue (`#0878b8`) in place
+  of red. It's the logo's sky blue, deepened so white text on a button stays easy to read (4.8:1, a little
+  better than the old red). Light tints use `#e2f4fd`. Dark mode lifts the blue text the same way it did the red.
+- **Theme picker:** "ScrubSite Blue" is the new default and first choice. The other themes, including Dasher Red,
+  are still there. The saved choice moved to a new storage key, so a phone that had red saved starts on blue.
+- Error and warning colours stay red and amber. Emails keep their red for now, so the crew invite and alert
+  emails still match the Supabase sign-in emails, which change only when the templates are pasted in.
+
 ## 1.3.0 — 2026-12-08
 
 No database change. Builds on 1.2.0.
