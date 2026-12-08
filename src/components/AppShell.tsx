@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, ChevronDown, Loader2, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Loader2, WifiOff } from "lucide-react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { APP_VERSION } from "@/lib/version";
 import { homeFor, ROLE_INFO } from "@/lib/supabase";
@@ -154,6 +155,18 @@ export function AppShell({
   const { session, profile, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setOffline(typeof navigator !== "undefined" && !navigator.onLine);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
 
   // Role guard: one pure decision (authLogic.guardDecision) shared by /customer, /crew and /owner.
   const decision = guardDecision({
@@ -175,11 +188,9 @@ export function AppShell({
   return (
     <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
       <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-card/95 px-4 py-2.5 backdrop-blur max-[359px]:gap-1.5 max-[359px]:px-2.5">
-        <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ClearSweep home, version ${APP_VERSION}`}>
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
-            <Sparkles className="h-4 w-4" />
-          </span>
-          <span className="truncate text-[17px] font-extrabold tracking-tight max-[359px]:text-[15px]">ClearSweep</span>
+        <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ScrubSite home, version ${APP_VERSION}`}>
+          <BrandMark size={28} className="h-7 w-auto shrink-0" />
+          <span className="truncate text-[17px] font-extrabold tracking-tight max-[359px]:text-[15px]">ScrubSite</span>
           <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-3 min-[360px]:ml-1">
             v{APP_VERSION}
           </span>
@@ -197,9 +208,18 @@ export function AppShell({
         </div>
       </header>
 
-      <main className="flex-1 px-4 pb-28 pt-3">{ready ? children : <PageLoader />}</main>
+      <main className="flex-1 px-4 pb-28 pt-3">
+        {offline && (
+          <div role="status" className="mb-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>You&apos;re offline. Reconnect to sync changes or upload photos.</span>
+          </div>
+        )}
+        {ready ? children : <PageLoader />}
+      </main>
 
       <nav
+        aria-label="Main navigation"
         className={clsx(
           "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]",
           width,

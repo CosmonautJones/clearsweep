@@ -261,7 +261,8 @@ async function refund(stripe: StripeApi, task: PaymentTask): Promise<Verdict> {
     if (failure.kind === "invalid" && failure.code === "charge_already_refunded") {
       // The money already went back (an earlier run, or by hand in the dashboard): record that refund.
       try {
-        const existing = (await stripe.refunds.list({ payment_intent: task.paymentIntentId, limit: 1 }, opts)).data[0];
+        const list = (await stripe.refunds.list({ payment_intent: task.paymentIntentId, limit: 5 }, opts)).data;
+        const existing = list.find((r) => r.status !== "failed" && r.status !== "canceled");
         if (existing) return { ok: true, reference: existing.id };
       } catch {
         return null;

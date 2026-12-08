@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { AlertTriangle, CalendarClock, ChevronRight, Hourglass, MapPin } from "lucide-react";
 import { Card, StatusBadge } from "@/components/ui";
 import { TIER_LABEL, money, windowLabel } from "@/lib/format";
-import type { Job } from "@/lib/types";
+import { num, type Job } from "@/lib/types";
 import { areaOf, earnedAt, payoutOf, timeLeft, travelShareOf } from "./crewData";
 
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -14,6 +14,8 @@ const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { m
 export function CrewJobCard({ job, customerName, rooms }: { job: Job; customerName: string; rooms?: number }) {
   const attention = job.status === "touch_up";
   const travel = travelShareOf(job);
+  const tip = num(job.tip_amount);
+  const totalPay = payoutOf(job) + tip;
   const left = job.status === "pending_review" ? timeLeft(job.auto_approve_at) : null;
   const done = job.status === "completed" ? earnedAt(job) : null;
   return (
@@ -46,9 +48,15 @@ export function CrewJobCard({ job, customerName, rooms }: { job: Job; customerNa
         </div>
         <div className="shrink-0 text-right">
           <div className={clsx("text-xl font-black tracking-tight tabular-nums", job.status === "cancelled" ? "text-ink-3 line-through" : "text-brand")}>
-            {money(payoutOf(job))}
+            {money(totalPay)}
           </div>
-          <div className="text-[11px] text-ink-3">{travel > 0 ? `incl. ${money(travel)} travel` : "payout"}</div>
+          <div className="text-[11px] text-ink-3">
+            {tip > 0
+              ? `incl. ${money(tip)} tip`
+              : travel > 0
+                ? `incl. ${money(travel)} travel`
+                : "payout"}
+          </div>
         </div>
         <ChevronRight className="h-5 w-5 shrink-0 text-ink-3 max-[379px]:hidden" />
       </Card>

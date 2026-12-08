@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarClock, Camera, ChevronRight, Clock, Home, MapPin, ShieldCheck, Sparkles, Zap } from "lucide-react";
+import { AlertTriangle, CalendarClock, Camera, ChevronRight, Clock, Home, Lock, MapPin, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import { Button } from "@/components/ui";
 import { StageBadge } from "@/components/ui/Stage";
 import { CONDITION_LABEL, TIER_LABEL, money, windowLabel } from "@/lib/format";
@@ -67,6 +67,8 @@ export function RadarJobCard({
   job,
   selected,
   accepting,
+  fullWidth,
+  conflict,
   onSelect,
   onDetails,
   onAccept,
@@ -75,6 +77,8 @@ export function RadarJobCard({
   job: RadarJob;
   selected: boolean;
   accepting: boolean;
+  fullWidth?: boolean;
+  conflict?: boolean;
   onSelect: () => void;
   onDetails: () => void;
   onAccept: () => void;
@@ -83,6 +87,7 @@ export function RadarJobCard({
   const photos = job.rooms.filter((r) => r.customer_photo_url);
   const travel = travelShareOf(job);
   const facts = [sqftLabel(job.sqft), bedBath(job)].filter(Boolean).join(" · ");
+  const estHours = job.labor_hours != null ? job.labor_hours : job.estimated_duration_mins ? Math.round((job.estimated_duration_mins / 60) * 2) / 2 : null;
   return (
     <div
       ref={cardRef}
@@ -91,7 +96,8 @@ export function RadarJobCard({
       aria-label={`Offer: ${firstName(job.customerName) || "Customer"} · ${areaOf(job.address)} · ${money(payoutOf(job))}`}
       onClick={onSelect}
       className={clsx(
-        "w-[calc(100%-2.5rem)] shrink-0 snap-center cursor-pointer rounded-3xl border bg-card p-4 shadow-card transition",
+        fullWidth ? "w-full" : "w-[calc(100%-2.5rem)] shrink-0 snap-center",
+        "cursor-pointer rounded-3xl border bg-card p-4 shadow-card transition",
         selected ? "border-brand/60 ring-2 ring-brand/70" : "border-line/70",
       )}
     >
@@ -103,9 +109,9 @@ export function RadarJobCard({
           <div className="flex items-center justify-end gap-1 whitespace-nowrap text-sm font-extrabold text-ink">
             <MapPin className="h-3.5 w-3.5 text-brand" /> {fmtMiles(job.distance)}
           </div>
-          {job.labor_hours != null && (
+          {estHours != null && (
             <div className="mt-0.5 flex items-center justify-end gap-1 whitespace-nowrap text-[11px] font-semibold text-ink-3">
-              <Clock className="h-3 w-3" /> {hoursLabel(job.labor_hours)}
+              <Clock className="h-3 w-3" /> {hoursLabel(estHours)}
             </div>
           )}
         </div>
@@ -119,12 +125,17 @@ export function RadarJobCard({
 
       <OfferBadges job={job} className="mt-2.5" />
 
+      {conflict && (
+        <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" /> Overlaps a clean already on your schedule
+        </div>
+      )}
+
       <div className="mt-2.5 space-y-1 text-[13px] font-semibold text-ink-2">
-        {facts && (
-          <div className="flex items-center gap-1.5">
-            <Home className="h-3.5 w-3.5 shrink-0 text-ink-3" /> {facts} · {job.rooms.length} room{job.rooms.length === 1 ? "" : "s"}
-          </div>
-        )}
+        <div className="flex items-center gap-1.5">
+          <Home className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+          {[facts, `${job.rooms.length} room${job.rooms.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
+        </div>
         <div className="flex items-center gap-1.5">
           <CalendarClock className="h-3.5 w-3.5 shrink-0 text-ink-3" />
           <span className="truncate">{windowLabel(job.scheduled_window, job.scheduled_end)}</span>
@@ -150,6 +161,10 @@ export function RadarJobCard({
                 <div className="mt-1 truncate text-[11px] font-semibold text-ink-2">{r.room_name}</div>
               </button>
             ))}
+          </div>
+        ) : job.address_redacted ? (
+          <div className="flex items-center gap-1.5 text-xs text-ink-3">
+            <Lock className="h-3.5 w-3.5 shrink-0" /> Exact address &amp; room photos unlock after you accept
           </div>
         ) : (
           <div className="flex items-center gap-1.5 text-xs text-ink-3">

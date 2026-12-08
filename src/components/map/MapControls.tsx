@@ -93,7 +93,7 @@ export function MapControls({
       L.DomEvent.disableClickPropagation(el);
       L.DomEvent.disableScrollPropagation(el);
     }
-  });
+  }, [lost]);
 
   const target = live.pos ? ([live.pos.lat, live.pos.lng] as [number, number]) : home;
   const [tLat, tLng] = target;

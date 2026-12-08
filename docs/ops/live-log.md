@@ -1,21 +1,21 @@
 # Live site log
 
-What has been done to the live ClearSweep site (the `clearsweep-live` Vercel project and its
+What has been done to the live ScrubSite site (built as ClearSweep; the repo and projects keep that name) (the `clearsweep-live` Vercel project and its
 Supabase database), newest first, and how it is set up now. Add an entry whenever a migration is
 applied to live, a setting changes or a production deploy is made by hand.
 
 No secrets go in this file. Name an environment variable, never its value.
 
-## How live is set up (as of 2026-12-05, 11:15 PM Central time)
+## How live is set up (as of 2026-12-08, 6:00 PM Detroit time)
 
 | Thing | State |
 | --- | --- |
-| App version on production | 0.9.0 (merge of PR #20) |
+| App version on production | 1.3.0 (1.0.0 with the ScrubSite rebrand; merge of the `release/1.0.0` pull request) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
-| Migrations applied | All 23 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04; see below |
+| Migrations applied | All 25 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 and 25 on 2026-12-08; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
 | Text messages | Off. No Twilio account yet; `NEXT_PUBLIC_SMS_ENABLED` not set |
-| Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
+| Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-cleanup` `0 7 * * 0`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
 | Extensions | `pg_cron` 1.6.4, `pg_net` 0.20.4 |
 | Notification hand-off | `private.notify_config` set to `https://clearsweep-live.vercel.app/api/notify/dispatch` with a 64-character secret that matches `NOTIFY_SECRET` |
 | Push alerts | On: `NEXT_PUBLIC_VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set for Production; the owner's phone is subscribed and received a test alert |
@@ -48,8 +48,43 @@ No secrets go in this file. Name an environment variable, never its value.
   tool; its functions were checked against the repo file before 20 was applied.
 - **Migration 22 on live is recorded by the migration tool** under the version stamp of the moment
   it was applied, not the file's own date. Migrations 1–21 on live are not recorded there.
+- **Migrations 24 and 25 on live are recorded in parts** (`v10_security_payments_integrity_part1`–`part7`,
+  `v10_complete_roles_part1`–`part3`), because each file was applied in pieces copied exactly from it.
+  The demo records each as one migration. Every function the two files define matches the file on live.
+- **Older functions on live were applied with Windows line endings.** 21 functions last defined in
+  migrations 1–18 differ from the repo files only by `\r\n` line endings; the logic is the same. A
+  byte-for-byte comparison with the repo will flag them.
 
 ## Log
+
+### 2026-12-08, evening (Detroit time) — 1.0.0 and the ScrubSite rebrand go live
+
+- **Checked before applying:** `live = true`, `payments_mode = stripe`, 4 profiles, 5 jobs, 10 payments,
+  0 pending notifications, every function the migrations depend on present, and no rows that the new
+  checks would reject.
+- **5:43–5:50 PM** — Applied migration `20261208000024` (security and payments integrity) in 7 parts.
+- **5:55–5:57 PM** — Applied migration `20261208000025` (complete roles: customer CRM, payroll and payouts,
+  refunds, hubs, crew profile, customer billing and skips, audit log, weekly `clearsweep-cleanup` job).
+- Afterwards live and the demo have the same policies, columns, cron jobs and function count. Between
+  the database update and the deploy below, crew on the old 0.9.0 app could not see open jobs on the
+  radar (the new app reads them through `crew_radar_jobs()`).
+- Merged PR #22 (1.1.0–1.3.0: opening animation, Travis's logo art, the app renamed ScrubSite, theme
+  colour `#3ec0fc`, link-preview image) into `release/1.0.0`, then `release/1.0.0` into `main`, at the
+  owner's request. The production deploy and the demo deploy follow below.
+- The Supabase sign-in and invite email templates in `supabase/email-templates/` now say ScrubSite, but they
+  only change once pasted into the live project's Auth settings.
+
+### 2026-12-08 (Detroit time)
+
+- **Status, nothing changed on live:** live still runs 0.9.0 (production deploy of `a618416`, merge of
+  PR #21), and the live database has none of the 1.0.0 migrations. 1.0.0 is on the `release/1.0.0`
+  branch with no pull request yet. Its two migrations (`20261208000024`, `20261208000025`) are on the
+  **demo** database only, applied 11:46 and 11:54 AM. Applying them to live comes before 1.0.0 is
+  deployed there. 1.1.0 (opening animation, no database change) is on a draft pull request based on
+  `release/1.0.0`.
+- **1.2.0, nothing changed on live:** Travis's ScrubSite logo art (icons, favicon, header mark and the
+  splash scrubber) was added to the same draft pull request (#22) as 1.2.0. No database change, nothing
+  deployed.
 
 ### 2026-12-05, late evening (Central time) — 0.9.0 live and on the demo
 

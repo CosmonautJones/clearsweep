@@ -8,11 +8,13 @@ export function StepIndicator({
   steps,
   current,
   onBack,
+  onJump,
   backLabel,
 }: {
   steps: string[];
   current: number;
   onBack: () => void;
+  onJump?: (index: number) => void;
   backLabel: string;
 }) {
   return (
@@ -21,7 +23,7 @@ export function StepIndicator({
         <button
           type="button"
           onClick={onBack}
-          className="-ml-1 flex h-8 items-center gap-0.5 rounded-full pl-1 pr-2 text-ink-2 hover:bg-surface-2 hover:text-ink"
+          className="-ml-1 flex h-10 items-center gap-0.5 rounded-full pl-1 pr-2.5 text-ink-2 hover:bg-surface-2 hover:text-ink"
         >
           <ChevronLeft className="h-4 w-4" /> {backLabel}
         </button>
@@ -31,12 +33,23 @@ export function StepIndicator({
         <span className="w-14" />
       </div>
       <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
-        {steps.map((s, i) => (
-          <span
-            key={s}
-            className={clsx("h-1.5 rounded-full transition-colors duration-300", i <= current ? "bg-brand" : "bg-line")}
-          />
-        ))}
+        {steps.map((s, i) =>
+          onJump && i < current ? (
+            <button
+              key={s}
+              type="button"
+              onClick={() => onJump(i)}
+              aria-label={`Jump back to step ${i + 1}: ${s}`}
+              title={`Back to ${s}`}
+              className="h-2.5 rounded-full bg-brand transition-opacity hover:opacity-80"
+            />
+          ) : (
+            <span
+              key={s}
+              className={clsx("h-2.5 rounded-full transition-colors duration-300", i <= current ? "bg-brand" : "bg-line")}
+            />
+          ),
+        )}
       </div>
     </div>
   );

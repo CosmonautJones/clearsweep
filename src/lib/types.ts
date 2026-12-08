@@ -62,6 +62,11 @@ export interface Profile {
   sms_phone?: string | null;
   sms_consent_at?: string | null;
   sms_opted_out_at?: string | null;
+  /** v1.0: loyalty visit progress toward next deep-clean credit (1 credit per 12 visits), saved defaults, crew availability. */
+  plan_visits_completed?: number;
+  default_entry_notes?: string | null;
+  default_layout_notes?: string | null;
+  crew_availability?: Record<string, boolean> | null;
 }
 
 /** A row of `notifications` as the signed-in user reads it (the bell). */
@@ -90,6 +95,8 @@ export interface Job {
   credits_redeemed: number;
   layout_notes: string | null;
   address: string;
+  /** True on Crew Radar open-job previews where exact street address is hidden until accept. */
+  address_redacted?: boolean;
   lat: number | null;
   lng: number | null;
   accepted_at: string | null;

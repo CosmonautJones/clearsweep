@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
-import { Ban, CalendarClock, CheckCircle2, ChevronRight, DoorClosed, HandCoins, Lock, MessageCircle, RefreshCcw, SearchCheck, UserRoundCog, UserRoundPlus, UserRoundX } from "lucide-react";
+import { Ban, CalendarClock, CheckCircle2, ChevronRight, DoorClosed, HandCoins, Lock, MessageCircle, RefreshCcw, RotateCcw, SearchCheck, UserRoundCog, UserRoundPlus, UserRoundX } from "lucide-react";
 import { Button, ErrorNote } from "@/components/ui";
 import { ConfirmSheet, Consequence } from "@/components/ops/ConfirmSheet";
 import { opsRpc } from "@/components/ops/rpc";
@@ -21,16 +21,20 @@ import { noShowTooEarly, refusalOf, windowStartLabel } from "@/lib/refusals";
 import { Sheet } from "@/components/ui/Sheet";
 import type { Job } from "@/lib/types";
 
-type Open = null | "assign" | "reschedule" | "cancel" | "crew" | "customer" | "chat" | "retry" | "offline" | "resolve";
+type Open = null | "assign" | "reschedule" | "cancel" | "crew" | "customer" | "chat" | "retry" | "offline" | "resolve" | "refund";
 const person = (name?: string) => (name ?? "").split(" · ")[0].trim();
 
 /**
  * Owner controls for one job: dispatch, reschedule, the "something went wrong" actions and the
  * private note. Every action opens its own confirm sheet; nothing here changes a job on one tap.
  */
-export function ManageClean({ job, customer, crew, onChanged }: { job: Job; customer?: string; crew?: string; onChanged: () => void }) {
+export function ManageClean({ job, customer, crew, messageCount, onChanged }: { job: Job; customer?: string; crew?: string; messageCount?: number; onChanged: () => void }) {
   const [open, setOpen] = useState<Open>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [refundAmt, setRefundAmt] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [refundBusy, setRefundBusy] = useState(false);
+  const [refundErr, setRefundErr] = useState<string | null>(null);
   // Bumped after each action so the private note is re-read (a crew no-show writes to it).
   const [noteVersion, setNoteVersion] = useState(0);
   const a = ownerActions(job);
@@ -87,10 +91,23 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
       <Group>
         <Row
           icon={MessageCircle}
-          label="Messages"
+          label={messageCount ? `Messages (${messageCount})` : "Messages"}
           sub={job.crew_id ? `Chat with ${customerName === "The customer" ? "the customer" : customerName} and ${person(crew) || "the cleaner"}` : `Chat with ${customerName === "The customer" ? "the customer" : customerName}`}
           onClick={() => setOpen("chat")}
         />
+        {(job.status === "completed" || job.status === "cancelled" || job.deposit_amount > 0) && (
+          <Row
+            icon={RotateCcw}
+            label="Issue refund"
+            sub="Full or partial refund back to the customer"
+            onClick={() => {
+              setRefundAmt(String(job.status === "completed" ? job.estimated_price : job.deposit_amount || job.estimated_price));
+              setRefundReason("");
+              setRefundErr(null);
+              setOpen("refund");
+            }}
+          />
+        )}
       </Group>
 
       {(a.assign || a.reassign || a.reschedule) && (
@@ -205,6 +222,76 @@ export function ManageClean({ job, customer, crew, onChanged }: { job: Job; cust
         onClose={() => setOpen(null)}
         onDone={done}
       />
+      <Sheet
+        open={open === "refund"}
+        onClose={() => !refundBusy && setOpen(null)}
+        disableClose={refundBusy}
+        title="Issue a refund"
+        footer={
+          <div className="flex gap-2">
+            <Button variant="secondary" full disabled={refundBusy} onClick={() => setOpen(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              full
+              loading={refundBusy}
+              onClick={async () => {
+                const amt = parseFloat(refundAmt);
+                if (!Number.isFinite(amt) || amt <= 0) {
+                  setRefundErr("Enter a refund amount above $0");
+                  return;
+                }
+                setRefundBusy(true);
+                setRefundErr(null);
+                const { error: e } = await opsRpc("owner_issue_refund", {
+                  p_job_id: job.id,
+                  p_amount: Math.round(amt * 100) / 100,
+                  p_reason: refundReason.trim() || "Owner refund",
+                });
+                setRefundBusy(false);
+                if (e) {
+                  setRefundErr(opsErrorMessage(e));
+                  return;
+                }
+                done(`Refund of ${money(amt)} issued.`);
+              }}
+            >
+              Issue refund
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-ink-2">
+            Refund part or all of what {customerName} has paid on this clean. The server checks the maximum refundable balance automatically.
+          </p>
+          <label className="block">
+            <span className="text-xs font-semibold text-ink-2">Refund amount ($)</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0.01"
+              value={refundAmt}
+              onChange={(e) => setRefundAmt(e.target.value)}
+              className="mt-1 h-11 w-full rounded-xl border border-line bg-card px-3 text-base font-bold tabular-nums outline-none focus:border-brand"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-ink-2">Reason</span>
+            <input
+              type="text"
+              value={refundReason}
+              onChange={(e) => setRefundReason(e.target.value)}
+              maxLength={300}
+              placeholder="e.g. Missed room make-good, goodwill credit"
+              className="mt-1 h-11 w-full rounded-xl border border-line bg-card px-3 text-sm outline-none focus:border-brand"
+            />
+          </label>
+          <ErrorNote>{refundErr}</ErrorNote>
+        </div>
+      </Sheet>
       <TooEarlySheet
         open={early && (open === "crew" || open === "customer")}
         who={open === "crew" ? "crew" : "customer"}

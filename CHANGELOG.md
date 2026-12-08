@@ -8,6 +8,65 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.3.0 — 2026-12-08
+
+No database change. Builds on 1.2.0.
+
+- **ScrubSite everywhere:** the app now says ScrubSite instead of ClearSweep: the header, sign-in, home page,
+  help, privacy and terms pages, the version line, alert and email text, the offline page and the install
+  name on a phone's home screen. "by BrightClean" stays where it was.
+- **Theme colour:** the phone's browser bar and the installed app's colour are ScrubSite sky blue (`#3ec0fc`)
+  in place of red. The buttons inside the app keep their current colours.
+- **Link preview:** sharing a link to the app shows the ScrubSite logo (`public/brand/scrubsite-og.png`).
+- The Supabase sign-in email templates in `supabase/email-templates/` say ScrubSite too; they only change for
+  real emails once they are pasted into each project's Auth settings.
+
+## 1.2.0 — 2026-12-08
+
+No database change. Builds on 1.1.0.
+
+- **Logo and icons:** Travis's ScrubSite logo replaces the placeholder art. The smiling scrubber character is
+  now the app icon, the favicon, the phone home-screen icons (iPhone and Android) and the small mark in the
+  app header, sign-in screen and home page. The full logo and the wordmark are in `public/brand/` as
+  transparent PNG and SVG.
+- **Opening animation:** the scrubber that scrubs the name in is now his character, a little larger, with
+  bubbles and glow in its own blue and green.
+- **Brand colours:** sky blue `#3ec0fc`, bristle `#ceeefe`, leaf `#cbfbc7` and `#a6ec78`, forest outline
+  `#0a3a1c` and cream `#fdf4e5`, taken from the logo.
+- The app's name text, the install name and the red theme colour still say ClearSweep until the full rename.
+
+## 1.1.0 — 2026-12-08
+
+No database change. Builds on 1.0.0 (branch `release/1.0.0`).
+
+- **Opening animation:** on a black screen the ScrubSite scrubber drops in, tilts and scrubs across, and its
+  bubble trail reveals the name in white before the app opens. It runs 3 seconds, plays once per browser tab,
+  and a tap or key press skips it. It doesn't play for automated browsers or when the device asks for less
+  motion. `?splash=on` forces it, `?splash=off` skips it and `?splash=at:<seconds>` holds one moment for
+  screenshots.
+- **Brand files:** the name lives in one place (`BRAND_NAME` in `src/lib/brand.ts`), and the scrubber mark and
+  the logo on black and on white are in `public/brand/` as placeholder vector art. See
+  [docs/brand/README.md](docs/brand/README.md).
+
+## 1.0.0 — 2026-12-08
+
+Migrations `20261208000024_v10_security_payments_integrity.sql` and `20261208000025_v10_complete_roles.sql` (apply in order to Demo first, then Live, before deploying).
+
+Complete-system audit and 1.0 release covering security, payment & accounting integrity, performance, accessibility, and full feature parity across Owner, Crew, and Customer roles.
+
+### Security, Privacy & Database Integrity
+- **Plan credit & rush-fee fairness:** Deep-clean credits accrue at 1 credit per 12 completed paid maintenance visits (`plan_visits_completed`) instead of upfront on baseline completion. Redeemed `credit_deep` cleans are locked to the baseline home's specs, and plan rush discounts apply only after the baseline clean is complete. Late cancels and customer no-shows forfeit redeemed credits (refunded only inside the free cancel window).
+- **Pre-accept home privacy on Crew Radar:** Open jobs on the Radar now return approximate area (`city, state zip`) and jittered coordinates (`crew_radar_jobs`); exact street addresses and customer interior room photos are revealed only after a cleaner accepts the job.
+- **HTTP security headers & CSP:** Added `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, and disabled `X-Powered-By`. Removed inline event handlers from `offline.html` and bumped service worker cache to `v2`.
+- **Inbound Twilio SMS webhook (`/api/twilio/webhook`):** Verifies Twilio HMAC-SHA1 signatures and processes `STOP` / `START` / `HELP` keywords via `pay_record_sms_opt`.
+- **Payments, webhooks & accounting:** Guarded `tip_job` against duplicate tips and `outcome_unknown` tasks; declined `tip` and `cancel_fee` tasks fail immediately instead of silent retry; added `payment_intent.payment_failed` task-id fallback and `charge.refunded` external refund syncing; customers can self-retry declined late-cancellation fees; fixed Stripe baseline address fallback and delinquent-customer skip in `generate_recurring_visits`; fixed waived `<$0.50` deposits and offline overpayment refunds in `finalize_job`; fixed `owner_write_off_payment` and `owner_overview` accounting.
+- **Database performance & reliability:** Eliminated `auth_rls_initplan` per-row re-evaluation across RLS policies, added 13 missing FK/query indexes, added crash-safe notification claiming (`notify_claim_batch` / `notify_finish`), added owner `audit_logs`, added weekly retention cleanup cron (`clearsweep-cleanup`), and hardened `realtime.ts` reconnection on wake/online.
+
+### Complete 3-Role Experience (Owner, Crew, Customer)
+- **Owner Console:** New **Clients** CRM tab (`/owner/customers`) with search, filters (`All`, `Plan members`, `Unpaid`, `Needs baseline`), detail drawer, and deep-clean credit adjustments; **Crew Payroll** tab on `/owner/crew` with period filters, `Record payout` ledger (`crew_payouts`), 90-day ratings, active-job deactivation warnings, and CSV export; **Issue Refund** (full/partial) and enriched **Job Detail** drawer (customer phone/email links, entry notes, scope adjustments with withdraw, ratings, tips, photo lightbox); **Urgent Attention** alerts, period revenue strip, clickable status filters, all-hub map rings, and System Status on Overview; safe hub deletion (`owner_delete_hub`); CSV exports on Jobs, Clients, and Payroll; live-mode copy fixes on Pricing.
+- **Crew App:** Sort pills (`Closest`, `Highest pay`, `Soonest`), Carousel/List toggle, proactive schedule-conflict badge, persisted radar radius, and instant Realtime updates on Radar; photo lightbox, `"Can't access home"` lockout alert (`crew_report_lockout`), scope-request withdrawal (`withdraw_scope_adjustment`), and Before+After validation on Job page; pay-period filter, recorded payroll history, tips included across cards/payouts, and CSV export on Earnings; editable base address, radius, and weekly availability in Account menu.
+- **Customer App:** Full plan management (join, switch tier, pause/resume, skip next visit, cancel plan) and 12-visit deep-clean credit progress bar on Home; reusable baseline room photos and prefilled saved entry/layout notes in Booking wizard; Compare-to-Baseline toggle, touch-up quick chips, and 2-step approve confirmation in Walk-Through; post-clean issue reporting (`customer_report_issue`), self-retry for failed cancel fees, and printable receipts; centralized **Billing & Receipts** page (`/customer/billing`); full-screen photo lightbox; Terms, Privacy, Help, custom 404, and Error boundary pages.
+
 ## 0.9.0 — 2026-12-06
 
 No database change.

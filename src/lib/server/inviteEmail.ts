@@ -1,7 +1,7 @@
 import { escapeHtml, singleLine } from "@/lib/notify/email";
 import { isUuid } from "@/lib/authLogic";
 
-export const INVITE_SUBJECT = "You're invited to join the BrightClean crew on ClearSweep";
+export const INVITE_SUBJECT = "You're invited to join the BrightClean crew on ScrubSite";
 export const INVITE_BUTTON = "Join the crew";
 
 /**
@@ -74,7 +74,7 @@ export function renderInviteEmail({ link, email, fullName, expiresAt, now = new 
 <title>Join the BrightClean crew</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f4f5f7;">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#f4f5f7;">BrightClean invited you to join the crew on ClearSweep.</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#f4f5f7;">BrightClean invited you to join the crew on ScrubSite.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f5f7;">
 <tr><td align="center" style="padding:32px 16px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;">
@@ -82,13 +82,13 @@ export function renderInviteEmail({ link, email, fullName, expiresAt, now = new 
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="background-color:#ffffff;border-radius:10px;width:36px;height:36px;text-align:center;vertical-align:middle;${FONT}font-size:20px;line-height:36px;color:#eb1700;">&#10022;</td>
 <td style="padding-left:10px;${FONT}">
-<div style="font-size:18px;line-height:20px;font-weight:bold;color:#ffffff;letter-spacing:-0.2px;">ClearSweep</div>
+<div style="font-size:18px;line-height:20px;font-weight:bold;color:#ffffff;letter-spacing:-0.2px;">ScrubSite</div>
 <div style="font-size:10px;line-height:14px;font-weight:bold;color:#ffd9d3;letter-spacing:1px;">BY BRIGHTCLEAN</div>
 </td></tr></table>
 <div style="padding-top:22px;${FONT}font-size:26px;line-height:32px;font-weight:bold;color:#ffffff;letter-spacing:-0.4px;">Join the BrightClean crew</div>
 </td></tr>
 <tr><td style="background-color:#ffffff;border-radius:0 0 20px 20px;padding:28px 32px 32px 32px;${FONT}font-size:16px;line-height:24px;color:#1d1f24;">
-<p style="margin:0 0 14px 0;">${escapeHtml(greeting)}</p><p style="margin:0 0 14px 0;">BrightClean invited you to clean with ClearSweep: see open jobs near you, claim the ones you want and get paid through BrightClean.</p><p style="margin:0;">Tap the button and set up your account with <strong>${address}</strong>. The invite only works with that email address.</p>
+<p style="margin:0 0 14px 0;">${escapeHtml(greeting)}</p><p style="margin:0 0 14px 0;">BrightClean invited you to clean with ScrubSite: see open jobs near you, claim the ones you want and get paid through BrightClean.</p><p style="margin:0;">Tap the button and set up your account with <strong>${address}</strong>. The invite only works with that email address.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 24px 0;"><tr>
 <td align="center" style="background-color:#eb1700;border-radius:999px;">
 <a href="${href}" style="display:inline-block;padding:14px 32px;${FONT}font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;">${INVITE_BUTTON}</a>
@@ -97,7 +97,7 @@ export function renderInviteEmail({ link, email, fullName, expiresAt, now = new 
 <p style="margin:20px 0 0 0;font-size:13px;line-height:20px;color:#6b7280;">Button not working? Copy this link into your browser:<br><a href="${href}" style="color:#c41300;word-break:break-all;">${href}</a></p>
 </td></tr>
 <tr><td align="center" style="padding:20px 24px 0 24px;${FONT}font-size:12px;line-height:18px;color:#8a8f98;">
-ClearSweep by BrightClean &middot; Photo-verified home cleaning<br>
+ScrubSite by BrightClean &middot; Photo-verified home cleaning<br>
 You received this because BrightClean invited this address to its crew.
 </td></tr>
 </table>
@@ -112,7 +112,7 @@ You received this because BrightClean invited this address to its crew.
     "",
     greeting,
     "",
-    "BrightClean invited you to clean with ClearSweep: see open jobs near you, claim the ones you want and get paid through BrightClean.",
+    "BrightClean invited you to clean with ScrubSite: see open jobs near you, claim the ones you want and get paid through BrightClean.",
     "",
     `Set up your account with ${singleLine(email, 254)}. The invite only works with that email address.`,
     "",
@@ -121,7 +121,7 @@ You received this because BrightClean invited this address to its crew.
     `${expires} If you weren't expecting it, you can ignore this email and nothing will happen.`,
     "",
     "--",
-    "ClearSweep by BrightClean",
+    "ScrubSite by BrightClean",
   ].join("\n");
 
   return { subject: INVITE_SUBJECT, html, text };

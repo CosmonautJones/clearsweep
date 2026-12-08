@@ -94,7 +94,7 @@ test.describe("Layout guard: no horizontal overflow at 390px and 320px", () => {
 
     await page.getByRole("navigation").getByRole("link", { name: "Earnings" }).click();
     await expect(page).toHaveURL(/\/crew\/earnings$/);
-    await expect(page.getByRole("status").filter({ hasText: "Loading ClearSweep" })).toBeHidden();
+    await expect(page.getByRole("status").filter({ hasText: "Loading ScrubSite" })).toBeHidden();
     await expectNoHorizontalOverflow(page);
   });
 

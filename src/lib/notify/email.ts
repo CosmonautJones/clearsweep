@@ -1,6 +1,6 @@
 export const BRAND_RED = "#EB1700";
 export const EMAIL_FOOTER =
-  "You're receiving this because you have a ClearSweep booking. Turn off emails in your account menu.";
+  "You're receiving this because you have a ScrubSite booking. Turn off emails in your account menu.";
 
 export function escapeHtml(value: string): string {
   return value
@@ -41,8 +41,8 @@ export interface RenderedEmail {
  * Plain, phone-friendly notification email: brand bar, title, body, one button, footer.
  * Inline styles only (mail clients drop <style>); every dynamic value is escaped.
  */
-export function renderEmail({ title, body, url, buttonLabel = "Open ClearSweep" }: EmailInput): RenderedEmail {
-  const subject = singleLine(title, 120) || "ClearSweep update";
+export function renderEmail({ title, body, url, buttonLabel = "Open ScrubSite" }: EmailInput): RenderedEmail {
+  const subject = singleLine(title, 120) || "ScrubSite update";
   const cleanBody = body.replace(/\r\n?/g, "\n").trim();
   const paragraphs = cleanBody
     .split(/\n{2,}/)
@@ -69,7 +69,7 @@ export function renderEmail({ title, body, url, buttonLabel = "Open ClearSweep" 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f5;">
 <tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;background:#ffffff;border-radius:16px;overflow:hidden;">
-<tr><td style="background:${BRAND_RED};padding:16px 24px;font-size:18px;line-height:24px;font-weight:800;color:#ffffff;">ClearSweep</td></tr>
+<tr><td style="background:${BRAND_RED};padding:16px 24px;font-size:18px;line-height:24px;font-weight:800;color:#ffffff;">ScrubSite</td></tr>
 <tr><td style="padding:24px 24px 8px;">
 <h1 style="margin:0 0 12px;font-size:20px;line-height:28px;font-weight:800;color:#111214;">${escapeHtml(subject)}</h1>
 ${paragraphs}

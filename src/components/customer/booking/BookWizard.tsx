@@ -124,8 +124,8 @@ export function BookWizard() {
     condition: "moderate" as Condition,
   }));
   const [rooms, setRooms] = useState<RoomForm[]>(saved?.rooms ?? []);
-  const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? "");
-  const [entryNotes, setEntryNotes] = useState(saved?.entry ?? "");
+  const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? profile?.default_layout_notes ?? "");
+  const [entryNotes, setEntryNotes] = useState(saved?.entry ?? profile?.default_entry_notes ?? "");
   const [prefilled, setPrefilled] = useState(false);
   const days = useMemo(() => nextDays(14), []);
   // Default to the first window a full day out, so the first estimate isn't a rush price.
@@ -153,6 +153,31 @@ export function BookWizard() {
   const [error, setError] = useState<string | null>(null);
   const checkoutKey = useRef<string | null>(saved?.request ?? null);
   const bookedId = useRef<string | null>(null);
+
+  // If the customer edits their booking details after closing checkout, mint a fresh request_id
+  // so modified parameters never collide with an earlier checkout session.
+  const quoteSig = JSON.stringify({
+    bookingType,
+    tier,
+    plan,
+    addr: home.address,
+    sqft: home.sqft,
+    beds: home.bedrooms,
+    baths: home.bathrooms,
+    cond: home.condition,
+    day: day ? dayKey(day) : null,
+    win,
+    rc: rooms.length,
+  });
+  const lastCheckoutSig = useRef<string | null>(null);
+  useEffect(() => {
+    if (checkoutOpen) {
+      lastCheckoutSig.current = quoteSig;
+    } else if (lastCheckoutSig.current && lastCheckoutSig.current !== quoteSig) {
+      checkoutKey.current = null;
+      lastCheckoutSig.current = null;
+    }
+  }, [checkoutOpen, quoteSig]);
 
   const leaving = useRef(false);
   const draft: BookingDraft = useMemo(() => ({
@@ -256,7 +281,7 @@ export function BookWizard() {
     };
   }, [hasBaseline, uid]);
 
-  // ---- returning clients: prefill rooms (names + types) from the baseline job ----
+  // ---- returning clients: prefill rooms (names, types & baseline reference photos) from the baseline job ----
   const baselineId = profile?.baseline_job_id ?? null;
   const prefillTried = useRef(!!saved);
   useEffect(() => {
@@ -264,15 +289,19 @@ export function BookWizard() {
     prefillTried.current = true;
     supabase()
       .from("job_rooms")
-      .select("room_name, room_type, sort_order")
+      .select("room_name, room_type, sort_order, crew_after_photo_url, customer_photo_url")
       .eq("job_id", baselineId)
       .order("sort_order")
       .then(({ data }) => {
         if (!data?.length) return;
         const out: RoomForm[] = [];
-        for (const r of (data as { room_name: string; room_type: RoomType | null }[]).slice(0, MAX_ROOMS))
-          out.push(newRoom(r.room_name, r.room_type ?? "other", out.map((o) => o.room_name)));
-        // Runs on mount while the customer is still on step 1, so rooms are empty in practice.
+        for (const r of (data as { room_name: string; room_type: RoomType | null; crew_after_photo_url?: string | null; customer_photo_url?: string | null }[]).slice(0, MAX_ROOMS)) {
+          const item = newRoom(r.room_name, r.room_type ?? "other", out.map((o) => o.room_name));
+          // Reuse baseline photo by default so repeat customers can book in seconds (or tap Retake for any changed room).
+          const basePhoto = r.crew_after_photo_url || r.customer_photo_url || null;
+          if (basePhoto) item.customer_photo_url = basePhoto;
+          out.push(item);
+        }
         setRooms((prev) => (prev.length ? prev : out));
         setPrefilled(true);
       });
@@ -612,8 +641,11 @@ export function BookWizard() {
     ? [
         ...quote.lines,
         { label: "Clean total", amount: quote.total, muted: true },
-        { label: `Due today (${pct(quote.deposit_pct)} deposit)`, amount: quote.deposit },
-        { label: "Balance on approval or when the review window expires", amount: quote.balance, muted: true },
+        {
+          label: dueToday === 0 && quote.deposit > 0 ? "Due today (deposit under $0.50 waived)" : `Due today (${pct(quote.deposit_pct)} deposit)`,
+          amount: dueToday,
+        },
+        { label: "Balance on approval or when the review window expires", amount: Math.max(0, quote.total - dueToday), muted: true },
       ]
     : [];
 
@@ -622,6 +654,7 @@ export function BookWizard() {
       <StepIndicator
         steps={steps.map((s) => STEP_LABEL[s])}
         current={Math.min(stepIdx, steps.length - 1)}
+        onJump={(i) => go(i)}
         backLabel={stepIdx === 0 ? "Cancel" : "Back"}
         onBack={() => {
           if (stepIdx > 0) return go(stepIdx - 1);

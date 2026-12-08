@@ -98,7 +98,7 @@ export default function InvitePage() {
             <p>Ask BrightClean to send you a new invite link.</p>
           </StatusPanel>
           <ButtonLink href={session ? homeFor(profile?.role) : "/"} size="md" variant="secondary">
-            {session ? "Back to my account" : "Go to ClearSweep"}
+            {session ? "Back to my account" : "Go to ScrubSite"}
           </ButtonLink>
         </Card>
       </AuthFrame>
@@ -163,7 +163,7 @@ export default function InvitePage() {
   return (
     <AuthFrame
       title="Join the BrightClean crew"
-      subtitle={name ? `${name}, BrightClean invited you to clean with ClearSweep.` : "BrightClean invited you to clean with ClearSweep."}
+      subtitle={name ? `${name}, BrightClean invited you to clean with ScrubSite.` : "BrightClean invited you to clean with ScrubSite."}
     >
       <Card className="space-y-4 p-5">
         <div className="flex items-center gap-3 rounded-2xl bg-surface-2 p-3.5">

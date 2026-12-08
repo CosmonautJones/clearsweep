@@ -160,6 +160,7 @@ export function RoomScopeStep({
                 autoFocus
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
+                aria-label="Custom room name"
                 placeholder="e.g. Sunroom, Kids' playroom"
                 maxLength={40}
                 className="h-11 flex-1 rounded-full border border-line bg-card px-4 text-sm outline-none focus:border-brand"
@@ -223,7 +224,7 @@ export function RoomScopeStep({
                   <button
                     type="button"
                     onClick={() => remove(room.key)}
-                    className="flex h-9 w-9 items-center justify-center rounded-full text-ink-3 hover:bg-red-50 hover:text-danger"
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-ink-3 hover:bg-red-50 hover:text-danger"
                     aria-label={`Remove ${room.room_name}`}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -240,7 +241,7 @@ export function RoomScopeStep({
                   {room.customer_photo_url && <StageBadge stage="customer" className="pointer-events-none absolute left-2 top-2" />}
                 </div>
                 {!room.customer_photo_url && (
-                  <p className="-mt-1.5 text-xs font-semibold text-warn">Overview photo required</p>
+                  <p className="-mt-1.5 text-xs font-semibold text-amber-700">Overview photo required</p>
                 )}
 
                 <div>
@@ -266,6 +267,7 @@ export function RoomScopeStep({
                 <textarea
                   value={room.customer_note}
                   onChange={(e) => update(room.key, { customer_note: e.target.value })}
+                  aria-label={`Notes for ${room.room_name || "room"}`}
                   placeholder="Focus areas or notes (e.g. grease on stovetop, skip the desk)"
                   rows={2}
                   maxLength={300}

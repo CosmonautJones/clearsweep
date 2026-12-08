@@ -30,7 +30,7 @@ describe("smsConfigFromEnv", () => {
 describe("smsText", () => {
   it("names the business first and ends with how to stop", () => {
     expect(smsText("Reminder: clean tomorrow!", "Your  standard clean\nis at 9:00 AM.")).toBe(
-      "ClearSweep: Reminder: clean tomorrow. Your standard clean is at 9:00 AM. Reply STOP to opt out.",
+      "ScrubSite: Reminder: clean tomorrow. Your standard clean is at 9:00 AM. Reply STOP to opt out.",
     );
   });
   it("never runs past two segments", () => {

@@ -8,6 +8,7 @@ import { RateCardForm, ReviewLinkForm } from "@/components/owner/RateCardForm";
 import { QuotePreview } from "@/components/owner/QuotePreview";
 import { usePlans, useRateCard } from "@/components/owner/data";
 import { pct } from "@/lib/format";
+import { IS_DEMO } from "@/lib/mode";
 
 export default function OwnerPricing() {
   const { rate, error, loading, reload } = useRateCard();
@@ -32,13 +33,14 @@ export default function OwnerPricing() {
         <h1 className="text-[26px] font-black leading-tight tracking-tight">Pricing & policies</h1>
       </div>
 
-      <p className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
-        <PencilLine className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>
-          <b>Draft rates</b> — edit to match BrightClean&apos;s real rate card. Changes apply to new quotes right away;
-          booked jobs keep their price.
-        </span>
-      </p>
+      {IS_DEMO && (
+        <p className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
+          <PencilLine className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            <b>Demo rates</b> — edit to test how changes affect quotes. Changes apply to new quotes right away; booked jobs keep their price.
+          </span>
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_minmax(0,22rem)] md:items-start">
         <div className="space-y-4 md:order-1">
@@ -83,7 +85,9 @@ export default function OwnerPricing() {
                 ))}
               </ul>
             )}
-            <p className="mt-2 text-[11px] text-ink-3">Plans are read-only in this demo.</p>
+            <p className="mt-2 text-[11px] text-ink-3">
+              {IS_DEMO ? "Plans are read-only in this demo." : "Plan discounts apply automatically to active members' maintenance visits."}
+            </p>
           </Panel>
         </div>
       </div>
