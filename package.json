@@ -1,6 +1,6 @@
 {
   "name": "clearsweep",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -9,7 +9,9 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:browser": "playwright test --project=browser",
-    "test:e2e": "playwright test --project=e2e"
+    "test:e2e": "playwright test --project=e2e",
+    "demo:record": "playwright test --project=walkthrough",
+    "demo:compose": "python3 scripts/demo/compose_walkthrough.py"
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",

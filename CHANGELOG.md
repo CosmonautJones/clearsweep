@@ -8,6 +8,18 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 0.9.1 — 2026-12-08
+
+No database change. Nothing in the app changes for customers, cleaners or owners.
+
+- **Demo walkthrough video.** A Playwright recorder (`npm run demo:record`) walks the public demo as
+  a customer booking, a cleaner working the job, a customer approving and paying, and the owner
+  running the hub, with plain-language captions. A compose script (`npm run demo:compose`) puts it
+  in a phone frame with an intro, section chips and an outro, and writes an `.mp4` and `.srt`. A new
+  GitHub workflow ("Demo walkthrough video") records it on demand. It uses the demo database only and
+  resets the demo data before and after. See [docs/demo/walkthrough.md](docs/demo/walkthrough.md).
+- The recording shows the ScrubSite name and colours on screen only; the app itself is unchanged.
+
 ## 0.9.0 — 2026-12-06
 
 No database change.

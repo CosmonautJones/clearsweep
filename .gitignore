@@ -50,3 +50,6 @@ live-shots/
 live*.log
 demo*.log
 test-results/
+
+# demo walkthrough recordings (npm run demo:record / demo:compose)
+/demo-output

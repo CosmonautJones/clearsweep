@@ -44,6 +44,18 @@ export default defineConfig({
       use: E2E_USE,
     },
     {
+      // The recorded pitch walkthrough (npm run demo:record). Drives the public demo like the e2e suite,
+      // records each phone to demo-output/, and resets the demo data before and after. Runs from the
+      // "Demo walkthrough video" workflow (on demand, or when the recorder changes on a demo/** branch).
+      name: "walkthrough",
+      testDir: "./tests/demo",
+      testMatch: "*.spec.ts",
+      timeout: 20 * 60_000,
+      retries: 0,
+      expect: { timeout: 25_000 },
+      use: { ...E2E_USE, video: "off", trace: "off", launchOptions: { slowMo: 120 } },
+    },
+    {
       // Leaves the shared demo on its seed after the e2e project, pass or fail.
       name: "e2e reset",
       testDir: "./tests/e2e",
