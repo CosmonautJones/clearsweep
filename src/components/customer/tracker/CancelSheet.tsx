@@ -19,9 +19,11 @@ interface CancelResult {
   cancel_free_hours: number;
   /** 0.8: what was charged on top of the kept deposit (0 when nothing, or on an older database). */
   late_fee?: number;
+  credit_forfeited?: boolean;
 }
 
 function hoursText(h: number) {
+  if (h <= 0) return "after the arrival window started";
   if (h < 1) return "less than an hour";
   if (h < 48) return `${Math.floor(h)} h`;
   return `${Math.floor(h / 24)} days`;
@@ -65,6 +67,7 @@ export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; ope
   return (
     <Sheet
       open={open}
+      disableClose={busy}
       onClose={busy ? () => {} : onClose}
       title={result ? "Clean cancelled" : "Cancel this clean?"}
       footer={
@@ -111,9 +114,15 @@ export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; ope
                   : `${money(result.deposit)} deposit kept`}
           </p>
           <p className="max-w-xs text-sm text-ink-3">
-            Cancelled {hoursText(result.hours_before)} before the start ({result.cancel_free_hours} h free-cancellation
-            window).
+            {result.hours_before <= 0
+              ? `Cancelled after the arrival window started (${result.cancel_free_hours} h free-cancellation window).`
+              : `Cancelled ${hoursText(result.hours_before)} before the start (${result.cancel_free_hours} h free-cancellation window).`}
           </p>
+          {result.credit_forfeited && (
+            <p className="max-w-xs text-xs font-semibold text-red-700">
+              Your redeemed deep-clean credit was forfeited due to late cancellation.
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -139,7 +148,11 @@ export function CancelSheet({ job, open, onClose, onCancelled }: { job: Job; ope
             </Outcome>
           )}
           {job.credits_redeemed > 0 && (
-            <p className="text-sm text-ink-2">The deep-clean credit you used goes back to your balance.</p>
+            <p className={clsx("text-sm font-semibold", refund ? "text-emerald-700" : "text-red-700")}>
+              {refund
+                ? "The deep-clean credit you used goes back to your balance."
+                : "Because this is inside the free cancellation window, your redeemed deep-clean credit will be forfeited."}
+            </p>
           )}
           <div>
             <label htmlFor="cancel-reason" className="mb-1.5 block text-sm font-bold">

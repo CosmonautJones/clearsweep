@@ -66,6 +66,7 @@ export async function applyCardSetup(deps: Deps, userId: string, intent: Intent)
 export async function removeCard(deps: Deps, userId: string): Promise<CardRemovedResponse> {
   const profile = await deps.db.customer(userId);
   if (!profile) throw NOT_FOUND();
+  if (!takesCards(profile)) throw NOT_SWITCHED_ON();
   const cleared = await deps.db.clearCard(userId);
   // The customer id is the database's, looked up by the signed-in user; nothing comes from the request.
   const customer = cleared.stripeCustomerId ?? profile.stripeCustomerId;

@@ -2,18 +2,19 @@
 
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { Building2, MapPin, Pencil, Plus } from "lucide-react";
+import { Building2, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
 import { JobMap } from "@/components/map/JobMap";
 import { Button, EmptyState, ErrorNote, PageLoader } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { NumField, Panel, TextField, Toggle } from "@/components/owner/OwnerUI";
 import { hubRadius, useHubs, useRateCard } from "@/components/owner/data";
 import { supabase } from "@/lib/supabase";
-import { errMsg } from "@/lib/format";
+import { errMsg, money } from "@/lib/format";
 import { confirmHubOnDevice } from "@/lib/firstSteps";
 import { AddressInput } from "@/components/AddressInput";
 import { DEFAULT_CENTER } from "@/lib/geo";
 import { IS_DEMO } from "@/lib/mode";
+import { isNotSetUp } from "@/lib/ops";
 import type { Hub } from "@/lib/types";
 
 interface Draft {
@@ -34,10 +35,31 @@ export default function OwnerHubs() {
   const { rate } = useRateCard();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
   const [listErr, setListErr] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
+  const [hubStats, setHubStats] = useState<Record<string, { jobs_count: number; completed_revenue: number }>>({});
+
+  useEffect(() => {
+    let alive = true;
+    supabase()
+      .rpc("owner_overview_insights", { p_from: null, p_to: null })
+      .then(({ data, error: e }) => {
+        if (!alive || e || !data || typeof data !== "object") return;
+        const list = (data as { hub_stats?: { hub_id: string; jobs_count: number; completed_revenue: number }[] }).hub_stats;
+        if (!Array.isArray(list)) return;
+        setHubStats(
+          Object.fromEntries(
+            list.map((s) => [s.hub_id, { jobs_count: Number(s.jobs_count) || 0, completed_revenue: Number(s.completed_revenue) || 0 }]),
+          ),
+        );
+      });
+    return () => {
+      alive = false;
+    };
+  }, [hubs]);
 
   // /owner/hubs?new=1&name=Brighton&lat=..&lng=.. (from the Overview "next hub" insight)
   useEffect(() => {
@@ -56,12 +78,23 @@ export default function OwnerHubs() {
   }, []);
 
   const defaultRadius = rate?.travel_free_miles ?? 10;
-  const primary = hubs?.find((h) => h.active) ?? hubs?.[0] ?? null;
+  const activeHubs = useMemo(() => (hubs ?? []).filter((h) => h.active), [hubs]);
+  const primary = activeHubs[0] ?? hubs?.[0] ?? null;
   const center: [number, number] = primary ? [primary.lat, primary.lng] : DEFAULT_CENTER;
 
   const pins = useMemo(
     () => (hubs ?? []).map((h) => ({ id: h.id, lat: h.lat, lng: h.lng, label: h.name, active: h.active })),
     [hubs],
+  );
+  const mapHubs = useMemo(
+    () =>
+      activeHubs.map((h) => ({
+        lat: h.lat,
+        lng: h.lng,
+        label: h.name,
+        freeRadiusMiles: hubRadius(h, rate),
+      })),
+    [activeHubs, rate],
   );
 
   const edit = (h: Hub) => {
@@ -141,6 +174,19 @@ export default function OwnerHubs() {
     }
   };
 
+  const removeHub = async (id: string) => {
+    setDeleting(true);
+    setFormErr(null);
+    const { error: e } = await supabase().rpc("owner_delete_hub", { p_hub_id: id });
+    setDeleting(false);
+    if (e) {
+      setFormErr(isNotSetUp(e) ? "Pause this hub instead." : errMsg(e));
+      return;
+    }
+    setDraft(null);
+    reload();
+  };
+
   if (loading) return <PageLoader />;
 
   return (
@@ -169,6 +215,7 @@ export default function OwnerHubs() {
         <JobMap
           center={center}
           radiusMiles={hubRadius(primary, rate)}
+          hubs={mapHubs}
           pins={pins}
           selectedId={sel}
           onSelect={(id) => setSel((s) => (s === id ? null : id))}
@@ -176,7 +223,7 @@ export default function OwnerHubs() {
           className="h-64 md:h-80"
         />
         <p className="px-4 py-2.5 text-xs text-ink-3">
-          Circle = free radius of {primary ? `the ${primary.name} hub` : "your main hub"}. Solid tags are active hubs.
+          Circles show each active hub&apos;s free-travel radius. Solid tags are active hubs.
         </p>
       </Panel>
 
@@ -222,6 +269,11 @@ export default function OwnerHubs() {
                       ? `${h.free_radius_miles} mi free radius`
                       : `Uses rate card default (${defaultRadius} mi)`}
                   </p>
+                  {hubStats[h.id] && (
+                    <p className="mt-1 text-xs text-ink-3">
+                      {hubStats[h.id].jobs_count} job{hubStats[h.id].jobs_count === 1 ? "" : "s"} · {money(hubStats[h.id].completed_revenue)} completed
+                    </p>
+                  )}
                 </button>
                 <div className="flex flex-col items-end gap-2">
                   <Toggle on={h.active} disabled={toggling === h.id} onChange={(v) => setActive(h, v)} label={`${h.name} active`} />
@@ -238,12 +290,28 @@ export default function OwnerHubs() {
 
       <Sheet
         open={!!draft}
-        onClose={() => !saving && setDraft(null)}
+        onClose={() => !(saving || deleting) && setDraft(null)}
+        disableClose={saving || deleting}
         title={draft?.id ? "Edit hub" : "New hub"}
         footer={
-          <Button size="lg" full loading={saving} onClick={save}>
-            {draft?.id ? "Save hub" : "Add hub"}
-          </Button>
+          <div className="space-y-2">
+            <Button size="lg" full loading={saving} disabled={deleting} onClick={save}>
+              {draft?.id ? "Save hub" : "Add hub"}
+            </Button>
+            {draft?.id && (hubs?.length ?? 0) > 1 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                full
+                loading={deleting}
+                disabled={saving}
+                className="text-danger!"
+                onClick={() => removeHub(draft.id!)}
+              >
+                <Trash2 className="h-4 w-4" /> Delete hub
+              </Button>
+            )}
+          </div>
         }
       >
         {draft && (

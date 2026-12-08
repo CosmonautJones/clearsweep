@@ -155,6 +155,15 @@ export function RateCardForm({ rate, onSaved, onDirty }: { rate: RateCard; onSav
   }).map((f) => f.key);
   const dirty = dirtyKeys.length > 0;
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   const invalid = new Set(
     ALL_FIELDS.filter((f) => {
@@ -312,18 +321,21 @@ export function ReviewLinkForm({ rate, onSaved }: { rate: RateCard; onSaved: () 
         After a customer rates a clean, they see a button to review BrightClean on Google. Leave empty to hide it. Ratings of 3 stars or
         fewer also reach you privately.
       </p>
-      <input
-        type="url"
-        inputMode="url"
-        value={draft}
-        placeholder="https://g.page/r/…/review"
-        onChange={(e) => {
-          setValue(e.target.value);
-          setSaved(false);
-        }}
-        aria-invalid={!ok}
-        className={clsx("w-full rounded-xl border bg-card p-3 text-sm", ok ? "border-line" : "border-danger")}
-      />
+      <label className="block">
+        <span className="sr-only">Google review URL</span>
+        <input
+          type="url"
+          inputMode="url"
+          value={draft}
+          placeholder="https://g.page/r/…/review"
+          onChange={(e) => {
+            setValue(e.target.value);
+            setSaved(false);
+          }}
+          aria-invalid={!ok}
+          className={clsx("w-full rounded-xl border bg-card p-3 text-sm", ok ? "border-line" : "border-danger")}
+        />
+      </label>
       {!ok && <p className="mt-1 text-xs text-danger">Use the full link, starting with https://</p>}
       <ErrorNote>{error}</ErrorNote>
       <div className="mt-2 flex items-center justify-end gap-2">

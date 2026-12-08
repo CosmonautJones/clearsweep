@@ -26,6 +26,8 @@ export interface PaymentsDb {
   forgetStripeEvent(id: string): Promise<void>;
   paymentByIntent(intentId: string): Promise<IntentOwner | null>;
   markIntentResult(intentId: string, ok: boolean, error: string | null): Promise<void>;
+  markTaskIntentResult?(taskId: string, intentId: string, ok: boolean, error: string | null): Promise<void>;
+  recordExternalRefund?(intentId: string, refundId: string, amountCents: number): Promise<boolean>;
   customer(userId: string): Promise<CustomerRow | null>;
   /** Stores the Stripe customer unless one is stored already; returns the stored id. */
   setCustomer(userId: string, stripeCustomerId: string): Promise<string>;
@@ -262,6 +264,17 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
     async markIntentResult(intentId, ok, error) {
       await call("pay_mark_intent_result", { p_intent_id: intentId, p_ok: ok, p_error: error });
     },
+    async markTaskIntentResult(taskId, intentId, ok, error) {
+      await call("pay_mark_task_intent_result", { p_task_id: taskId, p_intent_id: intentId, p_ok: ok, p_error: error });
+    },
+    async recordExternalRefund(intentId, refundId, amountCents) {
+      const d = await call("pay_record_external_refund", {
+        p_intent_id: intentId,
+        p_refund_id: refundId,
+        p_amount_cents: amountCents,
+      });
+      return d === true;
+    },
     async customer(userId) {
       const fn = "pay_customer";
       const d = await call(fn, { p_user: userId });
@@ -306,7 +319,21 @@ export function paymentsDb(client: RpcClient): PaymentsDb {
   };
 }
 
-/** Service-role client: bypasses row-level security, so it is created per request, server-side only. */
+const cachedClients = new Map<string, ReturnType<typeof createClient>>();
+
+/** Service-role client: bypasses row-level security, memoized per warm serverless container with timeout. */
 export function createPaymentsDb(url: string, serviceRoleKey: string): PaymentsDb {
-  return paymentsDb(createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }));
+  const key = `${url}::${serviceRoleKey.slice(-12)}`;
+  let client = cachedClients.get(key);
+  if (!client) {
+    client = createClient(url, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: {
+        fetch: (input, init) =>
+          fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }),
+      },
+    });
+    cachedClients.set(key, client);
+  }
+  return paymentsDb(client as unknown as RpcClient);
 }

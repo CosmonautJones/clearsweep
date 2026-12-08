@@ -27,6 +27,38 @@ export function BalanceNotice({ job }: { job: Job }) {
   const [retryQueued, setRetryQueued] = useState(false);
   // The newest failed attempt's message: Stripe's sentence for a decline, or the "checking" marker.
   const [reason, setReason] = useState<string | null | undefined>(undefined);
+  // Failed late-cancellation fee on a cancelled job (allows customer self-retry after updating card).
+  const [failedFee, setFailedFee] = useState<{ amount: number; reason: string | null } | null>(null);
+
+  useEffect(() => {
+    if (job.status !== "cancelled") {
+      setFailedFee(null);
+      return;
+    }
+    let alive = true;
+    supabase()
+      .from("payments")
+      .select("amount, failure_message, status, created_at")
+      .eq("job_id", job.id)
+      .eq("kind", "cancel_fee")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .then(
+        ({ data }) => {
+          if (!alive) return;
+          const row = (data as { amount?: number; failure_message?: string | null; status?: string }[] | null)?.[0];
+          if (row && row.status === "failed" && !isCheckingMessage(row.failure_message)) {
+            setFailedFee({ amount: Math.abs(Number(row.amount) || 0), reason: (row.failure_message ?? "").trim() || null });
+          } else {
+            setFailedFee(null);
+          }
+        },
+        () => alive && setFailedFee(null),
+      );
+    return () => {
+      alive = false;
+    };
+  }, [job.id, job.status, job.updated_at]);
 
   useEffect(() => {
     if (!failed) return setReason(undefined);
@@ -53,9 +85,11 @@ export function BalanceNotice({ job }: { job: Job }) {
   }, [owed?.status, job.updated_at]);
 
   const checking = isCheckingMessage(reason);
-  const notice = owedNotice({ cancelled: job.status === "cancelled", owed, checking, retryQueued });
-  const amount = owed?.amount ?? 0;
-  const what = owedWords(owed?.kind ?? "balance");
+  const feeActive = job.status === "cancelled" && !!failedFee && failedFee.amount > 0;
+  const notice = feeActive ? (retryQueued ? "charging" : "failed") : owedNotice({ cancelled: job.status === "cancelled", owed, checking, retryQueued });
+  const amount = feeActive ? failedFee.amount : (owed?.amount ?? 0);
+  const what = feeActive ? "late-cancellation fee" : owedWords(owed?.kind ?? "balance");
+  const displayReason = feeActive ? failedFee.reason : reason;
   const card = cardLabel(profile?.card_brand, profile?.card_last4);
   // One sheet in one place, so its result screen survives the status changing underneath it.
   const sheet = mode === "stripe" && open && (
@@ -74,13 +108,13 @@ export function BalanceNotice({ job }: { job: Job }) {
 
   return (
     <>
-      {notice === "none" || (notice === "failed" && reason === undefined) ? null : notice === "charging" ? (
+      {notice === "none" || (notice === "failed" && !feeActive && reason === undefined) ? null : notice === "charging" ? (
         <Card className="flex items-start gap-3 p-4">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-2">
             <Hourglass className="h-5 w-5" />
           </span>
           <div className="min-w-0">
-            <p className="font-extrabold">Charging your {owed?.kind === "deposit" ? "deposit" : "balance"}</p>
+            <p className="font-extrabold">Charging your {feeActive ? "late-cancellation fee" : owed?.kind === "deposit" ? "deposit" : "balance"}</p>
             <p role="status" className="text-sm text-ink-2">
               The {money(amount)} {what} is being charged to {card ?? "your card on file"}. We&apos;ll notify you when it&apos;s paid.
             </p>
@@ -109,7 +143,7 @@ export function BalanceNotice({ job }: { job: Job }) {
               <p className="font-extrabold">We couldn&apos;t charge your card</p>
               <p className="text-sm text-ink-2">
                 The {money(amount)} {what} wasn&apos;t paid{card ? ` with ${card}` : ""}.
-                {reason ? ` Your bank said: “${reason}”` : ""}
+                {displayReason ? ` Your bank said: “${displayReason}”` : ""}
               </p>
             </div>
           </div>

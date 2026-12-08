@@ -3,7 +3,8 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import clsx from "clsx";
-import { ChevronRight, ClipboardList, Route, SearchX, UserRound } from "lucide-react";
+import { ChevronRight, ClipboardList, Download, Route, SearchX, UserRound } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 import { Button, EmptyState, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
 import { LoadMore } from "@/components/ui/LoadMore";
 import { JobDetailSheet } from "@/components/owner/JobDetailSheet";
@@ -121,9 +122,40 @@ function OwnerJobs() {
 
   return (
     <div className="space-y-3">
-      <div className="pt-1">
-        <p className="text-xs font-bold uppercase tracking-wider text-brand">BrightClean · Owner</p>
-        <h1 className="text-[26px] font-black leading-tight tracking-tight">All jobs</h1>
+      <div className="flex items-end justify-between gap-2 pt-1">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-brand">BrightClean · Owner</p>
+          <h1 className="text-[26px] font-black leading-tight tracking-tight">All jobs</h1>
+        </div>
+        {rows.length > 0 && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              downloadCsv(
+                `clearsweep-jobs-${new Date().toISOString().slice(0, 10)}.csv`,
+                ["Date", "Customer", "Crew", "Status", "Type", "Tier", "Address", "Price", "Deposit", "Crew Payout", "Business Take", "Tip", "Distance (mi)"],
+                rows.map((j) => [
+                  j.scheduled_window.slice(0, 16),
+                  j.customer_name ?? "",
+                  j.crew_name ?? "",
+                  j.status,
+                  j.booking_type,
+                  j.service_tier,
+                  j.address,
+                  Number(j.estimated_price || 0).toFixed(2),
+                  Number(j.deposit_amount || 0).toFixed(2),
+                  Number(j.crew_payout || 0).toFixed(2),
+                  (Number(j.estimated_price || 0) - Number(j.crew_payout || 0)).toFixed(2),
+                  Number(j.tip_amount || 0).toFixed(2),
+                  j.distance_miles ?? "",
+                ]),
+              )
+            }
+          >
+            <Download className="h-4 w-4" /> Export CSV
+          </Button>
+        )}
       </div>
       {linked && openId === linked && missing && (
         <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">

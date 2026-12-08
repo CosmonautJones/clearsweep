@@ -12,13 +12,15 @@ const CLOSE_MS = 200;
  * Bottom sheet. `modal={false}` keeps it out of the browser's top layer: needed around Stripe, whose
  * 3-D Secure challenge is added to <body> and would sit unreachable underneath a modal dialog.
  */
-export function Sheet({ open, onClose, title, children, footer, tall, modal = true }: {
+export function Sheet({ open, onClose, title, children, footer, tall, wide, disableClose, modal = true }: {
   open: boolean;
   onClose: () => void;
   title?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
   tall?: boolean;
+  wide?: boolean;
+  disableClose?: boolean;
   modal?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -84,10 +86,12 @@ export function Sheet({ open, onClose, title, children, footer, tall, modal = tr
   close.current = onClose;
   useEffect(() => {
     if (!open || modal) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !disableClose) close.current();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, modal]);
+  }, [open, modal, disableClose]);
 
   if (!shown) return null;
   title = view.title;
@@ -99,8 +103,8 @@ export function Sheet({ open, onClose, title, children, footer, tall, modal = tr
       aria-labelledby={title ? titleId : undefined}
       aria-label={title ? undefined : "Details"}
       aria-modal={modal ? undefined : true}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
-      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      onCancel={(event) => { event.preventDefault(); if (!disableClose) onClose(); }}
+      onClick={event => { if (event.target === event.currentTarget && !disableClose) onClose(); }}
       onScroll={(event) => { event.currentTarget.scrollTop = 0; }}
       tabIndex={-1}
       className={clsx(
@@ -111,14 +115,21 @@ export function Sheet({ open, onClose, title, children, footer, tall, modal = tr
       )}
     >
       <div className={clsx(
-        "absolute inset-x-0 bottom-0 mx-auto flex w-full max-w-md flex-col rounded-t-3xl bg-card shadow-2xl will-change-transform",
+        "absolute inset-x-0 bottom-0 mx-auto flex w-full flex-col rounded-t-3xl bg-card shadow-2xl will-change-transform",
+        wide ? "max-w-md md:max-w-2xl" : "max-w-md",
         closing ? "animate-slide-down" : "animate-slide-up",
         tall ? "h-[90dvh]" : "max-h-[90dvh]",
       )}>
         <div aria-hidden className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-line" />
         <div className="flex items-center justify-between gap-2 px-5 pb-2 pt-3">
           <div id={titleId} className="text-lg font-bold">{title}</div>
-          <button type="button" onClick={onClose} className="grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-surface-2" aria-label="Close">
+          <button
+            type="button"
+            disabled={disableClose}
+            onClick={() => { if (!disableClose) onClose(); }}
+            className={clsx("grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-surface-2", disableClose && "cursor-not-allowed opacity-40")}
+            aria-label="Close"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>

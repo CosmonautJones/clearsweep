@@ -61,14 +61,24 @@ export function JobDetailsSheet({
               <DepositBadge job={job} />
             </div>
             <div className="mt-1.5 text-sm text-ink-3">
-              {money(cleanShareOf(job))} cleaning{travel > 0 ? ` + ${money(travel)} travel` : ""} · customer pays {money(job.estimated_price)}
+              {money(cleanShareOf(job))} cleaning{travel > 0 ? ` + ${money(travel)} travel` : ""}
+              {job.estimated_price > 0 ? ` · customer pays ${money(job.estimated_price)}` : ""}
             </div>
           </div>
 
           <OfferBadges job={job} />
 
           <div className="grid grid-cols-3 gap-2">
-            <Stat label="Labor" value={job.labor_hours != null ? `${job.labor_hours} h` : "—"} />
+            <Stat
+              label="Labor"
+              value={
+                job.labor_hours != null
+                  ? `${job.labor_hours} h`
+                  : job.estimated_duration_mins
+                    ? `${Math.round((job.estimated_duration_mins / 60) * 2) / 2} h`
+                    : "—"
+              }
+            />
             <Stat label="Size" value={job.sqft ? job.sqft.toLocaleString("en-US") : "—"} />
             <Stat label="Distance" value={fmtMiles(job.distance)} />
           </div>
@@ -118,10 +128,20 @@ export function JobDetailsSheet({
                     <div className="mb-2 px-1 font-bold">
                       {i + 1}. {r.room_name}
                     </div>
-                    <StagedPhoto src={r.customer_photo_url} stage="customer" alt={r.room_name} />
-                    <p className={`mt-2 px-1 text-sm ${r.customer_note ? "text-ink-2" : "text-ink-3"}`}>
-                      {r.customer_note ? `“${r.customer_note}”` : "No notes for this room."}
-                    </p>
+                    {r.customer_photo_url ? (
+                      <StagedPhoto src={r.customer_photo_url} stage="customer" alt={r.room_name} />
+                    ) : job.address_redacted ? (
+                      <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-ink-3">
+                        Room photos &amp; customer notes unlock once you accept this clean.
+                      </p>
+                    ) : (
+                      <StagedPhoto src={r.customer_photo_url} stage="customer" alt={r.room_name} />
+                    )}
+                    {!job.address_redacted && (
+                      <p className={`mt-2 px-1 text-sm ${r.customer_note ? "text-ink-2" : "text-ink-3"}`}>
+                        {r.customer_note ? `“${r.customer_note}”` : "No notes for this room."}
+                      </p>
+                    )}
                     {guided.length > 0 && (
                       <div className="mt-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
                         {guided.map((p) => (

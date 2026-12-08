@@ -73,13 +73,22 @@ export async function handleStripeEvent(deps: Deps, event: ApiEvent): Promise<Ha
   if (event.type === "payment_intent.payment_failed") {
     if (!isStripeId(object.id, "pi_")) return "ignored";
     const owner = await deps.db.paymentByIntent(object.id);
-    // A failed checkout attempt needs nothing (the customer is looking at the reason). A failed
-    // balance is normally recorded by the runner itself; only a payment still waiting is updated.
-    if (owner?.type !== "payment" || owner.status !== "pending") return "ignored";
     const error = isRow(object.last_payment_error) ? object.last_payment_error : {};
     const message = typeof error.message === "string" && error.message.trim() ? error.message.trim().slice(0, 300) : "Your card was declined.";
-    await deps.db.markIntentResult(object.id, false, message);
-    return "failure_recorded";
+    if (owner?.type === "payment" && owner.status === "pending") {
+      await deps.db.markIntentResult(object.id, false, message);
+      return "failure_recorded";
+    }
+    if (isUuid(metadata.task_id) && deps.db.markTaskIntentResult) {
+      try {
+        await deps.db.markTaskIntentResult(metadata.task_id, object.id, false, message);
+        return "failure_recorded";
+      } catch (e) {
+        if (e instanceof DbError && (e.code === "PGRST202" || e.code === "42883")) return "ignored";
+        throw e;
+      }
+    }
+    return "ignored";
   }
 
   if (event.type === "charge.dispute.created") {
@@ -100,8 +109,26 @@ export async function handleStripeEvent(deps: Deps, event: ApiEvent): Promise<Ha
     return "flagged";
   }
 
-  // charge.refunded: refunds the app asks for are recorded by the task runner when Stripe accepts
-  // them, so there is nothing to add. Anything else Stripe sends is acknowledged and dropped.
+  if (event.type === "charge.refunded" && deps.db.recordExternalRefund) {
+    const intent = isStripeId(object.payment_intent, "pi_") ? object.payment_intent : null;
+    const refundsObj = isRow(object.refunds) && Array.isArray(object.refunds.data) ? object.refunds.data : [];
+    let recorded = false;
+    if (intent) {
+      for (const raw of refundsObj) {
+        if (!isRow(raw) || !isStripeId(raw.id, "re_") || raw.status === "failed" || raw.status === "canceled") continue;
+        const amt = typeof raw.amount === "number" && Number.isSafeInteger(raw.amount) && raw.amount > 0 ? raw.amount : 0;
+        if (!amt) continue;
+        try {
+          if (await deps.db.recordExternalRefund(intent, raw.id, amt)) recorded = true;
+        } catch (e) {
+          if (e instanceof DbError && (e.code === "PGRST202" || e.code === "42883")) break;
+          throw e;
+        }
+      }
+    }
+    return recorded ? "payment_recorded" : "ignored";
+  }
+
   return "ignored";
 }
 

@@ -49,12 +49,12 @@ describe("renderInviteEmail", () => {
     // The only links are the invite link (button + fallback).
     const hrefs = [...mail.html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
     expect(hrefs).toEqual([LINK, LINK]);
-    const confirm = readFileSync(join(process.cwd(), "supabase/email-templates/confirm-signup.html"), "utf8");
+    const confirm = readFileSync(join(process.cwd(), "supabase/email-templates/confirm-signup.html"), "utf8").replace(/\r\n/g, "\n");
     const frame = (html: string) => html.split("\n").filter((l) => l.startsWith("<table") || l.startsWith("<tr><td")).map((l) => l.replace(/font-family:[^;]*;/g, ""));
     expect(frame(mail.html)).toEqual(frame(confirm));
   });
   it("is the checked-in preview, byte for byte", () => {
-    expect(readFileSync(join(process.cwd(), "supabase/email-templates/crew-invite.html"), "utf8")).toBe(mail.html);
+    expect(readFileSync(join(process.cwd(), "supabase/email-templates/crew-invite.html"), "utf8").replace(/\r\n/g, "\n")).toBe(mail.html);
   });
   it("escapes everything the owner or the database supplies", () => {
     const evil = renderInviteEmail({

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { CheckCircle2, CreditCard, KeyRound, LogOut, UserRound } from "lucide-react";
+import { CheckCircle2, CreditCard, HelpCircle, Home, KeyRound, LogOut, MapPin, Receipt, UserRound } from "lucide-react";
+import { AddressInput } from "@/components/AddressInput";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { TextField } from "@/components/auth/AuthUI";
 import { ThemePicker } from "@/components/ThemePicker";
@@ -79,17 +80,49 @@ export function AccountMenu() {
 
   const storedName = profile?.full_name ?? "";
   const storedPhone = profile?.phone ?? "";
+  const wasOpen = useRef(false);
 
-  // Reset the form to what's stored every time the sheet opens.
+  // Customer home defaults & Crew base/availability state.
+  const [entryDefault, setEntryDefault] = useState("");
+  const [layoutDefault, setLayoutDefault] = useState("");
+  const [savingHome, setSavingHome] = useState(false);
+  const [savedHome, setSavedHome] = useState(false);
+
+  const [crewAddr, setCrewAddr] = useState("");
+  const [crewLat, setCrewLat] = useState<number | null>(null);
+  const [crewLng, setCrewLng] = useState<number | null>(null);
+  const [crewRad, setCrewRad] = useState(25);
+  const [crewDays, setCrewDays] = useState<Record<string, boolean>>({
+    mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false,
+  });
+  const [savingCrew, setSavingCrew] = useState(false);
+  const [savedCrew, setSavedCrew] = useState(false);
+
+  // Reset the form ONLY when the sheet transitions closed → open (never clobber typing on realtime updates).
   useEffect(() => {
-    if (!open) return;
-    setFullName(storedName);
-    setPhone(formatPhone(storedPhone));
-    setTouched(false);
-    setSaved(false);
-    setError(null);
-    setRemoveAsk(false);
-  }, [open, storedName, storedPhone]);
+    if (open && !wasOpen.current) {
+      setFullName(storedName);
+      setPhone(formatPhone(storedPhone));
+      setEntryDefault(profile?.default_entry_notes ?? "");
+      setLayoutDefault(profile?.default_layout_notes ?? "");
+      setCrewAddr(profile?.address ?? "");
+      setCrewLat(profile?.lat ?? null);
+      setCrewLng(profile?.lng ?? null);
+      setCrewRad(profile?.crew_radius_miles ?? 25);
+      setCrewDays(
+        profile?.crew_availability ?? {
+          mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false,
+        },
+      );
+      setTouched(false);
+      setSaved(false);
+      setSavedHome(false);
+      setSavedCrew(false);
+      setError(null);
+      setRemoveAsk(false);
+    }
+    wasOpen.current = open;
+  }, [open, storedName, storedPhone, profile]);
 
   const email = session?.user.email ?? "";
   const initials = initialsOf(storedName);
@@ -117,6 +150,49 @@ export function AccountMenu() {
       setError(rpcErrorMessage(err, "We couldn't save your details. Please try again."));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveHomeDefaults = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingHome(true);
+    setSavedHome(false);
+    setError(null);
+    try {
+      const { error: e2 } = await supabase().rpc("save_customer_home_defaults", {
+        p_entry_notes: entryDefault.trim() || null,
+        p_layout_notes: layoutDefault.trim() || null,
+      });
+      if (e2) throw e2;
+      await refreshProfile();
+      setSavedHome(true);
+    } catch (err) {
+      setError(rpcErrorMessage(err, "We couldn't save your home defaults. Please try again."));
+    } finally {
+      setSavingHome(false);
+    }
+  };
+
+  const saveCrewPrefs = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCrew(true);
+    setSavedCrew(false);
+    setError(null);
+    try {
+      const { error: e2 } = await supabase().rpc("save_crew_profile", {
+        p_address: crewAddr.trim() || null,
+        p_lat: crewLat,
+        p_lng: crewLng,
+        p_radius_miles: crewRad,
+        p_availability: crewDays,
+      });
+      if (e2) throw e2;
+      await refreshProfile();
+      setSavedCrew(true);
+    } catch (err) {
+      setError(rpcErrorMessage(err, "We couldn't save your crew settings. Please try again."));
+    } finally {
+      setSavingCrew(false);
     }
   };
 
@@ -279,6 +355,123 @@ export function AccountMenu() {
             </section>
           )}
 
+          {profile?.role === "customer" && (
+            <>
+              <form onSubmit={saveHomeDefaults} className="space-y-3 rounded-2xl border border-line p-4">
+                <p className="flex items-center gap-2 font-bold">
+                  <Home className="h-4 w-4 text-brand" /> Saved home notes
+                </p>
+                <p className="text-xs text-ink-3">
+                  Pre-filled on your future bookings so you don&apos;t have to retype door codes or pet notes.
+                </p>
+                <label className="block">
+                  <span className="text-xs font-semibold text-ink-2">Default entry instructions</span>
+                  <textarea
+                    rows={2}
+                    maxLength={1000}
+                    value={entryDefault}
+                    onChange={(e) => { setEntryDefault(e.target.value); setSavedHome(false); }}
+                    placeholder="Gate code, lockbox, where to park…"
+                    className="mt-1 w-full rounded-xl border border-line bg-surface-2 p-2.5 text-sm"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-semibold text-ink-2">Default home &amp; pet notes</span>
+                  <textarea
+                    rows={2}
+                    maxLength={2000}
+                    value={layoutDefault}
+                    onChange={(e) => { setLayoutDefault(e.target.value); setSavedHome(false); }}
+                    placeholder="Friendly dog, shoes off, delicate marble counters…"
+                    className="mt-1 w-full rounded-xl border border-line bg-surface-2 p-2.5 text-sm"
+                  />
+                </label>
+                {savedHome && (
+                  <p role="status" className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700">
+                    <CheckCircle2 className="h-4 w-4" /> Saved
+                  </p>
+                )}
+                <Button type="submit" variant="secondary" full loading={savingHome}>
+                  Save home notes
+                </Button>
+              </form>
+
+              <Link
+                href="/customer/billing"
+                onClick={() => setOpen(false)}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-line bg-card text-[15px] font-semibold text-ink hover:bg-surface-2"
+              >
+                <Receipt className="h-4 w-4 text-brand" /> Billing &amp; receipts
+              </Link>
+            </>
+          )}
+
+          {profile?.role === "crew" && (
+            <form onSubmit={saveCrewPrefs} className="space-y-3 rounded-2xl border border-line p-4">
+              <p className="flex items-center gap-2 font-bold">
+                <MapPin className="h-4 w-4 text-brand" /> Home base &amp; availability
+              </p>
+              <AddressInput
+                label="Starting address (for radar distance)"
+                value={crewAddr}
+                resolved={crewLat != null && crewLng != null}
+                onChange={(v, place) => {
+                  setCrewAddr(v);
+                  if (place) {
+                    setCrewLat(place.lat);
+                    setCrewLng(place.lng);
+                  } else {
+                    setCrewLat(null);
+                    setCrewLng(null);
+                  }
+                  setSavedCrew(false);
+                }}
+              />
+              <div>
+                <span className="text-xs font-semibold text-ink-2">Default radar radius</span>
+                <div className="mt-1.5 flex gap-2">
+                  {[10, 25, 50].map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => { setCrewRad(r); setSavedCrew(false); }}
+                      className={`h-10 flex-1 rounded-xl border text-xs font-bold ${crewRad === r ? "border-brand bg-brand-soft text-brand" : "border-line bg-surface-2 text-ink-2"}`}
+                    >
+                      {r} mi
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <span className="text-xs font-semibold text-ink-2">Usual working days</span>
+                <div className="mt-1.5 grid grid-cols-7 gap-1">
+                  {(["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const).map((d) => {
+                    const on = !!crewDays[d];
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => { setCrewDays((prev) => ({ ...prev, [d]: !prev[d] })); setSavedCrew(false); }}
+                        className={`h-10 rounded-lg text-[11px] font-bold uppercase ${on ? "bg-brand text-white" : "bg-surface-2 text-ink-3"}`}
+                      >
+                        {d.slice(0, 2)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {savedCrew && (
+                <p role="status" className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" /> Saved
+                </p>
+              )}
+              <Button type="submit" variant="secondary" full loading={savingCrew}>
+                Save work settings
+              </Button>
+            </form>
+          )}
+
           <NotificationSettings />
 
           <ThemePicker roomy hint="Saved on this device." />
@@ -296,6 +489,13 @@ export function AccountMenu() {
             <LogOut className="h-4 w-4" /> Sign out
           </Button>
 
+          <div className="flex items-center justify-center gap-4 pt-1 text-xs text-ink-3">
+            <Link href="/help" onClick={() => setOpen(false)} className="inline-flex items-center gap-1 hover:text-ink">
+              <HelpCircle className="h-3.5 w-3.5" /> Help
+            </Link>
+            <Link href="/terms" onClick={() => setOpen(false)} className="hover:text-ink">Terms</Link>
+            <Link href="/privacy" onClick={() => setOpen(false)} className="hover:text-ink">Privacy</Link>
+          </div>
           <p className="pb-1 text-center text-xs text-ink-3">ClearSweep v{APP_VERSION}</p>
         </div>
       </Sheet>

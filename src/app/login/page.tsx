@@ -121,7 +121,11 @@ function LoginForm() {
     }
   };
 
-  const signupHref = inviteToken ? `/signup?invite=${inviteToken}` : "/signup";
+  const signupHref = inviteToken
+    ? `/signup?invite=${inviteToken}`
+    : next
+      ? `/signup?next=${encodeURIComponent(next)}`
+      : "/signup";
 
   return (
     <AuthFrame title="Log in" subtitle={inviteToken ? "Log in to accept your crew invite." : "Welcome back to ClearSweep."}>

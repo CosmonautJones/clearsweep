@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, ChevronDown, Loader2, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Loader2, Sparkles, WifiOff } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { APP_VERSION } from "@/lib/version";
 import { homeFor, ROLE_INFO } from "@/lib/supabase";
@@ -154,6 +154,18 @@ export function AppShell({
   const { session, profile, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setOffline(typeof navigator !== "undefined" && !navigator.onLine);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
 
   // Role guard: one pure decision (authLogic.guardDecision) shared by /customer, /crew and /owner.
   const decision = guardDecision({
@@ -197,9 +209,18 @@ export function AppShell({
         </div>
       </header>
 
-      <main className="flex-1 px-4 pb-28 pt-3">{ready ? children : <PageLoader />}</main>
+      <main className="flex-1 px-4 pb-28 pt-3">
+        {offline && (
+          <div role="status" className="mb-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>You&apos;re offline. Reconnect to sync changes or upload photos.</span>
+          </div>
+        )}
+        {ready ? children : <PageLoader />}
+      </main>
 
       <nav
+        aria-label="Main navigation"
         className={clsx(
           "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]",
           width,

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { CheckCircle2, CreditCard, Hourglass, Star, Wallet, Zap } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
+import { CalendarRange, CheckCircle2, CreditCard, Download, Hourglass, Receipt, Star, Wallet, Zap } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
@@ -30,6 +31,43 @@ function startOfWeek(d = new Date()) {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+type EarningsRange = "all" | "week" | "30d" | "year";
+interface CrewPayoutRow {
+  id: string;
+  period_start: string;
+  period_end: string;
+  jobs_count: number;
+  total_amount: number;
+  method: string;
+  note: string | null;
+  paid_at: string;
+}
+interface CrewPeriodData {
+  total: number;
+  clean: number;
+  travel: number;
+  tips: number;
+  jobs_count: number;
+  paid_out_total: number;
+  payouts: CrewPayoutRow[];
+}
+
+function isoDate(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function rangeDates(r: EarningsRange): { p_from: string | null; p_to: string | null } {
+  const now = new Date();
+  if (r === "all") return { p_from: null, p_to: null };
+  if (r === "week") return { p_from: isoDate(startOfWeek(now)), p_to: isoDate(now) };
+  if (r === "30d") {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 29);
+    return { p_from: isoDate(d), p_to: isoDate(now) };
+  }
+  return { p_from: `${now.getFullYear()}-01-01`, p_to: isoDate(now) };
+}
+
 export default function CrewEarningsPage() {
   const { session } = useAuth();
   const uid = session?.user.id;
@@ -42,6 +80,8 @@ export default function CrewEarningsPage() {
   // The totals use every completed job; the list below shows 30 at a time.
   const [pages, setPages] = useState(1);
   const [rating, setRating] = useState<{ average: number | null; count: number } | null>(null);
+  const [periodRange, setPeriodRange] = useState<EarningsRange>("30d");
+  const [periodData, setPeriodData] = useState<CrewPeriodData | "missing" | null>(null);
 
   // ---- 0.8.1: the sums come from the database, the completed list 30 at a time ----
   const key = uid ?? "";
@@ -61,6 +101,31 @@ export default function CrewEarningsPage() {
   useEffect(() => {
     void loadSummary();
   }, [loadSummary]);
+
+  const loadPeriod = useCallback(async () => {
+    if (!uid) return;
+    const { p_from, p_to } = rangeDates(periodRange);
+    const { data, error: e } = await supabase().rpc("crew_earnings_period", { p_from, p_to });
+    if (e) {
+      if (isNotSetUp(e)) setPeriodData("missing");
+      return;
+    }
+    if (data && typeof data === "object") {
+      const d = data as Record<string, unknown>;
+      setPeriodData({
+        total: Number(d.total) || 0,
+        clean: Number(d.clean) || 0,
+        travel: Number(d.travel) || 0,
+        tips: Number(d.tips) || 0,
+        jobs_count: Number(d.jobs_count) || 0,
+        paid_out_total: Number(d.paid_out_total) || 0,
+        payouts: Array.isArray(d.payouts) ? (d.payouts as CrewPayoutRow[]) : [],
+      });
+    }
+  }, [uid, periodRange]);
+  useEffect(() => {
+    void loadPeriod();
+  }, [loadPeriod]);
   // An older database: read every finished job and add them up here, as before.
   const legacy = summary === "missing" || donePaged.state === "missing" || currentPaged.state === "missing";
 
@@ -197,7 +262,33 @@ export default function CrewEarningsPage() {
 
   return (
     <div>
-      <h1 className="px-1 text-2xl font-extrabold tracking-tight">Earnings</h1>
+      <div className="flex items-center justify-between gap-2 px-1">
+        <h1 className="text-2xl font-extrabold tracking-tight">Earnings</h1>
+        {completed.length > 0 && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              downloadCsv(
+                `clearsweep-earnings-${new Date().toISOString().slice(0, 10)}.csv`,
+                ["Date", "Customer", "Area", "Tier", "Cleaning", "Travel", "Tip", "Total"],
+                completed.map((j) => [
+                  (earnedAt(j) ?? j.scheduled_window).slice(0, 10),
+                  nameOf(j),
+                  j.address,
+                  j.service_tier,
+                  Math.max(0, payoutOf(j) - Number(j.travel_fee_cleaner || 0)).toFixed(2),
+                  Number(j.travel_fee_cleaner || 0).toFixed(2),
+                  Number(j.tip_amount || 0).toFixed(2),
+                  (payoutOf(j) + Number(j.tip_amount || 0)).toFixed(2),
+                ]),
+              )
+            }
+          >
+            <Download className="h-4 w-4" /> Export CSV
+          </Button>
+        )}
+      </div>
       <ErrorNote>{error}</ErrorNote>
 
       {/* Dasher-style dark hero */}
@@ -288,6 +379,80 @@ export default function CrewEarningsPage() {
         </p>
       )}
 
+      {periodData && periodData !== "missing" && (
+        <section className="mt-4 rounded-2xl border border-line/60 bg-card p-4 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-[15px] font-extrabold">
+              <CalendarRange className="h-4 w-4 text-brand" /> Pay period &amp; payroll
+            </h2>
+            <div role="group" aria-label="Earnings period" className="flex flex-wrap gap-1">
+              {(
+                [
+                  { id: "week", label: "This week" },
+                  { id: "30d", label: "30 days" },
+                  { id: "year", label: "This year" },
+                  { id: "all", label: "All time" },
+                ] as { id: EarningsRange; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={periodRange === opt.id}
+                  onClick={() => setPeriodRange(opt.id)}
+                  className={clsx(
+                    "rounded-full border px-2.5 py-1 text-xs font-bold transition",
+                    periodRange === opt.id ? "border-ink bg-ink text-on-ink" : "border-line bg-surface text-ink-2 hover:bg-surface-2",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-xl bg-surface p-2.5">
+              <p className="text-[11px] font-semibold text-ink-3">Period total</p>
+              <p className="text-base font-black tabular-nums">{money(periodData.total)}</p>
+              <p className="text-[11px] text-ink-3">{periodData.jobs_count} job{periodData.jobs_count === 1 ? "" : "s"}</p>
+            </div>
+            <div className="rounded-xl bg-surface p-2.5">
+              <p className="text-[11px] font-semibold text-ink-3">Cleaning</p>
+              <p className="text-base font-bold tabular-nums">{money(periodData.clean)}</p>
+            </div>
+            <div className="rounded-xl bg-surface p-2.5">
+              <p className="text-[11px] font-semibold text-ink-3">Travel</p>
+              <p className="text-base font-bold tabular-nums">{money(periodData.travel)}</p>
+            </div>
+            <div className="rounded-xl bg-surface p-2.5">
+              <p className="text-[11px] font-semibold text-ink-3">Tips (100%)</p>
+              <p className="text-base font-bold tabular-nums">{money(periodData.tips)}</p>
+            </div>
+          </div>
+          {periodData.payouts.length > 0 && (
+            <div className="mt-3 border-t border-line pt-3">
+              <p className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-ink-3">
+                <span className="flex items-center gap-1"><Receipt className="h-3.5 w-3.5" /> Recorded payouts</span>
+                <span className="tabular-nums text-ink-2">Total paid: {money(periodData.paid_out_total)}</span>
+              </p>
+              <ul className="mt-2 divide-y divide-line/70 text-sm">
+                {periodData.payouts.slice(0, 6).map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <p className="truncate font-bold">{p.period_start} → {p.period_end}</p>
+                      <p className="truncate text-xs text-ink-3">
+                        {p.method} · {p.jobs_count} job{p.jobs_count === 1 ? "" : "s"}
+                        {p.note ? ` · ${p.note}` : ""}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-black tabular-nums text-emerald-700">{money(Number(p.total_amount) || 0)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
       {pendingJobs.length > 0 && (
         <>
           <SectionTitle
@@ -361,6 +526,12 @@ export default function CrewEarningsPage() {
                 <span className="text-ink-3">Travel share</span>
                 <span className="font-bold">{money(stats.travel)}</span>
               </div>
+              {stats.tips > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-ink-3">Tips (100%)</span>
+                  <span className="font-bold">{money(stats.tips)}</span>
+                </div>
+              )}
               {cashedOut > 0 && (
                 <div className="flex justify-between">
                   <span className="text-ink-3">Already cashed out</span>

@@ -1,5 +1,5 @@
 /* Network-backed job data must always reflect the current account. */
-const CACHE = "clearsweep-offline-v1";
+const CACHE = "clearsweep-offline-v2";
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.add("/offline.html")).then(() => self.skipWaiting()));
 });
@@ -45,7 +45,15 @@ self.addEventListener("notificationclick", event => {
   const url = sameOriginUrl(event.notification.data && event.notification.data.url);
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const open = windows.find(client => client.url === url) || windows.find(client => new URL(client.url).origin === self.location.origin);
+    const open =
+      windows.find(client => client.url === url) ||
+      windows.find(client => {
+        try {
+          return new URL(client.url).origin === self.location.origin;
+        } catch {
+          return false;
+        }
+      });
     if (open) {
       try {
         if (open.url !== url && "navigate" in open) await open.navigate(url);

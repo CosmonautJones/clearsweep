@@ -231,16 +231,30 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
   const curMins = num(job.estimated_duration_mins);
 
   if (status === "scope_adjustment_pending") {
+    const withdraw = async () => {
+      if (!latest?.id || busy) return;
+      setBusy(true);
+      setError(null);
+      const { error: we } = await supabase().rpc("withdraw_scope_adjustment", { p_adjustment_id: latest.id });
+      setBusy(false);
+      if (we) return setError(errMsg(we));
+      setItems((prev) => prev.map((x) => (x.id === latest.id ? { ...x, status: "rejected", responded_at: new Date().toISOString() } : x)));
+    };
     return (
-      <div
-        aria-disabled
-        className={clsx(
-          "flex h-12 w-full items-center justify-center gap-2 rounded-full bg-orange-100 px-5 text-[15px] font-semibold text-orange-800",
-          className,
+      <div className={clsx("space-y-2", className)}>
+        <div
+          aria-disabled
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-orange-100 px-5 text-[15px] font-semibold text-orange-800"
+        >
+          <Hourglass className="h-4 w-4 animate-pulse" />
+          Waiting for customer approval…
+        </div>
+        {latest?.id && (
+          <Button variant="secondary" size="sm" full loading={busy} onClick={() => void withdraw()}>
+            Withdraw scope request
+          </Button>
         )}
-      >
-        <Hourglass className="h-4 w-4 animate-pulse" />
-        Waiting for customer approval…
+        <ErrorNote>{error}</ErrorNote>
       </div>
     );
   }
@@ -270,9 +284,9 @@ export function ScopeAdjustmentButton({ job, className }: { job: Job; className?
 
   const p = parseFloat(price);
   const m = parseInt(mins, 10);
-  const valid = p > 0 && m > 0 && reason.trim().length > 0;
   const dPrice = Number.isFinite(p) ? Math.round((p - curPrice) * 100) / 100 : 0;
   const dMins = Number.isFinite(m) ? m - curMins : 0;
+  const valid = p > 0 && m > 0 && reason.trim().length > 0 && (dPrice !== 0 || dMins !== 0);
 
   const submit = async () => {
     if (!valid) {

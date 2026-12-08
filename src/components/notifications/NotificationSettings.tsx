@@ -243,7 +243,7 @@ export const SMS_ENABLED = process.env.NEXT_PUBLIC_SMS_ENABLED === "true";
  */
 function TextAlerts() {
   const { profile, refreshProfile } = useAuth();
-  const [phone, setPhone] = useState(() => formatUsPhone(profile?.sms_phone));
+  const [phone, setPhone] = useState(() => formatUsPhone(profile?.sms_phone ?? profile?.phone));
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

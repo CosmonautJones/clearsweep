@@ -11,29 +11,32 @@ import { Stat } from "./CrewUI";
 import { timeLeft } from "./crewData";
 
 export interface PayoutData {
-  /** Total payout (clean + travel). */
+  /** Total payout (clean + travel + optional tip). */
   payout: number;
   clean: number;
   travel: number;
+  tip?: number;
   /** Minutes on the job (null if unknown). */
   mins: number | null;
 }
 
-/** Big payout block with the clean / travel split. */
+/** Big payout block with the clean / travel / tip split. */
 export function PayoutBreakdown({ data, label = "You earned", note }: { data: PayoutData; label?: string; note?: string }) {
   // Only simulated payments are called simulated; with real cards BrightClean pays cleaners through payroll.
   const mode = usePaymentsMode();
   const fallback = mode === "simulated" ? "Simulated payout · demo mode" : mode ? "Paid by BrightClean through payroll" : "\u00a0";
+  const tip = data.tip ?? 0;
   return (
     <div className="space-y-3">
       <div className="rounded-2xl bg-hero px-4 py-5 text-center text-white">
         <div className="text-xs font-bold uppercase tracking-widest text-white/60">{label}</div>
-        <div className="mt-1 text-5xl font-black tracking-tight text-brand tabular-nums">{money(data.payout)}</div>
+        <div className="mt-1 text-5xl font-black tracking-tight text-brand tabular-nums">{money(data.payout + tip)}</div>
         <div className="mt-1 text-xs text-white/70">{note ?? fallback}</div>
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className={tip > 0 ? "grid grid-cols-2 gap-2 sm:grid-cols-4" : "grid grid-cols-3 gap-2"}>
         <Stat label="Cleaning" value={money(data.clean)} />
         <Stat label="Travel" value={money(data.travel)} />
+        {tip > 0 && <Stat label="Tip (100%)" value={money(tip)} />}
         <Stat label="Time" value={data.mins == null ? "—" : duration(Math.max(1, data.mins))} />
       </div>
     </div>

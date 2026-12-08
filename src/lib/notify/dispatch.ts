@@ -111,15 +111,36 @@ export async function runDispatch(
 ): Promise<DispatchSummary> {
   const deadline = Date.now() + (options.budgetMs ?? DISPATCH_BUDGET_MS);
   const outOfTime = () => Date.now() >= deadline;
-  const { data: rowData, error: rowError } = await db
-    .from("notifications")
-    .select("id,user_id,job_id,kind,title,body,channels,created_at")
-    .is("delivered_at", null)
-    .gte("created_at", new Date(now.getTime() - LOOKBACK_MS).toISOString())
-    .order("created_at", { ascending: true })
-    .limit(BATCH_SIZE);
-  if (rowError) throw new DispatchError("load notifications");
-  const rows = (rowData ?? []) as NotificationRow[];
+
+  // Prefer atomic crash-safe claiming via notify_claim_batch (migration 25); fall back to legacy
+  // table query if running against an older schema or unit-test mock without rpc().
+  let rows: NotificationRow[] = [];
+  let usedAtomicClaim = false;
+  if (typeof db.rpc === "function") {
+    const claimedRpc = await db.rpc("notify_claim_batch", { p_limit: BATCH_SIZE });
+    if (!claimedRpc.error && Array.isArray(claimedRpc.data)) {
+      rows = claimedRpc.data as NotificationRow[];
+      usedAtomicClaim = true;
+    } else if (
+      claimedRpc.error &&
+      claimedRpc.error.code !== "PGRST202" &&
+      claimedRpc.error.code !== "42883" &&
+      !/could not find the function/i.test(claimedRpc.error.message ?? "")
+    ) {
+      throw new DispatchError("load notifications");
+    }
+  }
+  if (!usedAtomicClaim) {
+    const { data: rowData, error: rowError } = await db
+      .from("notifications")
+      .select("id,user_id,job_id,kind,title,body,channels,created_at")
+      .is("delivered_at", null)
+      .gte("created_at", new Date(now.getTime() - LOOKBACK_MS).toISOString())
+      .order("created_at", { ascending: true })
+      .limit(BATCH_SIZE);
+    if (rowError) throw new DispatchError("load notifications");
+    rows = (rowData ?? []) as NotificationRow[];
+  }
   if (!rows.length) return summarize([]);
 
   const userIds = [...new Set(rows.map((r) => r.user_id))];
@@ -257,19 +278,26 @@ export async function runDispatch(
   };
 
   const deliver = async (row: NotificationRow): Promise<Outcome | null> => {
-    if (outOfTime()) return null; // not claimed: the next run takes it
-    const claimedAt = new Date().toISOString();
-    const { data: claimed, error: claimError } = await db
-      .from("notifications")
-      .update({ delivered_at: claimedAt })
-      .eq("id", row.id)
-      .is("delivered_at", null)
-      .select("id");
-    if (claimError) {
-      log("could not claim a notification");
-      return { push: "failed", email: "skipped", reasons: ["claim failed"] };
+    if (outOfTime()) {
+      if (usedAtomicClaim) {
+        await db.rpc("notify_finish", { p_id: row.id, p_delivered: false, p_error: null });
+      }
+      return null;
     }
-    if (!claimed?.length) return null; // another run already has it
+    const claimedAt = new Date().toISOString();
+    if (!usedAtomicClaim) {
+      const { data: claimed, error: claimError } = await db
+        .from("notifications")
+        .update({ delivered_at: claimedAt })
+        .eq("id", row.id)
+        .is("delivered_at", null)
+        .select("id");
+      if (claimError) {
+        log("could not claim a notification");
+        return { push: "failed", email: "skipped", reasons: ["claim failed"] };
+      }
+      if (!claimed?.length) return null; // another run already has it
+    }
 
     const profile = profiles.get(row.user_id);
     const want = selectChannels(row, profile, channelConfig);
@@ -325,7 +353,14 @@ export async function runDispatch(
     }
 
     const decision = decideDelivery(outcome, row.created_at, now);
-    if (!decision.delivered || decision.error) {
+    if (usedAtomicClaim) {
+      const { error } = await db.rpc("notify_finish", {
+        p_id: row.id,
+        p_delivered: decision.delivered,
+        p_error: decision.error,
+      });
+      if (error) log("could not record a delivery result");
+    } else if (!decision.delivered || decision.error) {
       const { error } = await db
         .from("notifications")
         .update({ delivered_at: decision.delivered ? claimedAt : null, delivery_error: decision.error })

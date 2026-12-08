@@ -24,13 +24,16 @@ export function PlanStep({
       <div>
         <h2 className="text-xl font-extrabold">Keep it clean after the baseline?</h2>
         <p className="text-sm text-ink-2">
-          Your plan starts when you approve the baseline walk-through or its review window expires.
-          Choosing a plan adds nothing to today’s charge.
+          $0/mo membership fee — you only pay per scheduled visit at your discounted rate, and earn 1 free Deep Clean
+          credit every 12 completed maintenance visits. Plans activate after your baseline is approved.
         </p>
       </div>
 
+      <div role="radiogroup" aria-label="Cleaning plan" className="space-y-3">
       <button
         type="button"
+        role="radio"
+        aria-checked={plan === null}
         onClick={() => onPlan(null)}
         className={clsx(
           "flex w-full items-center gap-3 rounded-2xl border-2 bg-card p-4 text-left transition active:scale-[0.99]",
@@ -60,6 +63,8 @@ export function PlanStep({
             <button
               key={p.id}
               type="button"
+              role="radio"
+              aria-checked={on}
               onClick={() => onPlan(p.id)}
               className={clsx(
                 "relative w-full overflow-hidden rounded-2xl border-2 bg-card text-left shadow-card transition active:scale-[0.99]",
@@ -108,6 +113,7 @@ export function PlanStep({
           );
         })
       )}
+      </div>
     </div>
   );
 }
