@@ -14,7 +14,8 @@ import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
  * server, and BRAND_OVERLAY=0 records the app exactly as it is.
  */
 
-export const OUT_DIR = process.env.DEMO_OUT_DIR || path.join(process.cwd(), "demo-output");
+export const OUT_DIR =
+  process.env.DEMO_OUT_DIR || path.join(process.cwd(), "demo-output");
 const PHONE = { width: 390, height: 844 };
 
 const BRAND = {
@@ -26,7 +27,13 @@ const BRAND = {
 const OVERLAY = process.env.BRAND_OVERLAY !== "0";
 
 /** Runs in every recorded page before the app's own scripts. */
-function initScript({ brand, overlay }: { brand: typeof BRAND; overlay: boolean }) {
+function initScript({
+  brand,
+  overlay,
+}: {
+  brand: typeof BRAND;
+  overlay: boolean;
+}) {
   // A soft ring wherever the "finger" taps, so viewers can follow the clicks.
   const style = document.createElement("style");
   style.textContent = `
@@ -36,7 +43,8 @@ function initScript({ brand, overlay }: { brand: typeof BRAND; overlay: boolean 
     @keyframes __demoTap{from{transform:scale(.4);opacity:1}to{transform:scale(1.25);opacity:0}}
     ${overlay ? `:root,html{--brand:${brand.brand}!important;--brand-dark:${brand.brandDark}!important;--brand-soft:${brand.brandSoft}!important}` : ""}
   `;
-  const addStyle = () => (document.head || document.documentElement).appendChild(style);
+  const addStyle = () =>
+    (document.head || document.documentElement).appendChild(style);
   if (document.head) addStyle();
   else document.addEventListener("DOMContentLoaded", addStyle, { once: true });
 
@@ -59,9 +67,11 @@ function initScript({ brand, overlay }: { brand: typeof BRAND; overlay: boolean 
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let n: Node | null;
     while ((n = walker.nextNode())) {
-      if (n.nodeValue && n.nodeValue.includes("ClearSweep")) n.nodeValue = n.nodeValue.replaceAll("ClearSweep", brand.name);
+      if (n.nodeValue && n.nodeValue.includes("ClearSweep"))
+        n.nodeValue = n.nodeValue.replaceAll("ClearSweep", brand.name);
     }
-    if (document.title.includes("ClearSweep")) document.title = document.title.replaceAll("ClearSweep", brand.name);
+    if (document.title.includes("ClearSweep"))
+      document.title = document.title.replaceAll("ClearSweep", brand.name);
   };
   const start = () => {
     swap(document.body);
@@ -70,7 +80,11 @@ function initScript({ brand, overlay }: { brand: typeof BRAND; overlay: boolean 
         if (m.type === "characterData") swap(m.target.parentNode || m.target);
         m.addedNodes.forEach((node) => swap(node));
       }
-    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
   };
   if (document.body) start();
   else document.addEventListener("DOMContentLoaded", start, { once: true });
@@ -100,7 +114,10 @@ export interface Segment {
   finish: () => Promise<void>;
 }
 
-export async function startSegment(browser: Browser, opts: { name: string; kicker: string; baseURL: string }): Promise<Segment> {
+export async function startSegment(
+  browser: Browser,
+  opts: { name: string; kicker: string; baseURL: string },
+): Promise<Segment> {
   mkdirSync(OUT_DIR, { recursive: true });
   const context = await browser.newContext({
     baseURL: opts.baseURL,
@@ -129,7 +146,10 @@ export async function startSegment(browser: Browser, opts: { name: string; kicke
       async ({ dy, ms }) => {
         // The owner and crew screens scroll inside <main>; the landing page scrolls the window.
         const main = document.querySelector("main");
-        const el = main && main.scrollHeight > main.clientHeight + 4 ? main : document.scrollingElement || document.documentElement;
+        const el =
+          main && main.scrollHeight > main.clientHeight + 4
+            ? main
+            : document.scrollingElement || document.documentElement;
         const from = el.scrollTop;
         const t = performance.now();
         await new Promise<void>((done) => {
@@ -162,9 +182,15 @@ export async function startSegment(browser: Browser, opts: { name: string; kicke
       await page.waitForTimeout(holdMs);
     },
     show: async (target, ms = 1100) => {
-      const box = await target.first().boundingBox().catch(() => null);
+      const box = await target
+        .first()
+        .boundingBox()
+        .catch(() => null);
       if (!box) {
-        await target.first().scrollIntoViewIfNeeded().catch(() => {});
+        await target
+          .first()
+          .scrollIntoViewIfNeeded()
+          .catch(() => {});
         return;
       }
       await glide(box.y + box.height / 2 - PHONE.height / 2, ms);
@@ -177,7 +203,11 @@ export async function startSegment(browser: Browser, opts: { name: string; kicke
       if (video) await video.saveAs(file);
       writeFileSync(
         path.join(OUT_DIR, `${opts.name}.json`),
-        JSON.stringify({ name: opts.name, kicker: opts.kicker, start: startAt, end, cues }, null, 2),
+        JSON.stringify(
+          { name: opts.name, kicker: opts.kicker, start: startAt, end, cues },
+          null,
+          2,
+        ),
       );
     },
   };
@@ -188,6 +218,8 @@ export async function soft(label: string, step: () => Promise<unknown>) {
   try {
     await step();
   } catch (error) {
-    console.warn(`[walkthrough] skipped "${label}": ${(error as Error).message.split("\n")[0]}`);
+    console.warn(
+      `[walkthrough] skipped "${label}": ${(error as Error).message.split("\n")[0]}`,
+    );
   }
 }
