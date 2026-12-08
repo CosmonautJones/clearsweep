@@ -496,7 +496,7 @@ export function AccountMenu() {
             <Link href="/terms" onClick={() => setOpen(false)} className="hover:text-ink">Terms</Link>
             <Link href="/privacy" onClick={() => setOpen(false)} className="hover:text-ink">Privacy</Link>
           </div>
-          <p className="pb-1 text-center text-xs text-ink-3">ClearSweep v{APP_VERSION}</p>
+          <p className="pb-1 text-center text-xs text-ink-3">ScrubSite v{APP_VERSION}</p>
         </div>
       </Sheet>
       {payMode === "stripe" && cardOpen && (

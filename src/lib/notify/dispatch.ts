@@ -248,7 +248,7 @@ export async function runDispatch(
         title: row.title,
         body: row.body,
         url: emailLink(config.appUrl, notificationPath(role, row.job_id)),
-        buttonLabel: row.job_id ? "View in ClearSweep" : "Open ClearSweep",
+        buttonLabel: row.job_id ? "View in ScrubSite" : "Open ScrubSite",
       }),
       idempotencyKey: `clearsweep-notification-${row.id}`,
     });

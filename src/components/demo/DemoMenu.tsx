@@ -165,7 +165,7 @@ export function DemoMenu() {
               <Smartphone className="h-5 w-5" /> How to demo
             </div>
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-2">
-              <li>Open ClearSweep as the Customer on one device (or browser window).</li>
+              <li>Open ScrubSite as the Customer on one device (or browser window).</li>
               <li>Open it as the Crew on a second device — and the Owner on a third if you like.</li>
               <li>Book, accept, chat, upload photos or sign off the walk-through — every screen updates live.</li>
             </ol>
@@ -177,7 +177,7 @@ export function DemoMenu() {
             <LogOut className="h-4 w-4" /> Sign out
           </Button>
 
-          <p className="pb-1 text-center text-xs text-ink-3">ClearSweep v{APP_VERSION} · Demo mode, no real payments</p>
+          <p className="pb-1 text-center text-xs text-ink-3">ScrubSite v{APP_VERSION} · Demo mode, no real payments</p>
         </div>
       </Sheet>
     </>

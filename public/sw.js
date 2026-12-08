@@ -30,7 +30,7 @@ self.addEventListener("push", event => {
   } catch {
     data = {};
   }
-  const title = typeof data.title === "string" && data.title.trim() ? data.title.slice(0, 120) : "ClearSweep";
+  const title = typeof data.title === "string" && data.title.trim() ? data.title.slice(0, 120) : "ScrubSite";
   const options = {
     body: typeof data.body === "string" ? data.body.slice(0, 300) : "",
     icon: "/icons/icon-192.png",

@@ -124,7 +124,7 @@ export function PushToggle({ onEnabled }: { onEnabled?: () => void }) {
           <li>
             Tap <Share aria-label="Share" className="inline h-4 w-4 align-[-2px]" /> in Safari, then <b>Add to Home Screen</b>.
           </li>
-          <li>Open ClearSweep from your Home Screen.</li>
+          <li>Open ScrubSite from your Home Screen.</li>
           <li>Come back to this menu and turn alerts on.</li>
         </ol>
       </div>
@@ -132,10 +132,10 @@ export function PushToggle({ onEnabled }: { onEnabled?: () => void }) {
   if (state === "denied")
     return (
       <div data-push-state="denied" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-        <p className="font-semibold">Alerts are blocked for ClearSweep on this device</p>
+        <p className="font-semibold">Alerts are blocked for ScrubSite on this device</p>
         <p className="mt-1">
           To turn them back on, tap the lock or settings icon next to the address bar and set Notifications to Allow. If you
-          added ClearSweep to your Home Screen, open your phone&apos;s Settings → Notifications → ClearSweep instead. Then
+          added ScrubSite to your Home Screen, open your phone&apos;s Settings → Notifications → ScrubSite instead. Then
           reopen this menu.
         </p>
       </div>

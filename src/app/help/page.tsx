@@ -6,11 +6,11 @@ export default function HelpPage() {
     <div className="min-h-dvh bg-surface text-ink">
       <div className="mx-auto max-w-2xl px-4 py-8">
         <Link href="/" className="mb-6 inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:underline">
-          <ArrowLeft className="h-4 w-4" /> Back to ClearSweep
+          <ArrowLeft className="h-4 w-4" /> Back to ScrubSite
         </Link>
         <div className="rounded-2xl border border-line bg-card p-6 shadow-card space-y-6">
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ClearSweep by BrightClean</p>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ScrubSite by BrightClean</p>
             <h1 className="mt-1 text-2xl font-extrabold">Help &amp; Support</h1>
             <p className="mt-1 text-sm text-ink-2">
               Quick answers about bookings, photo walk-throughs, cancellations, and plans.

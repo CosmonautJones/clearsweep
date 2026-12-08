@@ -51,6 +51,18 @@ No secrets go in this file. Name an environment variable, never its value.
 
 ## Log
 
+### 2026-12-08 (Detroit time)
+
+- **Status, nothing changed on live:** live still runs 0.9.0 (production deploy of `a618416`, merge of
+  PR #21), and the live database has none of the 1.0.0 migrations. 1.0.0 is on the `release/1.0.0`
+  branch with no pull request yet. Its two migrations (`20261208000024`, `20261208000025`) are on the
+  **demo** database only, applied 11:46 and 11:54 AM. Applying them to live comes before 1.0.0 is
+  deployed there. 1.1.0 (opening animation, no database change) is on a draft pull request based on
+  `release/1.0.0`.
+- **1.2.0, nothing changed on live:** Travis's ScrubSite logo art (icons, favicon, header mark and the
+  splash scrubber) was added to the same draft pull request (#22) as 1.2.0. No database change, nothing
+  deployed.
+
 ### 2026-12-05, late evening (Central time) — 0.9.0 live and on the demo
 
 - **11:10 PM** — Merged PR #20 (0.9.0, dark mode with a Light / Dark / System switch, no database

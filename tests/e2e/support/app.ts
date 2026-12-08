@@ -57,7 +57,7 @@ export async function resetDemo(page: Page) {
   await reloaded;
   await expect(menu).toBeHidden();
   await expect(page.getByRole("button", { name: "Demo menu" })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Loading ClearSweep" })).toBeHidden();
+  await expect(page.getByRole("status").filter({ hasText: "Loading ScrubSite" })).toBeHidden();
 }
 
 /** Opens the header bell and returns the notifications sheet. */

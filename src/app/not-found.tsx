@@ -4,10 +4,10 @@ export default function NotFound() {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-surface px-4 text-center text-ink">
       <div className="w-full max-w-sm rounded-2xl border border-line bg-card p-6 shadow-card">
-        <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ClearSweep</p>
+        <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ScrubSite</p>
         <h1 className="mt-2 text-2xl font-extrabold">Page not found</h1>
         <p className="mt-2 text-sm text-ink-2">
-          That link may have moved or expired. Head back to your ClearSweep home screen.
+          That link may have moved or expired. Head back to your ScrubSite home screen.
         </p>
         <div className="mt-5 flex flex-col gap-2">
           <Link

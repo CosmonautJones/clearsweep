@@ -510,7 +510,7 @@ describe("text messages (0.8)", () => {
     const form = new URLSearchParams(String(init.body));
     expect(form.get("To")).toBe("+17345550188");
     expect(form.get("From")).toBe("+17345550100");
-    expect(form.get("Body")).toBe("ClearSweep: Your cleaner is on the way. Remy is heading to you now. Reply STOP to opt out.");
+    expect(form.get("Body")).toBe("ScrubSite: Your cleaner is on the way. Remy is heading to you now. Reply STOP to opt out.");
     expect(logged()).not.toContain(TOKEN);
   });
 

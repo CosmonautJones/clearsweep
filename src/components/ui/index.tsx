@@ -95,7 +95,7 @@ export function Spinner({ className }: { className?: string }) {
 export function PageLoader() {
   return (
     <div role="status" className="flex min-h-[50vh] items-center justify-center">
-      <span className="sr-only">Loading ClearSweep</span>
+      <span className="sr-only">Loading ScrubSite</span>
       <Spinner />
     </div>
   );

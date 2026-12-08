@@ -77,7 +77,7 @@ const asErr = (e: unknown): ErrLike =>
   typeof e === "string" ? { message: e } : e && typeof e === "object" ? (e as ErrLike) : {};
 
 const GENERIC = "Something went wrong. Please try again.";
-export const OFFLINE_MESSAGE = "We couldn't reach ClearSweep. Check your connection and try again.";
+export const OFFLINE_MESSAGE = "We couldn't reach ScrubSite. Check your connection and try again.";
 
 function isNetworkError(e: ErrLike, msg: string): boolean {
   return (

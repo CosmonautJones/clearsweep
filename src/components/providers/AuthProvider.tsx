@@ -207,7 +207,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-md items-center p-5">
         <Card className="w-full space-y-3 p-5">
-          <h1 className="text-xl font-bold">ClearSweep couldn’t connect</h1>
+          <h1 className="text-xl font-bold">ScrubSite couldn’t connect</h1>
           <p role="alert" className="break-words text-sm text-ink-2">{problem}</p>
           <Button onClick={() => { setProblem(null); setInitializing(true); setAttempt(n => n + 1); }}>Try again</Button>
           {session && <Button variant="ghost" onClick={() => signOut().catch(e => setProblem(errMsg(e)))}>Sign out</Button>}

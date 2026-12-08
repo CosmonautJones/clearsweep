@@ -12,7 +12,7 @@ export default function GlobalError({
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-surface px-4 text-center text-ink">
       <div className="w-full max-w-sm rounded-2xl border border-line bg-card p-6 shadow-card">
-        <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ClearSweep</p>
+        <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ScrubSite</p>
         <h1 className="mt-2 text-xl font-extrabold">Something went wrong</h1>
         <p className="mt-2 text-sm text-ink-2">
           {error?.message ? "We hit an unexpected hiccup loading this screen." : "Please try again."}
