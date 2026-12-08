@@ -23,9 +23,9 @@ const BUBBLES: { at: number; y: number; size: number }[] = [
 ];
 
 /** Seconds into the splash when the scrubber starts across the name, and how long the pass takes.
- *  Keep in step with the keyframe percentages in src/app/splash.css (30% to 72% of SPLASH_MS). */
-const SCRUB_START = (SPLASH_MS / 1000) * 0.3;
-const SCRUB_LENGTH = (SPLASH_MS / 1000) * 0.42;
+ *  Keep in step with the keyframe percentages in src/app/splash.css (24% to 74% of SPLASH_MS). */
+const SCRUB_START = (SPLASH_MS / 1000) * 0.24;
+const SCRUB_LENGTH = (SPLASH_MS / 1000) * 0.5;
 
 /**
  * Opening animation: on a black screen the scrubber drops in, tilts and scrubs across, and its bubble trail
@@ -105,9 +105,12 @@ export function Splash() {
         </span>
         <span className="cs-splash-track">
           <span className="cs-splash-body">
-            <span className="cs-splash-wiggle">
-              {/* The scrubber from Travis's logo, drawn by splash.css from public/brand/scrubsite-mark.svg. */}
-              <span className="cs-splash-scrubber" />
+            {/* The scrubber from Travis's logo, drawn by splash.css from public/brand/scrubsite-mark.svg.
+                Split into flexible bristles under the ferrule band and the head+band on top so the
+                bristles flex against the surface instead of rocking stiffly as one rigid cutout. */}
+            <span className="cs-splash-scrubber">
+              <span className="cs-splash-bristles" />
+              <span className="cs-splash-head" />
             </span>
           </span>
         </span>
