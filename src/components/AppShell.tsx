@@ -188,9 +188,9 @@ export function AppShell({
   return (
     <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
       <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-card/95 px-4 py-2.5 backdrop-blur max-[359px]:gap-1.5 max-[359px]:px-2.5">
-        <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ClearSweep home, version ${APP_VERSION}`}>
+        <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ScrubSite home, version ${APP_VERSION}`}>
           <BrandMark size={28} className="h-7 w-auto shrink-0" />
-          <span className="truncate text-[17px] font-extrabold tracking-tight max-[359px]:text-[15px]">ClearSweep</span>
+          <span className="truncate text-[17px] font-extrabold tracking-tight max-[359px]:text-[15px]">ScrubSite</span>
           <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-3 min-[360px]:ml-1">
             v{APP_VERSION}
           </span>

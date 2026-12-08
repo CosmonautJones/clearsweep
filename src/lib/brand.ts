@@ -3,7 +3,7 @@
 /**
  * The name and colours the opening animation shows. Change BRAND_NAME to swap the name everywhere the
  * splash and the brand mark use it (ScrubSite is the customer-side name chosen on Dec 8; ScrubScene is
- * the company side). The rest of the app still says ClearSweep until the full rename lands.
+ * the company side).
  */
 export const BRAND_NAME = "ScrubSite";
 

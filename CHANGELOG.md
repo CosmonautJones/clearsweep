@@ -8,6 +8,19 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.3.0 — 2026-12-08
+
+No database change. Builds on 1.2.0.
+
+- **ScrubSite everywhere:** the app now says ScrubSite instead of ClearSweep: the header, sign-in, home page,
+  help, privacy and terms pages, the version line, alert and email text, the offline page and the install
+  name on a phone's home screen. "by BrightClean" stays where it was.
+- **Theme colour:** the phone's browser bar and the installed app's colour are ScrubSite sky blue (`#3ec0fc`)
+  in place of red. The buttons inside the app keep their current colours.
+- **Link preview:** sharing a link to the app shows the ScrubSite logo (`public/brand/scrubsite-og.png`).
+- The Supabase sign-in email templates in `supabase/email-templates/` say ScrubSite too; they only change for
+  real emails once they are pasted into each project's Auth settings.
+
 ## 1.2.0 — 2026-12-08
 
 No database change. Builds on 1.1.0.

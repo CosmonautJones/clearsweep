@@ -11,18 +11,25 @@ import { SPLASH_BOOT_SCRIPT } from "@/lib/brand";
 import { Splash } from "@/components/brand/Splash";
 
 export const metadata: Metadata = {
-  title: "ClearSweep — See every room get clean",
+  title: "ScrubSite — See every room get clean",
   description: "Transparent, photo-documented home cleaning. Book in minutes, watch it happen live.",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, title: "ClearSweep", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "ScrubSite", statusBarStyle: "default" },
   icons: { icon: "/icons/icon.svg", apple: "/icons/apple-touch-icon.png" },
+  openGraph: {
+    title: "ScrubSite — See every room get clean",
+    description: "Transparent, photo-documented home cleaning. Book in minutes, watch it happen live.",
+    siteName: "ScrubSite",
+    images: [{ url: "/brand/scrubsite-og.png", width: 1200, height: 630, alt: "ScrubSite" }],
+  },
+  twitter: { card: "summary_large_image", images: ["/brand/scrubsite-og.png"] },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#eb1700",
+  themeColor: "#3ec0fc",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

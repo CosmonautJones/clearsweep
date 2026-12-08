@@ -58,15 +58,15 @@ export async function POST(request: Request) {
   if (STOP_WORDS.has(word)) {
     const sb = createClient(sbUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
     await sb.rpc("pay_record_sms_opt", { p_phone: from, p_opted_out: true });
-    return twiml("ClearSweep by BrightClean: You have been unsubscribed from text alerts. Reply START to opt back in.");
+    return twiml("ScrubSite by BrightClean: You have been unsubscribed from text alerts. Reply START to opt back in.");
   }
   if (START_WORDS.has(word)) {
     const sb = createClient(sbUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
     await sb.rpc("pay_record_sms_opt", { p_phone: from, p_opted_out: false });
-    return twiml("ClearSweep by BrightClean: Text alerts are back on for your visit reminders and cleaner arrival updates. Reply STOP to opt out.");
+    return twiml("ScrubSite by BrightClean: Text alerts are back on for your visit reminders and cleaner arrival updates. Reply STOP to opt out.");
   }
   if (HELP_WORDS.has(word)) {
-    return twiml("ClearSweep by BrightClean: Visit reminders and cleaner arrival alerts. Manage alerts in the app under Account, or reply STOP to opt out.");
+    return twiml("ScrubSite by BrightClean: Visit reminders and cleaner arrival alerts. Manage alerts in the app under Account, or reply STOP to opt out.");
   }
   return twiml(null);
 }

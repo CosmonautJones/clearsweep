@@ -80,7 +80,7 @@ export default function Landing() {
             <BrandMark size={28} className="h-7 w-auto" />
           </span>
           <div className="leading-tight">
-            <p className="text-xl font-black tracking-tight">ClearSweep</p>
+            <p className="text-xl font-black tracking-tight">ScrubSite</p>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-white/80">by BrightClean</p>
           </div>
           <span className="ml-auto rounded-md bg-white/20 px-1.5 py-0.5 text-[11px] font-bold">v{APP_VERSION}</span>

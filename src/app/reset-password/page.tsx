@@ -26,7 +26,7 @@ export default function ResetPasswordPage() {
       <AuthFrame title="Password updated" subtitle="You're all set.">
         <Card className="space-y-4 p-5">
           <StatusPanel icon={<CheckCircle2 className="h-7 w-7" />} title="Your new password is saved">
-            <p>Use it the next time you log in to ClearSweep.</p>
+            <p>Use it the next time you log in to ScrubSite.</p>
           </StatusPanel>
           <ButtonLink href={session ? homeFor(profile?.role) : "/login"} size="md">
             {session ? "Continue" : "Log in"}

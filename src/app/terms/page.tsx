@@ -6,11 +6,11 @@ export default function TermsPage() {
     <div className="min-h-dvh bg-surface text-ink">
       <div className="mx-auto max-w-2xl px-4 py-8">
         <Link href="/" className="mb-6 inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:underline">
-          <ArrowLeft className="h-4 w-4" /> Back to ClearSweep
+          <ArrowLeft className="h-4 w-4" /> Back to ScrubSite
         </Link>
         <div className="rounded-2xl border border-line bg-card p-6 shadow-card space-y-5">
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ClearSweep by BrightClean</p>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ScrubSite by BrightClean</p>
             <h1 className="mt-1 text-2xl font-extrabold">Terms of Service</h1>
             <p className="mt-1 text-xs text-ink-3">Last updated: December 8, 2026</p>
           </div>
@@ -18,7 +18,7 @@ export default function TermsPage() {
           <section className="space-y-2 text-sm text-ink-2">
             <h2 className="text-base font-bold text-ink">1. Service &amp; Photo Verification</h2>
             <p>
-              ClearSweep connects homeowners with BrightClean cleaning professionals. Every new customer begins with a
+              ScrubSite connects homeowners with BrightClean cleaning professionals. Every new customer begins with a
               Baseline Deep Clean that establishes room-by-room reference photos. On every clean, your cleaner submits
               Before and After photos for your digital walk-through. You may approve the clean or request touch-ups
               within the review window (default 24 hours), after which the clean is automatically approved.

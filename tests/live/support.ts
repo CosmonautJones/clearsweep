@@ -18,7 +18,7 @@ export async function login(page: Page, who: Who) {
   await page.locator('input[name="password"]').fill(password);
   await page.getByRole("button", { name: "Log in", exact: true }).click();
   await expect(page).toHaveURL(/\/(customer|crew|owner)(\/|$)/, { timeout: 30_000 });
-  await expect(page.getByRole("status").filter({ hasText: "Loading ClearSweep" })).toBeHidden({ timeout: 30_000 });
+  await expect(page.getByRole("status").filter({ hasText: "Loading ScrubSite" })).toBeHidden({ timeout: 30_000 });
 }
 
 /** Visible text of the page, for the log: lets the run be read without screenshots. */

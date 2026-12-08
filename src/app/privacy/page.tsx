@@ -6,11 +6,11 @@ export default function PrivacyPage() {
     <div className="min-h-dvh bg-surface text-ink">
       <div className="mx-auto max-w-2xl px-4 py-8">
         <Link href="/" className="mb-6 inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:underline">
-          <ArrowLeft className="h-4 w-4" /> Back to ClearSweep
+          <ArrowLeft className="h-4 w-4" /> Back to ScrubSite
         </Link>
         <div className="rounded-2xl border border-line bg-card p-6 shadow-card space-y-5">
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ClearSweep by BrightClean</p>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-brand">ScrubSite by BrightClean</p>
             <h1 className="mt-1 text-2xl font-extrabold">Privacy Policy</h1>
             <p className="mt-1 text-xs text-ink-3">Last updated: December 8, 2026</p>
           </div>
@@ -38,7 +38,7 @@ export default function PrivacyPage() {
           <section className="space-y-2 text-sm text-ink-2">
             <h2 className="text-base font-bold text-ink">3. Payment Data</h2>
             <p>
-              Card numbers are entered directly into Stripe Elements and never touch ClearSweep servers. We store only
+              Card numbers are entered directly into Stripe Elements and never touch ScrubSite servers. We store only
               your Stripe customer reference, card brand, and last four digits for display and receipts.
             </p>
           </section>

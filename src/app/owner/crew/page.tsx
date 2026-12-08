@@ -127,7 +127,7 @@ function InviteLinkCard({ invite, mail, onDone }: { invite: CrewInviteCreated; m
     try {
       await navigator.share({
         title: "Join the BrightClean crew",
-        text: "BrightClean invited you to join the crew on ClearSweep. Set up your account here:",
+        text: "BrightClean invited you to join the crew on ScrubSite. Set up your account here:",
         url,
       });
     } catch (e) {
@@ -730,7 +730,7 @@ export default function OwnerCrewPage() {
                 </p>
               )}
               <p className="mt-3 text-xs text-ink-3">
-                Customers see “ID checked · Background checked” next to their cleaner once you have recorded them. You do the checking; ClearSweep keeps
+                Customers see “ID checked · Background checked” next to their cleaner once you have recorded them. You do the checking; ScrubSite keeps
                 the record.
               </p>
             </Panel>
@@ -887,7 +887,7 @@ export default function OwnerCrewPage() {
       >
         <div className="space-y-3">
           <p className="text-xs text-ink-3">
-            Records a payroll disbursement for ClearSweep&apos;s ledger and notifies the cleaner. BrightClean transfers funds outside the app.
+            Records a payroll disbursement for ScrubSite&apos;s ledger and notifies the cleaner. BrightClean transfers funds outside the app.
           </p>
           <label className="block">
             <span className="text-xs font-semibold text-ink-2">Amount ($)</span>

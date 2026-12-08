@@ -1,8 +1,7 @@
 # Brand: ScrubSite opening animation and logo
 
 ScrubSite is the current name (chosen at the Dec 8 partner meeting). It is the customer side, in light blue
-and green with an eco / nature feel. ScrubScene is the company side. The rest of the app still says
-ClearSweep until the full rename.
+and green with an eco / nature feel. ScrubScene is the company side.
 
 ## Opening animation (1.1.0, mascot from 1.2.0)
 
@@ -53,6 +52,7 @@ How the files were made: the cream background was keyed out with soft edges, the
 from the brush stroke and wordmark, and each part was traced to SVG with vtracer. The small sizes use only
 the mascot, because the wordmark can't be read below about 64 px.
 
-Still to do with the full rename: the app's name text, the install name in `manifest.webmanifest` and the
-red theme colour still say ClearSweep. Every logo needs a trademark check of its own before it is used in
-public; see the Dec 8 plan for the first-look name check.
+The full rename landed in 1.3.0: the app's name text, the install name and the browser theme colour (sky
+blue) are ScrubSite, and `public/brand/scrubsite-og.png` is the link preview. The buttons inside the app keep
+their colours for now. Every logo needs a trademark check of its own before it is used in public; see the
+Dec 8 plan for the first-look name check.

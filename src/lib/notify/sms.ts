@@ -45,12 +45,12 @@ export function smsConfigFromEnv(env: Env): SmsConfig | null {
   return null;
 }
 
-/** "ClearSweep: <title>. <body> Reply STOP to opt out." — the brand first, as carriers expect. */
+/** "ScrubSite: <title>. <body> Reply STOP to opt out." — the brand first, as carriers expect. */
 export function smsText(title: string, body: string): string {
   const clean = (s: string) => s.replace(/\s+/g, " ").trim();
   const t = clean(title).replace(/[.!?]+$/, "");
   const b = clean(body);
-  const head = `ClearSweep: ${t}${t ? "." : ""}`;
+  const head = `ScrubSite: ${t}${t ? "." : ""}`;
   const room = SMS_MAX_LENGTH - head.length - STOP_LINE.length - 2;
   const middle = b.length > room ? `${b.slice(0, Math.max(0, room - 1)).trimEnd()}…` : b;
   return [head, middle, STOP_LINE].filter(Boolean).join(" ");

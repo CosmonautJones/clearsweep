@@ -20,11 +20,11 @@ function fold(line: string) {
 
 export function appointmentCalendar(job: Appointment) {
   return [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BrightClean//ClearSweep//EN", "BEGIN:VEVENT",
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BrightClean//ScrubSite//EN", "BEGIN:VEVENT",
     `UID:${job.id}@clearsweep`, `DTSTAMP:${stamp(job.updated_at)}`, `DTSTART:${stamp(job.scheduled_window)}`,
     ...(job.scheduled_end ? [`DTEND:${stamp(job.scheduled_end)}`] : []),
     `SUMMARY:${escapeText("BrightClean · " + TIER_LABEL[job.service_tier])}`,
-    `LOCATION:${escapeText(job.address)}`, "DESCRIPTION:Crew arrival window. View updates in ClearSweep.",
+    `LOCATION:${escapeText(job.address)}`, "DESCRIPTION:Crew arrival window. View updates in ScrubSite.",
     "END:VEVENT", "END:VCALENDAR", "",
   ].map(fold).join("\r\n");
 }

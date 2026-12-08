@@ -33,14 +33,14 @@ describe("renderEmail", () => {
     title: "Your clean is ready to review",
     body: "Jordan finished at 2:15 PM.\nTake a look at the photos.\n\nWe'll approve it automatically at 6:15 PM ET.",
     url: "https://app.example.com/customer/jobs/abc",
-    buttonLabel: "View in ClearSweep",
+    buttonLabel: "View in ScrubSite",
   });
 
   it("returns subject, html and text", () => {
     expect(mail.subject).toBe("Your clean is ready to review");
     expect(mail.html.startsWith("<!doctype html>")).toBe(true);
     expect(mail.text).toContain("Jordan finished at 2:15 PM.");
-    expect(mail.text).toContain("View in ClearSweep: https://app.example.com/customer/jobs/abc");
+    expect(mail.text).toContain("View in ScrubSite: https://app.example.com/customer/jobs/abc");
   });
   it("is one brand-red button, mobile viewport, inline styles, with the footer in both parts", () => {
     expect(mail.html.match(/<a /g)).toHaveLength(1);
@@ -51,7 +51,7 @@ describe("renderEmail", () => {
     expect(mail.html).not.toMatch(/<style|<script|<img|<link/i);
     expect(mail.html).toContain(escapeHtml(EMAIL_FOOTER));
     expect(mail.text).toContain(EMAIL_FOOTER);
-    expect(EMAIL_FOOTER).toBe("You're receiving this because you have a ClearSweep booking. Turn off emails in your account menu.");
+    expect(EMAIL_FOOTER).toBe("You're receiving this because you have a ScrubSite booking. Turn off emails in your account menu.");
   });
   it("keeps paragraphs and line breaks", () => {
     expect(mail.html.match(/<p /g)).toHaveLength(2);
@@ -78,8 +78,8 @@ describe("renderEmail", () => {
   });
   it("has sensible fallbacks", () => {
     const m = renderEmail({ title: "  ", body: "", url: "https://a.example/" });
-    expect(m.subject).toBe("ClearSweep update");
-    expect(m.html).toContain("Open ClearSweep");
+    expect(m.subject).toBe("ScrubSite update");
+    expect(m.html).toContain("Open ScrubSite");
     expect(m.text).not.toMatch(/\n{3,}/);
   });
 });
