@@ -19,6 +19,8 @@ No database change. Nothing in the app changes for customers, cleaners or owners
   GitHub workflow ("Demo walkthrough video") records it on demand. It uses the demo database only and
   resets the demo data before and after. See [docs/demo/walkthrough.md](docs/demo/walkthrough.md).
 - The recording shows the ScrubSite name and colours on screen only; the app itself is unchanged.
+- If the demo's cleaner radar shows no open offers, the cleaner part starts at My Jobs instead of failing.
+  The recording is kept at the page size, so the app fills the whole phone frame.
 
 ## 0.9.0 — 2026-12-06
 

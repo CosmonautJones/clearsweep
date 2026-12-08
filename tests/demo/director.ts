@@ -112,7 +112,7 @@ export async function startSegment(browser: Browser, opts: { name: string; kicke
     timezoneId: "America/Detroit",
     locale: "en-US",
     serviceWorkers: "block",
-    recordVideo: { dir: path.join(OUT_DIR, "raw"), size: { width: PHONE.width * 2, height: PHONE.height * 2 } },
+    recordVideo: { dir: path.join(OUT_DIR, "raw"), size: PHONE },
   });
   context.setDefaultTimeout(25_000);
   context.setDefaultNavigationTimeout(45_000);

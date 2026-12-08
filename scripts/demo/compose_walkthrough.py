@@ -24,6 +24,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 W, H = 1920, 1080
 FPS = 30
 PHONE_W, PHONE_H = 430, 930
+# Playwright pads the recording when its size is larger than the page, so keep only
+# the page area (the CSS viewport, top-left) before scaling it into the phone.
+CROP = os.environ.get("DEMO_CROP", "390:844")
 PHONE_X, PHONE_Y = 300, 75
 BEZEL = 14
 NAVY = (11, 37, 64)
@@ -242,7 +245,7 @@ def segment_clip(meta: dict, raw: Path, stage: Path, frame: Path, ass: Path, out
     start = max(0.0, float(meta["start"]) - 0.3)
     dur = float(meta["end"]) - start
     filt = (
-        f"[1:v]trim=start={start:.3f}:duration={dur:.3f},setpts=PTS-STARTPTS,fps={FPS},scale={PHONE_W}:{PHONE_H}:flags=lanczos[ph];"
+        f"[1:v]trim=start={start:.3f}:duration={dur:.3f},setpts=PTS-STARTPTS,fps={FPS},crop={CROP}:0:0,scale={PHONE_W}:{PHONE_H}:flags=lanczos[ph];"
         f"[0:v][ph]overlay={PHONE_X}:{PHONE_Y}:shortest=1[a];[a][2:v]overlay=0:0[b];"
         f"[b]ass={ass.as_posix()},fade=t=in:st=0:d=0.45,fade=t=out:st={dur - 0.45:.3f}:d=0.45,format=yuv420p[v]"
     )
