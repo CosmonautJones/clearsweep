@@ -159,16 +159,18 @@ def phone_frame() -> Image.Image:
 
 
 def wrap(d: ImageDraw.ImageDraw, text: str, f: ImageFont.FreeTypeFont, width: int) -> list[str]:
-    lines, line = [], ""
-    for word in text.split():
-        trial = f"{line} {word}".strip()
-        if d.textlength(trial, font=f) <= width:
-            line = trial
-        else:
+    lines: list[str] = []
+    for para in text.split("\n"):  # an explicit line break always breaks
+        line = ""
+        for word in para.split():
+            trial = f"{line} {word}".strip()
+            if d.textlength(trial, font=f) <= width:
+                line = trial
+            else:
+                lines.append(line)
+                line = word
+        if line:
             lines.append(line)
-            line = word
-    if line:
-        lines.append(line)
     return lines
 
 
@@ -176,7 +178,7 @@ def title_card(logo_path: str | None, brand: str, headline: str, sub: str, small
     img = stage_background()
     d = ImageDraw.Draw(img)
     logo = load_logo(logo_path, 200)
-    img.alpha_composite(logo, ((W - logo.width) // 2, 230))
+    img.alpha_composite(logo, ((W - logo.width) // 2, 230 + (200 - logo.height) // 2))
     d.text((W // 2, 520), brand, font=font("Inter-Bold", 96), fill=NAVY, anchor="mm")
     y = 620
     for line in wrap(d, headline, font("Inter-SemiBold", 44), 1300):
@@ -274,7 +276,7 @@ def main() -> None:
 
     built_on = f"the working BrightClean app{f' (v{args.version})' if args.version else ''}"
     intro = work / "intro.png"
-    title_card(args.logo, args.brand, "Every room, verified clean. Local cleaning companies, one trusted app.", "Product walkthrough", "").save(intro)
+    title_card(args.logo, args.brand, "Every room, verified clean.\nLocal cleaning companies, one trusted app.", "Product walkthrough", "").save(intro)
     still_clip(intro, 4.0, work / "00-intro.mp4")
     parts.append(work / "00-intro.mp4")
     clock += 4.0
@@ -306,7 +308,7 @@ def main() -> None:
     title_card(
         args.logo,
         args.brand,
-        "Customers book. Verified cleaners deliver. Local companies grow, hub by hub.",
+        "Customers book. Verified cleaners deliver.\nLocal companies grow, hub by hub.",
         "ScrubSite for customers  ·  ScrubScene for cleaning companies",
         f"Recorded on {built_on} with the {args.brand} name and colours applied. Figures are simulated demo data and all fees are placeholders.",
     ).save(outro)

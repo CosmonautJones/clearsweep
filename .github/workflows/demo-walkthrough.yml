@@ -61,6 +61,7 @@ jobs:
           mkdir -p /tmp/media
           cp demo-output/*.webm demo-output/*.json /tmp/media/ 2>/dev/null || true
           cp demo-output/*.mp4 demo-output/*.srt /tmp/media/ 2>/dev/null || true
+          if [ -d test-results ]; then mkdir -p /tmp/media/failures && find test-results \( -name '*.png' -o -name '*.md' \) -exec cp {} /tmp/media/failures/ \; ; fi
           ls -la /tmp/media
           cd /tmp/media
           git init -q -b media/demo-walkthrough
