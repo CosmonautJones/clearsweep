@@ -3,7 +3,8 @@
 import { useId, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
-import { Camera, ClipboardCheck, Eye, EyeOff, Lock, Receipt, Sparkles } from "lucide-react";
+import { Camera, ClipboardCheck, Eye, EyeOff, Lock, Receipt } from "lucide-react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { APP_VERSION } from "@/lib/version";
 import { MIN_PASSWORD } from "@/lib/authLogic";
 import { ColorModeButton } from "@/components/ColorModeButton";
@@ -35,8 +36,8 @@ export function AuthFrame({
         <div className="pointer-events-none absolute -bottom-24 -left-10 h-44 w-44 rounded-full bg-black/10 md:h-80 md:w-80" />
         <div className="relative flex items-center gap-2">
           <Link href="/" className="flex min-h-10 items-center gap-2" aria-label={`ClearSweep home, version ${APP_VERSION}`}>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-brand">
-              <Sparkles className="h-5 w-5" />
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white">
+              <BrandMark size={24} className="h-6 w-auto" />
             </span>
             <span className="leading-tight">
               <span className="block text-lg font-black tracking-tight">ClearSweep</span>

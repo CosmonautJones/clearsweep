@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BRAND_NAME, SPLASH_MS, SPLASH_SEEN_KEY } from "@/lib/brand";
-import { ScrubberMark } from "./ScrubberMark";
 
 /** Bubble trail: where each bubble sits along the name (0 to 1), how high, and how big. Fixed, not random,
  *  so the server and the browser draw the same thing. */
@@ -107,7 +106,8 @@ export function Splash() {
         <span className="cs-splash-track">
           <span className="cs-splash-body">
             <span className="cs-splash-wiggle">
-              <ScrubberMark className="cs-splash-scrubber" />
+              {/* The scrubber from Travis's logo, drawn by splash.css from public/brand/scrubsite-mark.svg. */}
+              <span className="cs-splash-scrubber" />
             </span>
           </span>
         </span>

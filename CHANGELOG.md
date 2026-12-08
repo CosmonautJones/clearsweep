@@ -8,6 +8,20 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.2.0 — 2026-12-08
+
+No database change. Builds on 1.1.0.
+
+- **Logo and icons:** Travis's ScrubSite logo replaces the placeholder art. The smiling scrubber character is
+  now the app icon, the favicon, the phone home-screen icons (iPhone and Android) and the small mark in the
+  app header, sign-in screen and home page. The full logo and the wordmark are in `public/brand/` as
+  transparent PNG and SVG.
+- **Opening animation:** the scrubber that scrubs the name in is now his character, a little larger, with
+  bubbles and glow in its own blue and green.
+- **Brand colours:** sky blue `#3ec0fc`, bristle `#ceeefe`, leaf `#cbfbc7` and `#a6ec78`, forest outline
+  `#0a3a1c` and cream `#fdf4e5`, taken from the logo.
+- The app's name text, the install name and the red theme colour still say ClearSweep until the full rename.
+
 ## 1.1.0 — 2026-12-08
 
 No database change. Builds on 1.0.0 (branch `release/1.0.0`).

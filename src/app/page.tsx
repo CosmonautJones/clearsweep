@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Briefcase, Camera, ChevronRight, ClipboardCheck, Home, Loader2, MapPin, Receipt, Sparkles, Truck } from "lucide-react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import clsx from "clsx";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { ErrorNote, PageLoader } from "@/components/ui";
@@ -75,8 +76,8 @@ export default function Landing() {
         <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/10" />
         <div className="pointer-events-none absolute -bottom-20 -left-10 h-48 w-48 rounded-full bg-black/10" />
         <div className="relative flex items-center gap-2">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-brand">
-            <Sparkles className="h-5 w-5" />
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white">
+            <BrandMark size={28} className="h-7 w-auto" />
           </span>
           <div className="leading-tight">
             <p className="text-xl font-black tracking-tight">ClearSweep</p>

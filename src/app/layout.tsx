@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   description: "Transparent, photo-documented home cleaning. Book in minutes, watch it happen live.",
   manifest: "/manifest.webmanifest",
   appleWebApp: { capable: true, title: "ClearSweep", statusBarStyle: "default" },
-  icons: { icon: "/icons/icon.svg", apple: "/icons/icon-192.png" },
+  icons: { icon: "/icons/icon.svg", apple: "/icons/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {

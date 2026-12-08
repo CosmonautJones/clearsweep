@@ -7,15 +7,22 @@
  */
 export const BRAND_NAME = "ScrubSite";
 
-/** Light blue and green, the eco / nature feel asked for on the customer side. */
+/** Colours sampled from Travis's ScrubSite logo (Dec 8): blue head, light green band, pale-blue bristles,
+ *  dark green outline and lettering, cream background. */
 export const BRAND_COLORS = {
-  sky: "#7fd3ff",
-  skyDeep: "#2ea7e8",
-  leaf: "#5fd38d",
-  leafDeep: "#1f9e5a",
-  ink: "#000000",
-  paper: "#ffffff",
+  sky: "#3ec0fc",
+  bristle: "#ceeefe",
+  leaf: "#cbfbc7",
+  leafBright: "#a6ec78",
+  forest: "#0a3a1c",
+  cream: "#fdf4e5",
 } as const;
+
+/** The smiling scrubber character, cut out of the logo. SVG for the splash, a small PNG for headers. */
+export const BRAND_MARK_SVG = "/brand/scrubsite-mark.svg";
+export const BRAND_MARK_PNG = "/brand/scrubsite-mark-192.png";
+/** Width over height of the scrubber character (886 x 794 in the cut-out). */
+export const BRAND_MARK_RATIO = 886 / 794;
 
 /** Set for the rest of the browser tab once the splash has played, so it plays once per visit. */
 export const SPLASH_SEEN_KEY = "clearsweep.splashSeen";

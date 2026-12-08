@@ -59,6 +59,9 @@ No secrets go in this file. Name an environment variable, never its value.
   **demo** database only, applied 11:46 and 11:54 AM. Applying them to live comes before 1.0.0 is
   deployed there. 1.1.0 (opening animation, no database change) is on a draft pull request based on
   `release/1.0.0`.
+- **1.2.0, nothing changed on live:** Travis's ScrubSite logo art (icons, favicon, header mark and the
+  splash scrubber) was added to the same draft pull request (#22) as 1.2.0. No database change, nothing
+  deployed.
 
 ### 2026-12-05, late evening (Central time) — 0.9.0 live and on the demo
 
