@@ -15,6 +15,8 @@ export interface Theme {
 }
 
 export const THEMES: Theme[] = [
+  // ScrubSite Blue: the logo's blue, deepened so white button text stays readable (4.8:1).
+  { id: "scrubsite", label: "ScrubSite Blue", brand: "#0878b8", brandDark: "#065e91", brandSoft: "#e2f4fd" },
   { id: "dasher", label: "Dasher Red", brand: "#eb1700", brandDark: "#c41300", brandSoft: "#ffe8e3" },
   { id: "fresh", label: "Fresh Green", brand: "#0a8f6a", brandDark: "#07704f", brandSoft: "#dcf5ec" },
   { id: "ocean", label: "Ocean Blue", brand: "#1463ff", brandDark: "#0b4fd6", brandSoft: "#e3ecff" },
@@ -22,8 +24,8 @@ export const THEMES: Theme[] = [
   { id: "graphite", label: "Graphite", brand: "#18181b", brandDark: "#000000", brandSoft: "#ececee" },
 ];
 
-export const DEFAULT_THEME = "dasher";
-export const THEME_KEY = "clearsweep.theme";
+export const DEFAULT_THEME = "scrubsite";
+export const THEME_KEY = "scrubsite.theme";
 const KEY = THEME_KEY;
 
 /**

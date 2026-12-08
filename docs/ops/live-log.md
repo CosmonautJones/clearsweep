@@ -10,7 +10,7 @@ No secrets go in this file. Name an environment variable, never its value.
 
 | Thing | State |
 | --- | --- |
-| App version on production | 1.3.0 (1.0.0 with the ScrubSite rebrand; merge of the `release/1.0.0` pull request) |
+| App version on production | 1.4.0 (ScrubSite blue buttons; merge of PR #25) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
 | Migrations applied | All 25 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 and 25 on 2026-12-08; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
@@ -56,6 +56,17 @@ No secrets go in this file. Name an environment variable, never its value.
   byte-for-byte comparison with the repo will flag them.
 
 ## Log
+
+### 2026-12-08, night (Detroit time) — 1.4.0, ScrubSite blue buttons
+
+- No database change. Buttons, links, highlights and map pins use ScrubSite blue `#0878b8` (white text
+  4.8:1). Error and warning colours stay red and amber, and the emails keep their red to match the
+  Supabase sign-in emails, which were not touched.
+- The theme storage key changed to `scrubsite.theme`, so a phone that had a theme saved starts on blue.
+  The older themes are still in the picker.
+- Deployed the demo from the PR #25 branch first (`78f7f09`) to check the blue in a browser, then
+  merged PR #25 into `main` at the owner's request. Production deploy and the demo redeploy from
+  `main` follow.
 
 ### 2026-12-08, evening (Detroit time) — 1.0.0 and the ScrubSite rebrand go live
 
