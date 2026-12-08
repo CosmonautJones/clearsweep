@@ -71,7 +71,7 @@ No secrets go in this file. Name an environment variable, never its value.
 - Merged PR #22 (1.1.0–1.3.0: opening animation, Travis's logo art, the app renamed ScrubSite, theme
   colour `#3ec0fc`, link-preview image) into `release/1.0.0`, then `release/1.0.0` into `main`, at the
   owner's request. The production deploy and the demo deploy follow below.
-- The Supabase sign-in and invite email templates in `supabase/templates/` now say ScrubSite, but they
+- The Supabase sign-in and invite email templates in `supabase/email-templates/` now say ScrubSite, but they
   only change once pasted into the live project's Auth settings.
 
 ### 2026-12-08 (Detroit time)
