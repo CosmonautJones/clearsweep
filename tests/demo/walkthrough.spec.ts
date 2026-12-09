@@ -269,6 +269,17 @@ test("ScrubSite demo walkthrough", async ({ browser, baseURL }) => {
       2600,
     );
     await approve.click();
+    // From 1.x approving asks once more, with the exact balance on the button.
+    const confirm = p.getByRole("button", { name: /^Confirm & pay \$/ });
+    if (
+      await confirm
+        .waitFor({ timeout: 8_000 })
+        .then(() => true)
+        .catch(() => false)
+    ) {
+      await s.beat(900);
+      await confirm.click();
+    }
     await expect(p.getByText("Approved. Thanks!")).toBeVisible();
     await s.beat(600);
     await s.say(
