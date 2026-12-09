@@ -57,6 +57,16 @@ No secrets go in this file. Name an environment variable, never its value.
 
 ## Log
 
+### 2026-12-09, night (Detroit time) — 1.8.0 scale and photo cleanup (not live)
+
+- Draft PR for 1.8.0, stacked on 1.7.0, with migration 29 (`20261209000029_scale_and_photo_cleanup.sql`).
+  Nothing applied to live and nothing deployed.
+- Demo database: migration 29 not applied yet (the approval prompt timed out); `tests/scale-photo-cleanup.sql`
+  runs once it is.
+- Going live needs, in order: 1.7.0 live first, then apply migration 29 to live, confirm the
+  `clearsweep-photo-cleanup` cron job exists, then merge and let the production deploy finish. The job uses
+  the existing notify config and `NOTIFY_SECRET`; no new setting.
+
 ### 2026-12-09, night (Detroit time) — 1.7.0 owner two-step sign-in (not live)
 
 - Draft PR for 1.7.0, stacked on 1.6.0, with migration 28 (`20261209000028_owner_two_step.sql`). Nothing applied

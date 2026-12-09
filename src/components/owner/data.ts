@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { useRealtime } from "@/lib/realtime";
+import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
 import { errMsg } from "@/lib/format";
 import { milesBetween } from "@/lib/geo";
 import { isMissingColumn } from "@/lib/payments/mode";
@@ -10,6 +10,9 @@ import { cancelFeesFromOverview, detachedFromOverview, forfeitsFromOverview, unp
 import { ratingsFromOverview, type RatingsOverview } from "@/lib/thanks";
 import { num } from "@/lib/types";
 import type { Condition, Flooring, Hub, Job, JobStatus, Profile, RateCard, SubscriptionPlan } from "@/lib/types";
+
+/** How long the owner overview waits after the last job change before refetching. */
+export const OVERVIEW_DEBOUNCE_MS = 1500;
 
 // ---------- Rate card ----------
 export function normalizeRateCard(r: Record<string, unknown>): RateCard {
@@ -208,7 +211,9 @@ export function useOverview() {
   useEffect(() => {
     load();
   }, [load]);
-  useRealtime([{ table: "jobs" }, { table: "profiles" }], () => load(), [load]);
+  // A burst of job changes (a recurring run, Fast-Verify) becomes one refetch of the overview, not one each.
+  const loadSoon = useDebouncedCallback(() => void load(), OVERVIEW_DEBOUNCE_MS);
+  useRealtime([{ table: "jobs" }, { table: "profiles" }], loadSoon, [loadSoon]);
   return { data, error, reload: load, loading: !data && !error };
 }
 
@@ -233,7 +238,8 @@ export function useUnpaid(reported: UnpaidItem[] | null | undefined, alsoNamed: 
   useEffect(() => {
     void load();
   }, [load]);
-  useRealtime(needJobs ? [{ table: "jobs" }] : [], () => load(), [needJobs, load]);
+  const loadSoon = useDebouncedCallback(() => void load(), OVERVIEW_DEBOUNCE_MS);
+  useRealtime(needJobs ? [{ table: "jobs" }] : [], loadSoon, [needJobs, loadSoon]);
 
   const items = reported === undefined ? undefined : (reported ?? fromJobs);
   const ids = [...new Set([...(items ?? []).map((i) => i.customerId), ...alsoNamed].filter(Boolean) as string[])].sort().join(",");

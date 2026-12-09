@@ -42,6 +42,7 @@ flowchart TB
         API_GEO["/api/geocode"]
         API_NOTIF["/api/notify/dispatch"]
         API_INV["/api/invites/send"]
+        API_PHOTO["/api/photos/cleanup"]
     end
 
     subgraph Supabase["Supabase Platform (Postgres 17 + Auth + Storage + Realtime)"]
@@ -148,6 +149,7 @@ Used in Stripe mode for off-session `balance`, `deposit_visit`, `tip`, `cancel_f
 | `clearsweep-payments-flush` | `*/5 * * * *` | `private.flush_payments()` | Expires stale checkouts, sweeps paid unbooked checkouts, parks >23h unknown tasks, kicks `/api/payments/run` |
 | `clearsweep-cleanup` | `0 7 * * 0` | `private.cleanup_old_data()` | Weekly retention cleanup of expired checkouts (90d), read notifications (180d), and cron logs (30d) |
 | `clearsweep-overdue` | `*/10 * * * *` | `private.flag_overdue_jobs()` | 1.5.0 (migration 26). Alerts owners and the cleaner once when a booked clean is 30 min late to start, owners when an open clean has no cleaner 2h before its window, and the customer once that window starts. Windows from the last 12h only; nothing is cancelled or charged |
+| `clearsweep-photo-cleanup` | `30 7 * * 0` | `private.kick_photo_cleanup()` | 1.8.0 (migration 29). Calls `/api/photos/cleanup` via `pg_net`, which deletes photos of cleans finished more than `app_settings.photo_keep_days` (default 180) ago and uploads unused after 7 days, through the Storage API, then clears their references |
 
 ---
 

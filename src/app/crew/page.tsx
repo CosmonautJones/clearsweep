@@ -190,7 +190,13 @@ export default function CrewRadarPage() {
 
   // Live: new jobs appear (via notifications even under tight open-job RLS), taken jobs disappear.
   const loadSoon = useDebouncedCallback(load, 250);
-  useRealtime([{ table: "jobs" }, { table: "notifications", filter: uid ? `user_id=eq.${uid}` : undefined }], () => loadSoon(), [loadSoon, uid]);
+  // Only this cleaner's jobs: the database never sends a cleaner anyone else's job changes anyway, and the
+  // filter spares it a permission check per cleaner on every change. New offers arrive as notifications.
+  useRealtime(
+    uid ? [{ table: "jobs", filter: `crew_id=eq.${uid}` }, { table: "notifications", filter: `user_id=eq.${uid}` }] : [],
+    () => loadSoon(),
+    [loadSoon, uid],
+  );
 
   useEffect(() => {
     const t = setInterval(load, POLL_MS);
