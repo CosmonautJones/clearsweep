@@ -60,11 +60,14 @@ test("ScrubSite demo walkthrough", async ({ browser, baseURL }) => {
     await p
       .getByLabel("Service address")
       .pressSequentially(ADDRESS, { delay: 35 });
-    await soft("entry note", () =>
-      p
+    await soft("entry note", async () => {
+      // From 1.x the note sits behind an "Add entry instructions" button.
+      const open = p.getByRole("button", { name: /Add entry instructions/ });
+      if (await open.isVisible()) await open.click();
+      await p
         .getByLabel(/^Entry instructions/)
-        .pressSequentially(ENTRY_NOTE, { delay: 25 }),
-    );
+        .pressSequentially(ENTRY_NOTE, { delay: 25 });
+    });
     await s.say(
       "Address and entry notes. Only the cleaner who takes the job will ever see the entry note.",
       3000,
@@ -79,10 +82,14 @@ test("ScrubSite demo walkthrough", async ({ browser, baseURL }) => {
     await soft("show plan step", () => s.glide(420, 1400));
     await next.click();
     await expect(p.getByText("Step 3 of 4")).toBeVisible();
-    await p.getByRole("button", { name: "Kitchen", exact: true }).click();
+    // From 1.x the room list starts from the home's size; add a kitchen only if it isn't there.
+    if (
+      !(await p.getByRole("textbox", { name: "Room name" }).first().isVisible())
+    )
+      await p.getByRole("button", { name: "Kitchen", exact: true }).click();
     await p.getByRole("button", { name: /Use sample photos/ }).click();
     await expect(
-      p.getByRole("img", { name: "Overview of Kitchen" }),
+      p.getByRole("img", { name: /^Overview of / }).first(),
     ).toBeVisible();
     await s.say(
       "Customers add a photo of each room. Photos feed pricing, timing and which cleaner fits the job.",
