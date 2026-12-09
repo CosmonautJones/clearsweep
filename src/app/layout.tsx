@@ -11,8 +11,8 @@ import { COLOR_MODE_BOOT_SCRIPT } from "@/lib/colorMode";
 import { SPLASH_BOOT_SCRIPT } from "@/lib/brand";
 import { Splash } from "@/components/brand/Splash";
 
+// No `title` here: TitleSync renders the tab title for every page (see the note there).
 export const metadata: Metadata = {
-  title: "ScrubSite — See every room get clean",
   description: "Transparent, photo-documented home cleaning. Book in minutes, watch it happen live.",
   manifest: "/manifest.webmanifest",
   appleWebApp: { capable: true, title: "ScrubSite", statusBarStyle: "default" },

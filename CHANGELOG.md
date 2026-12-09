@@ -8,6 +8,33 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.9.1 — 2026-12-08
+
+**Database change:** `supabase/migrations/20261209000031_overview_totals.sql`. Deploy and migration can go in
+either order: the overview returns the same keys and the same figures before and after. Tests:
+`tests/overview-totals.sql` (database, rolls back) and `src/components/TitleSync.test.ts`. Builds on 1.9.0 and
+fixes two items the 1.9.0 check found not fully met. On the demo database (Dec 8 and 9, each run rolled back) the
+overview gave the same answer before and after the migration, and `tests/overview-totals.sql` found the totals
+matching a full recount after every step.
+
+- **Tab titles survive a full reload:** 1.9.0 set the tab title after the page loaded, but on a full page load
+  Next.js streamed the site-wide title in afterwards and overwrote it, so a reloaded page showed
+  "ScrubSite — See every room get clean". Each page's title ("Jobs · ScrubSite") is now part of the page itself,
+  in the HTML the server sends, and the site-wide title is gone. Share previews keep their title.
+- **Owner overview no longer re-adds every past clean:** the overview's all-time figures (revenue, payouts,
+  travel fees, deposits held, money collected, jobs by status, average distance) now come from running totals
+  that the database keeps up to date on every change to a clean or a payment, instead of adding up all history
+  on each load. The map's demand points show open cleans and cleans completed in the last year. The figures are
+  the same as before; `private.overview_totals_drift()` recounts everything and returns `{}` when the totals agree.
+  The second check found two rare timing gaps (a payment saved while its clean was being deleted, or while the
+  clean's payments mode was switching, could leave the money-collected total off). The triggers that keep the
+  totals now take one shared lock, so those writes wait for each other. The test covers new, changed, moved and
+  deleted cleans and payments and a payments mode switch; it does not cover truncating tables or two sessions
+  writing at once.
+- **Indexes for the overview's remaining recent-only counts:** payments by kind and date, reviews by date, open
+  payment tasks, recently completed cleans and active subscribers.
+- `owner_overview_v07()` is no longer used by the overview and is left in place for now.
+
 ## 1.9.0 — 2026-12-08
 
 **Database change:** `supabase/migrations/20261209000030_hardening.sql`. Unlike earlier releases, **deploy
