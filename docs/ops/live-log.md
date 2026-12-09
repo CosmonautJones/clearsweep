@@ -6,16 +6,16 @@ applied to live, a setting changes or a production deploy is made by hand.
 
 No secrets go in this file. Name an environment variable, never its value.
 
-## How live is set up (as of 2026-12-08, 6:00 PM Detroit time)
+## How live is set up (as of 2026-12-09, 8:20 PM Detroit time)
 
 | Thing | State |
 | --- | --- |
-| App version on production | 1.4.0 (ScrubSite blue buttons; merge of PR #25) |
+| App version on production | 1.9.0 (audit fixes; PRs #26 to #30 merged 2026-12-09) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
-| Migrations applied | All 25 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 and 25 on 2026-12-08; see below |
+| Migrations applied | 1–29 in `supabase/migrations/` (30 goes on right after the 1.9.0 deploy). 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 and 25 on 2026-12-08, 26–29 on 2026-12-09; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
 | Text messages | Off. No Twilio account yet; `NEXT_PUBLIC_SMS_ENABLED` not set |
-| Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-cleanup` `0 7 * * 0`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
+| Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-cleanup` `0 7 * * 0`, `clearsweep-overdue` `*/10 * * * *`, `clearsweep-photo-cleanup` `30 7 * * 0`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
 | Extensions | `pg_cron` 1.6.4, `pg_net` 0.20.4 |
 | Notification hand-off | `private.notify_config` set to `https://clearsweep-live.vercel.app/api/notify/dispatch` with a 64-character secret that matches `NOTIFY_SECRET` |
 | Push alerts | On: `NEXT_PUBLIC_VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set for Production; the owner's phone is subscribed and received a test alert |
@@ -56,6 +56,21 @@ No secrets go in this file. Name an environment variable, never its value.
   byte-for-byte comparison with the repo will flag them.
 
 ## Log
+
+### 2026-12-09, 8:10–8:20 PM (Detroit time) — 1.5.0 to 1.8.0 live, on Travis's "get it live"
+
+- Applied to live, in order, each copied exactly from its repo file and recorded by the migration tool:
+  `missed_clean_alerts` (26, 8:10 PM), `booking_clarity` (27, 8:11 PM), `owner_two_step` (28, 8:12 PM),
+  `scale_and_photo_cleanup` (29, 8:14 PM). Before each, the function it replaces was compared with the live
+  copy: `compute_quote_base` matched migration 24 exactly, `owner_overview_base` matched except the demand
+  filter (and Windows line endings), and `is_owner` was the plain owner check.
+- Checked after: `clearsweep-overdue` runs `*/10 * * * *`; `clearsweep-photo-cleanup` runs `30 7 * * 0`;
+  `notifications_once_idx` covers `review_reminder`, `visit_reminder`, `late_start`, `no_cleaner`;
+  `app_settings.photo_keep_days` = 180; `photo_cleanup_batch` finds 0 photos due (24 photos stored, all in use
+  or recent). No owner has a verified two-step factor yet, so owner access is unchanged until one is added.
+- Merged PRs #26 (1.5.0), #27 (1.6.0), #28 (1.7.0) and #29 (1.8.0) into `main`, each right after its migration.
+- Then 1.9.0 (PR #30): merge, let the production deploy finish, then apply migration 30 (see the entry above
+  it once done).
 
 ### 2026-12-09, night (Detroit time) — 1.9.0 hardening and polish (not live)
 
