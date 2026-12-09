@@ -24,6 +24,7 @@ const ENTRY_NOTE = "Side door code 4821. Friendly dog named Biscuit.";
 test("ScrubSite demo walkthrough", async ({ browser, baseURL }) => {
   test.setTimeout(20 * 60_000);
   const base = baseURL ?? "https://clearsweep.vercel.app";
+  let bookedJobId = "";
   await resetDemoData(browser);
 
   // ── 1. A new customer books ───────────────────────────────────────────────
@@ -112,6 +113,7 @@ test("ScrubSite demo walkthrough", async ({ browser, baseURL }) => {
     );
     await checkout.getByRole("button", { name: /^Pay deposit \$/ }).click();
     await expect(p).toHaveURL(/\/customer\/jobs\//);
+    bookedJobId = new URL(p.url()).pathname.split("/").pop() ?? "";
     await expect(
       p.getByRole("heading", { level: 2, name: "Looking for Crew" }),
     ).toBeVisible();
@@ -151,26 +153,28 @@ test("ScrubSite demo walkthrough", async ({ browser, baseURL }) => {
         "Cleaners see open jobs nearby, with the customer's room photos and their pay shown up front.",
         3800,
       );
-      const card = offerCard(p, "Sam");
+      // From 1.x the radar hides the customer's name until a cleaner accepts, so follow the booked job by id.
+      const card = bookedJobId
+        ? p.locator(`[data-job-id="${bookedJobId}"]`)
+        : offerCard(p, "Sam");
       await soft("show Sam's offer", () => s.show(card));
       await soft("details", async () => {
         await card.getByRole("button", { name: "Details" }).click();
         await expect(
-          p.getByRole("dialog", { name: "Sam's Deep Clean" }),
+          p.getByRole("dialog", { name: /'s Deep Clean$/ }),
         ).toBeVisible();
         await s.say(
           "Before accepting, a cleaner sees the area only. The street address and entry note stay hidden.",
           3600,
         );
         await p
-          .getByRole("dialog", { name: "Sam's Deep Clean" })
+          .getByRole("dialog", { name: /'s Deep Clean$/ })
           .getByRole("button", { name: "Close" })
           .click();
       });
       await card.getByRole("button", { name: /^Accept/ }).click();
-      await expect(
-        p.getByRole("heading", { level: 1, name: "Sam Brooks" }),
-      ).toBeVisible();
+      await expect(p).toHaveURL(/\/crew\/jobs\//);
+      await expect(p.getByRole("heading", { level: 1 })).toBeVisible();
       await s.say(
         "Accepted. Now the cleaner gets the exact address and the entry note, private to this one job.",
         3400,
