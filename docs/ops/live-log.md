@@ -57,6 +57,18 @@ No secrets go in this file. Name an environment variable, never its value.
 
 ## Log
 
+### 2026-12-09, night (Detroit time) — 1.7.0 owner two-step sign-in (not live)
+
+- Draft PR for 1.7.0, stacked on 1.6.0, with migration 28 (`20261209000028_owner_two_step.sql`). Nothing applied
+  to live and nothing deployed.
+- Demo database: migration 28 applied (`is_owner()` now also needs the code once the owner has a verified
+  authenticator). `tests/owner-two-step.sql` passed on the demo and was rolled back. The demo owner has no
+  authenticator, so the demo behaves as before.
+- Going live needs, in order: 1.6.0 live first, then apply migration 28 to live, then merge and let the
+  production deploy finish. Check that Authentication > Multi-Factor in Supabase shows the authenticator app
+  (TOTP) enabled; it is on by default and free.
+- If the owner loses the phone: Supabase > Authentication > Users > the owner > remove the MFA factor. Log it here.
+
 ### 2026-12-08, night (Detroit time) — 1.6.0 booking clarity (not live)
 
 - Draft PR for 1.6.0, stacked on 1.5.0, with migration 27 (`20261209000027_booking_clarity.sql`). Nothing applied

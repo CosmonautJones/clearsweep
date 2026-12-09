@@ -83,6 +83,9 @@ flowchart TB
 ### Database-First Business Logic Pattern
 Authoritative state transitions, pricing math, financial accounting, and authorization rules live inside **PostgreSQL `SECURITY DEFINER` RPCs**:
 - **Browser → Supabase:** Reads go through Row-Level Security (`jobs`, `job_rooms`, `job_photos`, `messages`, `payments`, `notifications`, `hubs`, `rate_card`, `subscription_plans`, `job_reviews`, `job_access`, `crew_vetting`, `job_owner_notes`, `crew_payouts`, `audit_logs`); mutations go through RPCs.
+- **Owner checks:** every owner-only policy and RPC goes through `public.is_owner()`. Since 1.7.0 it also
+  requires a session that passed the authenticator code (`aal2` in the JWT) once the owner has a verified
+  factor in `auth.mfa_factors`; on live, `OwnerTwoStepGate` in `AppShell` asks for the code before owner screens.
 - **Next.js API Routes:** Strictly handle external side effects requiring server secrets — Stripe checkouts/off-session charges/refunds/webhooks, Twilio inbound/outbound SMS, Geoapify geocoding + HMAC tokens, Resend/SMTP invites & notifications, and Web Push VAPID delivery.
 
 ---

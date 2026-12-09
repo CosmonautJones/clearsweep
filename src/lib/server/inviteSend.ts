@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { RateLimiter } from "@/lib/geocode/rateLimit";
 import { isUuid } from "@/lib/authLogic";
 import { IS_LIVE } from "@/lib/mode";
-import { bearerToken, userIdFor } from "./auth";
+import { bearerToken, fullUserIdFor } from "./auth";
 import { mailConfig, sendMail, type MailMessage, type MailResult } from "./email";
 import { serverEnv } from "./env";
 import { json, readJsonObject } from "./http";
@@ -73,7 +73,8 @@ export function defaultDeps(): InviteSendDeps {
   return {
     live: IS_LIVE,
     env: process.env,
-    verify: userIdFor,
+    // Owner-only: a session that still owes the two-step code is treated as signed out.
+    verify: fullUserIdFor,
     db: supabaseDb,
     send: (message, env) => sendMail(message, env),
     limiter: sharedLimiter,

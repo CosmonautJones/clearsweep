@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { OwnerTwoStepSettings } from "@/components/auth/OwnerTwoStep";
 import { usePathname, useRouter } from "next/navigation";
 import { CheckCircle2, CreditCard, HelpCircle, Home, KeyRound, LogOut, MapPin, Receipt, UserRound } from "lucide-react";
 import { AddressInput } from "@/components/AddressInput";
@@ -473,6 +474,8 @@ export function AccountMenu() {
           )}
 
           <NotificationSettings />
+
+          {profile?.role === "owner" && <OwnerTwoStepSettings />}
 
           <ThemePicker roomy hint="Saved on this device." />
 

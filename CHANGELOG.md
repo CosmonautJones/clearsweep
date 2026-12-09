@@ -8,6 +8,24 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.7.0 — 2026-12-09
+
+**Database change:** `supabase/migrations/20261209000028_owner_two_step.sql`. Apply it before deploying
+this release. Tests: `tests/owner-two-step.sql`. Builds on 1.6.0.
+
+- **Two-step sign-in for the owner:** on the live site the owner can turn on a 6-digit code from an
+  authenticator app (Google Authenticator, 1Password, Authy and the like) under the account menu, Two-step
+  sign-in. Once it's on, every owner sign-in asks for the code before any owner screen opens, and the
+  database (and the server route that emails crew invites) refuses owner access to a session that hasn't
+  passed the code, so a stolen password alone can't
+  reach the business. It can be turned off again from the same place. Owners who don't turn it on sign in as
+  before. Lost phone: remove the factor in Supabase (Authentication > Users > the owner > MFA factors) and the
+  password works alone again. The demo never asks for a code.
+- **Terms at sign-up:** the sign-up form now says "By creating an account you agree to the Terms and Privacy
+  Policy", with both linked.
+- **Account emails say ScrubSite:** the subjects and sender name in `supabase/email-templates/README.md` now
+  match the ScrubSite templates. They change on the live site only once pasted into Supabase Auth settings.
+
 ## 1.6.0 — 2026-12-09
 
 **Database change:** `supabase/migrations/20261209000027_booking_clarity.sql`. Apply it before deploying

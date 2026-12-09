@@ -79,3 +79,25 @@ describe("serverEnv", () => {
     expect(serverEnv("K", {})).toBeNull();
   });
 });
+
+describe("fullUserIdFor (owner-only routes)", () => {
+  const withClaims = (claims: Record<string, unknown>) =>
+    `h.${Buffer.from(JSON.stringify({ sub: "u1", exp: T0 / 1000 + 3600, ...claims })).toString("base64url")}.sig`;
+  const factors = (status: string) => ({ data: { user: { id: "u1", factors: [{ id: "f1", status }] } }, error: null });
+
+  it("lets a session in when the account has no verified authenticator", async () => {
+    const { fullUserIdFor } = await load();
+    getUser.mockResolvedValue(factors("unverified"));
+    expect(await fullUserIdFor(withClaims({ aal: "aal1" }))).toBe("u1");
+  });
+
+  it("treats a password-only session as signed out once two-step is on, and lets the coded session in", async () => {
+    const { fullUserIdFor, userIdFor } = await load();
+    getUser.mockResolvedValue(factors("verified"));
+    const passwordOnly = withClaims({ aal: "aal1" });
+    expect(await fullUserIdFor(passwordOnly)).toBeNull();
+    expect(await userIdFor(passwordOnly)).toBe("u1"); // other routes are unchanged
+    expect(await fullUserIdFor(withClaims({}))).toBeNull();
+    expect(await fullUserIdFor(withClaims({ aal: "aal2" }))).toBe("u1");
+  });
+});

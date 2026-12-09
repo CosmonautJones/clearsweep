@@ -15,6 +15,7 @@ import { AccountMenu } from "@/components/AccountMenu";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { IS_LIVE } from "@/lib/mode";
 import { guardDecision } from "@/lib/authLogic";
+import { OwnerTwoStepGate } from "@/components/auth/OwnerTwoStep";
 import { ROLE_ICON, ROLE_SHORT as SHORT, ROLES, useRoleSwitch } from "@/components/demo/useRoleSwitch";
 import { MorePeople, useDemoCast } from "@/components/demo/MorePeople";
 import type { Role } from "@/lib/types";
@@ -215,7 +216,7 @@ export function AppShell({
             <span>You&apos;re offline. Reconnect to sync changes or upload photos.</span>
           </div>
         )}
-        {ready ? children : <PageLoader />}
+        {!ready ? <PageLoader /> : role === "owner" && IS_LIVE ? <OwnerTwoStepGate>{children}</OwnerTwoStepGate> : children}
       </main>
 
       <nav
