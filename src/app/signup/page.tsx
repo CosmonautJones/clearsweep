@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Info, MailCheck } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
@@ -222,6 +223,10 @@ function SignupForm() {
           <Button type="submit" size="lg" full loading={busy}>
             {invite ? "Create crew account" : "Create account"}
           </Button>
+          <p className="text-center text-xs leading-relaxed text-ink-3">
+            By creating an account you agree to the <Link href="/terms" target="_blank" className="font-bold text-brand underline">Terms</Link> and{" "}
+            <Link href="/privacy" target="_blank" className="font-bold text-brand underline">Privacy Policy</Link>.
+          </p>
         </form>
       </Card>
       <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-sm text-ink-2">
