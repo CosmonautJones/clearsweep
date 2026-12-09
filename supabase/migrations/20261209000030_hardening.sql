@@ -96,4 +96,11 @@ select cron.schedule('clearsweep-rate-hits-cleanup', '15 4 * * *',
 create index if not exists audit_logs_actor_idx on public.audit_logs (actor_id);
 create index if not exists crew_payouts_created_by_idx on public.crew_payouts (created_by);
 -- notifications_claimable_idx and notifications_undelivered_idx are the same index; keep one.
-drop index if exists public.notifications_undelivered_idx;
+-- Only drop when both exist: the live database never got notifications_claimable_idx, and there
+-- notifications_undelivered_idx is the only index the notification queue uses.
+do $$ begin
+  if to_regclass('public.notifications_claimable_idx') is not null
+     and to_regclass('public.notifications_undelivered_idx') is not null then
+    drop index public.notifications_undelivered_idx;
+  end if;
+end $$;

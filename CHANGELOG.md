@@ -8,7 +8,7 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
-## 1.9.0 — 2026-12-09
+## 1.9.0 — 2026-12-08
 
 **Database change:** `supabase/migrations/20261209000030_hardening.sql`. Unlike earlier releases, **deploy
 this release first, then apply the migration**: the new invite page reads both the old and the new answer
@@ -32,13 +32,15 @@ from the database, but the 1.8.0 invite page can't read the new one. Tests: `tes
   "Maintenance" everywhere, matching the booking screen; the owner's money tiles say "Revenue, all time" and
   "Business take, all time"; on a phone, saving prices offers a button straight to the updated quote;
   initials ignore the business name after "·".
-- **Database tidy-up:** two missing indexes added (audit log by person, payouts by creator) and one unused
-  index removed.
+- **Database tidy-up:** two missing indexes added (audit log by person, payouts by creator) and one duplicate
+  index removed. The removal only runs where both copies exist: the live database never had
+  `notifications_claimable_idx`, so there `notifications_undelivered_idx` is the one the notification queue uses
+  and it stays. (Corrected after merge, before it was applied anywhere.)
 - **Kept on purpose, now written down:** the Content-Security-Policy keeps `'unsafe-inline'` for scripts
   (reason in `next.config.ts`), and `pg_net` stays in the `public` schema because Supabase can't move it
   without breaking the scheduled calls.
 
-## 1.8.0 — 2026-12-09
+## 1.8.0 — 2026-12-08
 
 **Database change:** `supabase/migrations/20261209000029_scale_and_photo_cleanup.sql`. Apply it before
 deploying this release. Tests: `tests/scale-photo-cleanup.sql`. Builds on 1.7.0.
@@ -54,7 +56,7 @@ deploying this release. Tests: `tests/scale-photo-cleanup.sql`. Builds on 1.7.0.
   list listens only to the rooms of their cleans still under way, instead of every room change in the
   business. What people see is unchanged.
 
-## 1.7.0 — 2026-12-09
+## 1.7.0 — 2026-12-08
 
 **Database change:** `supabase/migrations/20261209000028_owner_two_step.sql`. Apply it before deploying
 this release. Tests: `tests/owner-two-step.sql`. Builds on 1.6.0.
@@ -72,7 +74,7 @@ this release. Tests: `tests/owner-two-step.sql`. Builds on 1.6.0.
 - **Account emails say ScrubSite:** the subjects and sender name in `supabase/email-templates/README.md` now
   match the ScrubSite templates. They change on the live site only once pasted into Supabase Auth settings.
 
-## 1.6.0 — 2026-12-09
+## 1.6.0 — 2026-12-08
 
 **Database change:** `supabase/migrations/20261209000027_booking_clarity.sql`. Apply it before deploying
 this release. Tests: `tests/booking-clarity.sql`. Builds on 1.5.0.
