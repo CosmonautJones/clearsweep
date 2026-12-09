@@ -41,6 +41,7 @@ import { dayFromKey } from "@/lib/monthGrid";
 import { TimeEstimateStep } from "./TimeEstimateStep";
 import { draftPrefix, readDraft, saveDraft, type BookingDraft } from "./draft";
 import { useQuote, type QuoteInput } from "./useQuote";
+import { starterRooms } from "../rooms";
 
 type StepId = "home" | "plan" | "rooms" | "time";
 
@@ -127,6 +128,7 @@ export function BookWizard() {
   const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? profile?.default_layout_notes ?? "");
   const [entryNotes, setEntryNotes] = useState(saved?.entry ?? profile?.default_entry_notes ?? "");
   const [prefilled, setPrefilled] = useState(false);
+  const [seeded, setSeeded] = useState(false);
   const days = useMemo(() => nextDays(14), []);
   // Default to the first window a full day out, so the first estimate isn't a rush price.
   const [initial] = useState(() => {
@@ -379,7 +381,8 @@ export function BookWizard() {
   const ok: Record<StepId, boolean> = {
     home: !!coords && !outOfArea && !tokenMissing,
     plan: !outOfArea,
-    rooms: rooms.length > 0 && missingPhotos === 0 && !unnamed && !outOfArea,
+    // Photos help the cleaner but are optional: a missing one never blocks booking.
+    rooms: rooms.length > 0 && !unnamed && !outOfArea,
     time: timeOk && !!quote && !quoteLoading && !quoteError && !outOfArea,
   };
   // With real cards an amount under Stripe's minimum is waived, so it is never promised as due.
@@ -397,10 +400,10 @@ export function BookWizard() {
         ? outOfArea
       : step === "rooms" && rooms.length === 0
         ? "Add at least one room"
-        : step === "rooms" && missingPhotos > 0
-          ? `Add an overview photo for every room (${missingPhotos} missing)`
-          : step === "rooms" && unnamed
+        : step === "rooms" && unnamed
             ? "Give every room a name"
+            : step === "rooms" && missingPhotos > 0
+              ? `${missingPhotos} room${missingPhotos === 1 ? "" : "s"} without a photo (optional)`
             : step === "time" && !timeOk
               ? "Pick a day and arrival window"
               : quoteError
@@ -411,6 +414,14 @@ export function BookWizard() {
 
   const go = (i: number) => {
     setError(null);
+    // First visit to the rooms step: start from the bed and bath counts given on step 1.
+    if (steps[i] === "rooms" && rooms.length === 0 && !prefilled) {
+      const seeded: RoomForm[] = [];
+      for (const r of starterRooms(home.bedrooms, home.bathrooms, MAX_ROOMS))
+        seeded.push(newRoom(r.name, r.type, seeded.map((o) => o.room_name)));
+      setRooms((prev) => (prev.length ? prev : seeded));
+      setSeeded(true);
+    }
     setStepIdx(i);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -716,6 +727,7 @@ export function BookWizard() {
           layoutNotes={layoutNotes}
           onLayoutNotes={setLayoutNotes}
           prefilledFromBaseline={prefilled}
+          seededFrom={seeded && !prefilled ? { bedrooms: home.bedrooms, bathrooms: home.bathrooms } : null}
         />
       )}
       {step === "time" && (
@@ -731,6 +743,8 @@ export function BookWizard() {
             error={quoteError}
             bookingType={bookingType}
             roomCount={rooms.length}
+            // Plan and credit cleans are priced from the baseline home, so only show the size typed here when it is used.
+            home={bookingType === "baseline_deep" || bookingType === "one_time" ? { sqft: home.sqft, bedrooms: home.bedrooms, bathrooms: home.bathrooms } : undefined}
           />
           <div className="mt-3">
             <ErrorNote>{error}</ErrorNote>

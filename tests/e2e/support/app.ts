@@ -89,7 +89,7 @@ export interface Booking {
 }
 
 /**
- * Sam's first booking, start to finish: address, entry note, Kitchen with a sample photo, a day
+ * Sam's first booking, start to finish: address, entry note, the starter rooms with sample photos, a day
  * `daysAhead` from today and an arrival window, then the simulated deposit. Ends on the tracker.
  */
 export async function bookBaseline(
@@ -101,13 +101,17 @@ export async function bookBaseline(
   await page.getByRole("link", { name: /Book my Baseline Deep Clean/ }).click();
   await expect(page.getByText("Step 1 of 4")).toBeVisible();
   await page.getByLabel("Service address").fill(address);
-  if (entryNote) await page.getByLabel(/^Entry instructions/).fill(entryNote);
+  if (entryNote) {
+    await page.getByRole("button", { name: /Add entry instructions/ }).click();
+    await page.getByLabel(/^Entry instructions/).fill(entryNote);
+  }
   const next = page.getByRole("button", { name: "Continue", exact: true });
   await next.click();
   await expect(page.getByText("Step 2 of 4")).toBeVisible();
   await next.click();
   await expect(page.getByText("Step 3 of 4")).toBeVisible();
-  await page.getByRole("button", { name: "Kitchen", exact: true }).click();
+  // The rooms step starts from the bed and bath counts, Kitchen first.
+  await expect(page.getByText(/We started this list from your/)).toBeVisible();
   await page.getByRole("button", { name: /Use sample photos/ }).click();
   await expect(page.getByRole("img", { name: "Overview of Kitchen" })).toBeVisible();
   await next.click();

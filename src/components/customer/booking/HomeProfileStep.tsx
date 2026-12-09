@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import clsx from "clsx";
-import { Check, ChevronDown, Gem, Lock, Repeat, ShieldCheck, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Gem, Lock, Plus, Repeat, ShieldCheck, Sparkles } from "lucide-react";
 import { AddressInput } from "@/components/AddressInput";
 import { Card } from "@/components/ui";
 import { CONDITION_LABEL, FLOORING_LABEL } from "@/lib/format";
@@ -75,6 +75,8 @@ export function HomeProfileStep({
   /** Real payments: the address only counts once it carries the server's signature. */
   needsToken?: boolean;
 }) {
+  // Entry notes are optional: keep the first screen short unless some are already on file.
+  const [showEntry, setShowEntry] = useState(() => entryNotes.trim().length > 0);
   const tiers = tiersFor(bookingType);
   const toggleFloor = (f: Flooring) =>
     onHome({ flooring: home.flooring.includes(f) ? home.flooring.filter((x) => x !== f) : [...home.flooring, f] });
@@ -149,6 +151,16 @@ export function HomeProfileStep({
         )}
       </div>
 
+      {!showEntry ? (
+        <button
+          type="button"
+          onClick={() => setShowEntry(true)}
+          className="flex min-h-11 w-full items-center gap-2 rounded-2xl border border-dashed border-line px-3.5 text-left text-sm font-semibold text-ink-2 hover:border-brand hover:text-brand"
+        >
+          <Plus className="h-4 w-4 shrink-0" aria-hidden /> Add entry instructions (door code, lockbox, pets)
+          <span className="ml-auto text-xs font-normal text-ink-3">Optional</span>
+        </button>
+      ) : (
       <div>
         <FieldLabel hint={`${entryNotes.length}/${ENTRY_NOTES_MAX}`}>Entry instructions (door code, lockbox, pets)</FieldLabel>
         <textarea
@@ -166,6 +178,7 @@ export function HomeProfileStep({
           <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> Only you and your assigned cleaner can see this
         </p>
       </div>
+      )}
 
       <div>
         <FieldLabel hint="Drives labor time & price">Home size</FieldLabel>
