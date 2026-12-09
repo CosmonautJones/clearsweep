@@ -87,6 +87,19 @@ Authoritative state transitions, pricing math, financial accounting, and authori
 - **Owner checks:** every owner-only policy and RPC goes through `public.is_owner()`. Since 1.7.0 it also
   requires a session that passed the authenticator code (`aal2` in the JWT) once the owner has a verified
   factor in `auth.mfa_factors`; on live, `OwnerTwoStepGate` in `AppShell` asks for the code before owner screens.
+- **Page guard (1.9.0):** `src/middleware.ts` runs before `/customer`, `/crew` and `/owner` pages. It reads cookies only
+  (`pageGuard.ts`: is there a Supabase session cookie, and the `ss_role` cookie that `AuthProvider` writes after
+  loading the profile) and redirects a signed-out visitor to sign-in, or a signed-in person to their own area,
+  before any of the page is sent. It makes no network calls and never refreshes tokens. It is about what people
+  see, not about data: when it can't tell, the page loads and the in-app guard in `AppShell` decides, and the
+  database (RLS) is what protects the data either way.
+- **Crew invite page (1.9.0):** `crew_invite_info(token)` shows a signed-out visitor only the invitee's first name
+  and a masked address (`j•••@example.com`). The full address comes back only to a session signed in with that same
+  address. `accept_crew_invite` still enforces the match.
+- **Shared rate limits (1.9.0):** the daily geocode caps (per user and for the whole business) are counted in
+  `private.rate_hits` through `public.take_rate_hit()` (service role only), so they hold across every server
+  instance. Short per-minute limits stay in memory; if the database can't be reached, the routes fall back to memory.
+- **Content-Security-Policy:** `script-src` keeps `'unsafe-inline'` on purpose; the reason is in `next.config.ts`.
 - **Next.js API Routes:** Strictly handle external side effects requiring server secrets — Stripe checkouts/off-session charges/refunds/webhooks, Twilio inbound/outbound SMS, Geoapify geocoding + HMAC tokens, Resend/SMTP invites & notifications, and Web Push VAPID delivery.
 
 ---
@@ -149,6 +162,7 @@ Used in Stripe mode for off-session `balance`, `deposit_visit`, `tip`, `cancel_f
 | `clearsweep-payments-flush` | `*/5 * * * *` | `private.flush_payments()` | Expires stale checkouts, sweeps paid unbooked checkouts, parks >23h unknown tasks, kicks `/api/payments/run` |
 | `clearsweep-cleanup` | `0 7 * * 0` | `private.cleanup_old_data()` | Weekly retention cleanup of expired checkouts (90d), read notifications (180d), and cron logs (30d) |
 | `clearsweep-overdue` | `*/10 * * * *` | `private.flag_overdue_jobs()` | 1.5.0 (migration 26). Alerts owners and the cleaner once when a booked clean is 30 min late to start, owners when an open clean has no cleaner 2h before its window, and the customer once that window starts. Windows from the last 12h only; nothing is cancelled or charged |
+| `clearsweep-rate-hits-cleanup` | `15 4 * * *` | inline `delete` | 1.9.0 (migration 30). Deletes expired rows of `private.rate_hits` |
 | `clearsweep-photo-cleanup` | `30 7 * * 0` | `private.kick_photo_cleanup()` | 1.8.0 (migration 29). Calls `/api/photos/cleanup` via `pg_net`, which deletes photos of cleans finished more than `app_settings.photo_keep_days` (default 180) ago and uploads unused after 7 days, through the Storage API, then clears their references |
 
 ---

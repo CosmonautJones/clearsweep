@@ -2,6 +2,11 @@ import type { NextConfig } from "next";
 
 const isLive = process.env.NEXT_PUBLIC_APP_MODE === "live";
 
+// 'unsafe-inline' in script-src is a deliberate choice (reviewed in 1.9.0): Next.js streams its page
+// data in inline <script> tags and the app's theme boot script runs inline before paint. A nonce-based
+// policy would remove it, but every page would then have to render per request (no static pages, no CDN
+// cache), which costs speed for a client-rendered app whose data is guarded by the database (RLS), not by
+// the page. frame-ancestors, object-src, base-uri and form-action stay locked down.
 const csp = [
   "default-src 'self'",
   "base-uri 'self'",

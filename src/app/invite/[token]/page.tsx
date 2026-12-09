@@ -12,14 +12,12 @@ import { supabase } from "@/lib/supabase";
 import { homeFor, invitePath, inviteView, rpcErrorMessage } from "@/lib/authLogic";
 import { errMsg } from "@/lib/format";
 
-const firstName = (full: string | null) => (full ?? "").trim().split(/\s+/)[0] || null;
-
 export default function InvitePage() {
   const { token: raw } = useParams<{ token: string }>();
   const token = (Array.isArray(raw) ? raw[0] : raw)?.toLowerCase() ?? "";
   const router = useRouter();
   const { session, profile, loading, signOut, refreshProfile } = useAuth();
-  const { lookup, retry } = useInviteInfo(token);
+  const { lookup, retry } = useInviteInfo(token, session?.user.email ?? null);
 
   const [joining, setJoining] = useState(false);
   const [joined, setJoined] = useState(false);
@@ -31,7 +29,7 @@ export default function InvitePage() {
 
   const info = lookup.state === "done" ? lookup.info : null;
   const view = info
-    ? inviteView({ valid: info.valid, inviteEmail: info.email, sessionEmail: session?.user.email, role: profile?.role })
+    ? inviteView({ valid: info.valid, emailMatches: info.email_matches, sessionEmail: session?.user.email, role: profile?.role })
     : null;
 
   // Keep the invite across sign-up → email confirmation → login; drop it once it can't be used here.
@@ -56,8 +54,9 @@ export default function InvitePage() {
     );
   }
 
-  const email = info?.email ?? "";
-  const name = firstName(info?.full_name ?? null);
+  // 1.9.0: the lookup shows a hint of the invited address (p•••@example.com), never the whole one.
+  const sentTo = info?.email ?? info?.email_hint ?? "";
+  const name = info?.first_name ?? null;
   const me = session?.user.email ?? "";
 
   const join = async () => {
@@ -128,7 +127,7 @@ export default function InvitePage() {
             {view === "wrong_email" ? (
               <>
                 <p>
-                  This invite was sent to <strong className="[overflow-wrap:anywhere] text-ink">{email}</strong>.
+                  This invite was sent to <strong className="[overflow-wrap:anywhere] text-ink">{sentTo}</strong>.
                 </p>
                 <p>
                   You&apos;re signed in as <strong className="[overflow-wrap:anywhere] text-ink">{me}</strong>.
@@ -172,8 +171,8 @@ export default function InvitePage() {
           </span>
           <div className="min-w-0">
             <p className="text-xs font-bold uppercase tracking-wider text-ink-3">Invited by BrightClean</p>
-            <p className="truncate text-[15px] font-extrabold">{info?.full_name ?? "Crew member"}</p>
-            <p className="[overflow-wrap:anywhere] text-sm text-ink-2">{email}</p>
+            <p className="truncate text-[15px] font-extrabold">{name ?? "Crew member"}</p>
+            <p className="[overflow-wrap:anywhere] text-sm text-ink-2">{sentTo}</p>
           </div>
         </div>
 
@@ -199,11 +198,11 @@ export default function InvitePage() {
               <p className="text-sm text-ink-2">Create your account with the invited email, or log in if you already have one.</p>
             )}
             {confirmed ? (
-              <ButtonLink href={`/login?next=${next}&email=${encodeURIComponent(email)}`}>Log in to join</ButtonLink>
+              <ButtonLink href={`/login?next=${next}${info?.email ? `&email=${encodeURIComponent(info.email)}` : ""}`}>Log in to join</ButtonLink>
             ) : (
               <>
                 <ButtonLink href={`/signup?invite=${token}`}>Create my account</ButtonLink>
-                <ButtonLink href={`/login?next=${next}&email=${encodeURIComponent(email)}`} variant="outline">
+                <ButtonLink href={`/login?next=${next}${info?.email ? `&email=${encodeURIComponent(info.email)}` : ""}`} variant="outline">
                   I already have an account
                 </ButtonLink>
               </>

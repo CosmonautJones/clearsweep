@@ -14,6 +14,9 @@ import {
   initialsOf,
   inviteTokenFromPath,
   inviteView,
+  emailHint,
+  fitsEmailHint,
+  parseInviteInfo,
   isCrewPaused,
   isMissingRpc,
   nameError,
@@ -78,6 +81,7 @@ describe("field validation", () => {
     expect(formatPhone("+442071234567")).toBe("+442071234567");
     expect(formatPhone(null)).toBe("");
     expect(initialsOf("Jordan Lee")).toBe("JL");
+    expect(initialsOf("Jordan Lee · Sparkle Squad")).toBe("JL");
     expect(initialsOf("  maria de la cruz ")).toBe("MC");
     expect(initialsOf("Cher")).toBe("C");
     expect(initialsOf("")).toBe("");
@@ -238,19 +242,60 @@ describe("isCrewPaused", () => {
 });
 
 describe("inviteView", () => {
-  const invite = { valid: true, inviteEmail: "pat@example.com" };
+  const invite = { valid: true };
   it("asks signed-out visitors to sign up or log in", () => {
-    expect(inviteView({ ...invite, sessionEmail: null, role: null })).toBe("signed_out");
-    expect(inviteView({ valid: false, inviteEmail: null, sessionEmail: null, role: null })).toBe("invalid");
+    expect(inviteView({ ...invite, emailMatches: null, sessionEmail: null, role: null })).toBe("signed_out");
+    expect(inviteView({ valid: false, emailMatches: null, sessionEmail: null, role: null })).toBe("invalid");
   });
-  it("lets the invited customer join, matching email case-insensitively", () => {
-    expect(inviteView({ ...invite, sessionEmail: "Pat@Example.com", role: "customer" })).toBe("ready");
+  it("lets the invited customer join when the database says the address matches", () => {
+    expect(inviteView({ ...invite, emailMatches: true, sessionEmail: "Pat@Example.com", role: "customer" })).toBe("ready");
   });
   it("blocks other accounts", () => {
-    expect(inviteView({ ...invite, sessionEmail: "sam@example.com", role: "customer" })).toBe("wrong_email");
-    expect(inviteView({ ...invite, sessionEmail: "pat@example.com", role: "owner" })).toBe("not_eligible");
-    expect(inviteView({ ...invite, sessionEmail: "pat@example.com", role: "crew" })).toBe("already_crew");
-    expect(inviteView({ valid: false, inviteEmail: null, sessionEmail: "pat@example.com", role: "customer" })).toBe("invalid");
+    expect(inviteView({ ...invite, emailMatches: false, sessionEmail: "sam@example.com", role: "customer" })).toBe("wrong_email");
+    expect(inviteView({ ...invite, emailMatches: null, sessionEmail: "sam@example.com", role: "customer" })).toBe("wrong_email");
+    expect(inviteView({ ...invite, emailMatches: true, sessionEmail: "pat@example.com", role: "owner" })).toBe("not_eligible");
+    expect(inviteView({ ...invite, emailMatches: true, sessionEmail: "pat@example.com", role: "crew" })).toBe("already_crew");
+    expect(inviteView({ valid: false, emailMatches: null, sessionEmail: "pat@example.com", role: "customer" })).toBe("invalid");
+  });
+});
+
+describe("emailHint and fitsEmailHint", () => {
+  it("matches the database hint", () => {
+    expect(emailHint("Pat@Example.com")).toBe("p•••@example.com");
+    expect(emailHint("x@y.co")).toBe("x•••@y.co");
+    expect(emailHint("@nobody")).toBeNull();
+    expect(emailHint(null)).toBeNull();
+  });
+  it("accepts only an address that fits the hint", () => {
+    expect(fitsEmailHint(" PAT@example.com ", "p•••@example.com")).toBe(true);
+    expect(fitsEmailHint("sam@example.com", "p•••@example.com")).toBe(false);
+    expect(fitsEmailHint("pat@other.com", "p•••@example.com")).toBe(false);
+    expect(fitsEmailHint("anything@x.com", null)).toBe(true);
+  });
+});
+
+describe("parseInviteInfo", () => {
+  it("reads the 1.9.0 answer", () => {
+    expect(
+      parseInviteInfo({ valid: true, first_name: "Pat", email_hint: "p•••@example.com", email_matches: null, email: null }, null),
+    ).toEqual({ valid: true, first_name: "Pat", email_hint: "p•••@example.com", email_matches: null, email: null });
+    expect(
+      parseInviteInfo({ valid: true, first_name: "Pat", email_hint: "p•••@example.com", email_matches: true, email: "pat@example.com" }, "pat@example.com"),
+    ).toMatchObject({ email_matches: true, email: "pat@example.com" });
+  });
+  it("never keeps an address the database didn't match", () => {
+    expect(parseInviteInfo({ valid: true, email_hint: "p•••@example.com", email_matches: false, email: "pat@example.com" }, "sam@example.com").email).toBeNull();
+  });
+  it("still reads the older answer, trimming it the same way", () => {
+    const old = { valid: true, email: "pat@example.com", full_name: "Pat Q Invitee" };
+    expect(parseInviteInfo(old, null)).toEqual({ valid: true, first_name: "Pat", email_hint: "p•••@example.com", email_matches: null, email: null });
+    expect(parseInviteInfo(old, "PAT@example.com")).toMatchObject({ email_matches: true, email: "pat@example.com" });
+    expect(parseInviteInfo(old, "sam@example.com")).toMatchObject({ email_matches: false, email: null });
+  });
+  it("treats junk and dead invites as invalid", () => {
+    expect(parseInviteInfo(null, null).valid).toBe(false);
+    expect(parseInviteInfo({ valid: false, email_hint: null, email_matches: null }, "pat@example.com")).toMatchObject({ valid: false, email: null });
+    expect(parseInviteInfo({ valid: true, email: null, full_name: null }, null).valid).toBe(false);
   });
 });
 

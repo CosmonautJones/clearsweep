@@ -8,6 +8,36 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.9.0 — 2026-12-09
+
+**Database change:** `supabase/migrations/20261209000030_hardening.sql`. Unlike earlier releases, **deploy
+this release first, then apply the migration**: the new invite page reads both the old and the new answer
+from the database, but the 1.8.0 invite page can't read the new one. Tests: `tests/hardening.sql`. Builds on 1.8.0.
+
+- **Crew invite links show less:** someone who opens an invite link without being signed in as the invited
+  person now sees only the first name and a masked address (`j•••@example.com`), not the full name and email.
+  Sign-up asks for the address the invite went to and checks it against the mask; the database still only
+  accepts the invite from that exact address.
+- **Wrong-area pages never flash:** a check that runs before `/customer`, `/crew` and `/owner` pages are sent
+  sends a signed-out visitor to sign-in, and a signed-in person to their own area, before anything of the
+  page shows. It reads cookies only. The in-app check and the database rules are unchanged behind it.
+- **Address lookup limits hold across servers:** the daily caps on address lookups (200 per person, 2,500 for
+  the business, `GEOCODE_DAILY_CAP`) are now counted in the database, so they hold however many server
+  copies are running. Old counters are cleared nightly.
+- **Owner on a laptop:** from laptop width the owner's menu moves to a left-hand rail and the pages use the
+  full width, instead of a phone-width column with a bottom bar.
+- **Loading looks like the page:** pages show a light outline of what's coming instead of a spinner, and it
+  only appears if loading takes more than a moment.
+- **Small fixes:** browser tabs name the page ("Jobs · ScrubSite"); "Standard" cleans are called
+  "Maintenance" everywhere, matching the booking screen; the owner's money tiles say "Revenue, all time" and
+  "Business take, all time"; on a phone, saving prices offers a button straight to the updated quote;
+  initials ignore the business name after "·".
+- **Database tidy-up:** two missing indexes added (audit log by person, payouts by creator) and one unused
+  index removed.
+- **Kept on purpose, now written down:** the Content-Security-Policy keeps `'unsafe-inline'` for scripts
+  (reason in `next.config.ts`), and `pg_net` stays in the `public` schema because Supabase can't move it
+  without breaking the scheduled calls.
+
 ## 1.8.0 — 2026-12-09
 
 **Database change:** `supabase/migrations/20261209000029_scale_and_photo_cleanup.sql`. Apply it before

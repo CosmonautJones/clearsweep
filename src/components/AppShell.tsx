@@ -140,7 +140,8 @@ function RoleSwitcher({ role }: { role: Role }) {
 /**
  * Role-guarded app frame: sticky header (brand, version, then the account menu in live mode or the
  * role switcher + demo menu in demo mode),
- * scrollable content, thumb-friendly bottom nav. `wide` lets dashboards (owner) grow on desktop.
+ * scrollable content, thumb-friendly bottom nav. `wide` lets dashboards (owner) grow on desktop;
+ * from laptop width (lg) a wide shell moves the nav to a left rail so the page gets the full width.
  */
 export function AppShell({
   role,
@@ -184,7 +185,7 @@ export function AppShell({
   }, [redirectTo, router]);
 
   const ready = decision.kind === "allow";
-  const width = wide ? "max-w-md md:max-w-3xl" : "max-w-md";
+  const width = wide ? "max-w-md md:max-w-3xl lg:max-w-6xl" : "max-w-md";
 
   return (
     <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
@@ -209,47 +210,53 @@ export function AppShell({
         </div>
       </header>
 
-      <main className="flex-1 px-4 pb-28 pt-3">
-        {offline && (
-          <div role="status" className="mb-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-            <WifiOff className="h-4 w-4 shrink-0" />
-            <span>You&apos;re offline. Reconnect to sync changes or upload photos.</span>
-          </div>
-        )}
-        {!ready ? <PageLoader /> : role === "owner" && IS_LIVE ? <OwnerTwoStepGate>{children}</OwnerTwoStepGate> : children}
-      </main>
+      <div className={clsx("flex flex-1 flex-col", wide && "lg:flex-row-reverse")}>
+        <main className={clsx("flex-1 px-4 pb-28 pt-3", wide && "lg:min-w-0 lg:px-8 lg:pb-10")}>
+          {offline && (
+            <div role="status" className="mb-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              <span>You&apos;re offline. Reconnect to sync changes or upload photos.</span>
+            </div>
+          )}
+          {!ready ? <PageLoader /> : role === "owner" && IS_LIVE ? <OwnerTwoStepGate>{children}</OwnerTwoStepGate> : children}
+        </main>
 
-      <nav
-        aria-label="Main navigation"
-        className={clsx(
-          "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]",
-          width,
-        )}
-      >
-        <ul className="flex">
-          {nav.map((n) => {
-            const active = n.prefix === false ? pathname === n.href : pathname === n.href || pathname.startsWith(n.href + "/");
-            const exactRoot = nav.some((o) => o !== n && o.href.startsWith(n.href + "/") && pathname.startsWith(o.href));
-            const on = active && !exactRoot;
-            const Icon = n.icon;
-            return (
-              <li key={n.href} className="flex-1">
-                <Link
-                  href={n.href}
-                  aria-current={on ? "page" : undefined}
-                  className={clsx(
-                    "flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold",
-                    on ? "text-brand" : "text-ink-3",
-                  )}
-                >
-                  <Icon className="h-6 w-6" />
-                  <span className="max-w-full truncate px-0.5">{n.label}</span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
+        <nav
+          aria-label="Main navigation"
+          className={clsx(
+            "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]",
+            width,
+            wide &&
+              "lg:sticky lg:top-[60px] lg:left-auto lg:bottom-auto lg:z-auto lg:h-[calc(100dvh-60px)] lg:w-56 lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:self-start lg:border-r lg:border-t-0 lg:bg-surface lg:pb-0 lg:pt-4",
+          )}
+        >
+          <ul className={clsx("flex", wide && "lg:flex-col lg:gap-1 lg:px-3")}>
+            {nav.map((n) => {
+              const active = n.prefix === false ? pathname === n.href : pathname === n.href || pathname.startsWith(n.href + "/");
+              const exactRoot = nav.some((o) => o !== n && o.href.startsWith(n.href + "/") && pathname.startsWith(o.href));
+              const on = active && !exactRoot;
+              const Icon = n.icon;
+              return (
+                <li key={n.href} className="flex-1">
+                  <Link
+                    href={n.href}
+                    aria-current={on ? "page" : undefined}
+                    className={clsx(
+                      "flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold",
+                      on ? "text-brand" : "text-ink-3",
+                      wide && "lg:flex-row lg:gap-3 lg:rounded-xl lg:px-3 lg:py-2.5 lg:text-sm lg:hover:bg-surface-2",
+                      wide && on && "lg:bg-brand-soft",
+                    )}
+                  >
+                    <Icon className={clsx("h-6 w-6", wide && "lg:h-5 lg:w-5")} />
+                    <span className="max-w-full truncate px-0.5">{n.label}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      </div>
     </div>
   );
 }

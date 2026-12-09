@@ -61,7 +61,7 @@ const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFracti
 export const pct = (n: number) => percent.format(n);
 
 export const TIER_LABEL: Record<ServiceTier, string> = {
-  standard: "Standard",
+  standard: "Maintenance",
   deep: "Deep Clean",
   move_out: "Move-In/Out",
 };

@@ -259,7 +259,7 @@ export default function CustomerHome() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-lg font-extrabold">One-time clean</p>
-                  <p className="text-sm text-ink-2">Standard, Deep or Move-In/Out with full photo proof.</p>
+                  <p className="text-sm text-ink-2">Maintenance, Deep or Move-In/Out with full photo proof.</p>
                 </div>
                 <ChevronRight className="h-5 w-5 shrink-0 text-ink-3" />
               </Card>

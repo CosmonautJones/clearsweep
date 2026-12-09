@@ -68,6 +68,8 @@ supabase db push
 | `clearsweep-notify-flush` | `*/5 * * * *` | `private.flush_notifications()` | Re-pokes the dispatch route while notifications from the last 24 h have been undelivered for over a minute. |
 | `clearsweep-payments-flush` | `*/5 * * * *` | `private.flush_payments()` | Expires unpaid checkout sessions, forgets webhook ids older than 90 days, and pokes `/api/payments/run` while a payment task is due or stuck. |
 
+| `clearsweep-rate-hits-cleanup` | `15 4 * * *` | inline `delete` | 1.9.0 (migration 30). Deletes expired rows of `private.rate_hits`, the shared rate-limit counters. |
+
 Check them with `select jobname, schedule, command, active from cron.job;`.
 
 ## Recurring visits
@@ -170,7 +172,7 @@ Signed-in demo accounts can use **Demo settings → Reset demo data** to restore
 - **Deactivated crew** (`set_crew_active(user, false)`) no longer see or accept open jobs and cannot go online, but keep access to the jobs already assigned to them.
 - **Photos.** The `job-photos` bucket is private. Uploads go to `<user id>/...` and are stored in the database as `sb://job-photos/<object path>`; a reference must point into the caller's own folder. An object is readable by its uploader, the owner, and anyone who may view a job that references it (`can_view_photo`). Clients display photos through signed URLs.
 - **Service area.** Quotes carry `serviceable` and `max_service_miles` (`rate_card.max_service_miles`, default 30, owner-editable 1–500). Booking outside the area fails with error code `CS005`.
-- **Functions.** Signed-out visitors (`anon`) can execute exactly one function, `crew_invite_info(token)`. New functions in `public` get no `PUBLIC` / `anon` / `authenticated` execute privilege (default privileges plus the `clearsweep_lock_new_function` event trigger), so **every migration that adds an RPC must `grant execute ... to authenticated` explicitly.**
+- **Functions.** Signed-out visitors (`anon`) can execute exactly one function, `crew_invite_info(token)`. Since 1.9.0 it returns only the invitee's first name and a masked address (`email_hint`, like `j•••@example.com`) to anyone not signed in with the invited address; the full `email` comes back only when the session's address matches (`email_matches`). `take_rate_hit(key, limit, window_seconds)` is for the service role only. New functions in `public` get no `PUBLIC` / `anon` / `authenticated` execute privilege (default privileges plus the `clearsweep_lock_new_function` event trigger), so **every migration that adds an RPC must `grant execute ... to authenticated` explicitly.**
 
 - **Operations (v0.5).** Only the owner may `assign_job`, `owner_cancel_job`, `report_no_show`, `set_owner_note`, `list_assignable_crew` and `generate_recurring_now`; a cleaner hands back an accepted job with `release_job`; `reschedule_job` is for the owner, or for the customer while the current window is at least the quoted free-cancellation hours away and the new one at least `rate_card.rush_hours` away. `profiles.notify_email` / `notify_push` are self-service columns; the visit preference is not.
 

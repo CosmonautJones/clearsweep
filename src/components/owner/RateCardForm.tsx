@@ -60,7 +60,7 @@ export const RATE_GROUPS: { title: string; blurb?: string; fields: FieldDef[] }[
     title: "Service tiers",
     fields: [
       { key: "move_out_mult", label: "Move-in/out vs deep", kind: "mult", hint: "e.g. 1.25× deep price" },
-      { key: "maintenance_ratio", label: "Maintenance vs deep", kind: "pct", hint: "Standard clean as % of deep" },
+      { key: "maintenance_ratio", label: "Maintenance vs deep", kind: "pct", hint: "Maintenance clean as % of deep" },
     ],
   },
   {

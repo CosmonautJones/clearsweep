@@ -10,7 +10,7 @@ import { rememberSignup } from "@/components/auth/pendingSignup";
 import { useAuthRedirect } from "@/components/auth/useAuthRedirect";
 import { useInviteInfo } from "@/components/auth/useInviteInfo";
 import { Button, Card, ErrorNote, PageLoader } from "@/components/ui";
-import { emailError, invitePath, isUuid, nameError, normalizeEmail, normalizePhone, passwordError, phoneError } from "@/lib/authLogic";
+import { emailError, fitsEmailHint, invitePath, isUuid, nameError, normalizeEmail, normalizePhone, passwordError, phoneError } from "@/lib/authLogic";
 import { errMsg } from "@/lib/format";
 
 const RESEND_WAIT_S = 60;
@@ -37,11 +37,11 @@ function SignupForm() {
   const [resend, setResend] = useState<"idle" | "sending" | "sent">("idle");
   const [wait, setWait] = useState(0);
 
-  // An invite fixes the email and suggests the name the owner typed.
+  // 1.9.0: the invite lookup no longer hands out the invited address, only a hint of it
+  // (p•••@example.com). The person types their own address; it has to fit the hint.
   useEffect(() => {
     if (!invite) return;
-    setEmail(invite.email ?? "");
-    setFullName((n) => n || invite.full_name || "");
+    if (invite.email) setEmail(invite.email);
   }, [invite]);
 
   // A dead or unreadable invite is explained on the invite page itself (with a retry).
@@ -59,7 +59,7 @@ function SignupForm() {
   if (redirecting || inviteUnusable || (inviteToken && lookup.state === "loading")) return <PageLoader />;
 
   const loginHref = inviteToken
-    ? `/login?next=${encodeURIComponent(invitePath(inviteToken))}${invite?.email ? `&email=${encodeURIComponent(invite.email)}` : ""}`
+    ? `/login?next=${encodeURIComponent(invitePath(inviteToken))}`
     : "/login";
 
   if (sentTo) {
@@ -118,7 +118,7 @@ function SignupForm() {
 
   const errs = {
     name: nameError(fullName),
-    email: emailError(email),
+    email: emailError(email) ?? (invite && !fitsEmailHint(email, invite.email_hint) ? `Use the address your invite went to (${invite.email_hint}).` : null),
     phone: phoneError(phone, true),
     password: passwordError(password),
   };
@@ -152,7 +152,7 @@ function SignupForm() {
 
   return (
     <AuthFrame
-      title={invite ? "Join the crew" : "Create your account"}
+      title={invite ? (invite.first_name ? `${invite.first_name}, join the crew` : "Join the crew") : "Create your account"}
       subtitle={invite ? "Set up your BrightClean crew account." : "Book a photo-verified clean in minutes."}
     >
       <Card className="p-5">
@@ -192,8 +192,7 @@ function SignupForm() {
             value={email}
             onChange={setEmail}
             error={touched ? errs.email : null}
-            locked={!!invite}
-            hint={invite ? "Your invite was sent to this address." : undefined}
+            hint={invite?.email_hint ? `Use the address your invite went to: ${invite.email_hint}` : undefined}
             disabled={busy}
           />
           <TextField
