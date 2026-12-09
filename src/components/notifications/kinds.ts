@@ -11,6 +11,7 @@ import {
   ClipboardCheck,
   Car,
   HandCoins,
+  Hourglass,
   Star,
   StarHalf,
   CreditCard,
@@ -26,6 +27,7 @@ import {
   Undo2,
   UserCheck,
   UserMinus,
+  UserX,
   Users,
   Wrench,
 } from "lucide-react";
@@ -65,6 +67,9 @@ const KINDS: Record<string, { icon: Icon; tone: KindTone }> = {
   rating_received: { icon: Star, tone: "good" },
   low_rating: { icon: StarHalf, tone: "warn" },
   on_the_way: { icon: Car, tone: "brand" },
+  // 1.5
+  late_start: { icon: Hourglass, tone: "bad" },
+  no_cleaner: { icon: UserX, tone: "warn" },
 };
 
 /** Headline to show when a notification row arrives without its own title. */

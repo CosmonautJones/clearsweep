@@ -57,6 +57,15 @@ No secrets go in this file. Name an environment variable, never its value.
 
 ## Log
 
+### 2026-12-08, night (Detroit time) — 1.5.0 missed-clean alerts (not live)
+
+- Draft PR for 1.5.0 with migration 26 (`20261208000026_missed_clean_alerts.sql`). Nothing has been applied to
+  live and nothing is deployed. Live stays on 1.4.0 with 25 migrations and 6 cron jobs.
+- Demo database: migration 26 applied on Travis's yes (2026-12-08, about 7:00 PM). The `clearsweep-overdue` cron job is
+  scheduled there. `tests/missed-clean-alerts.sql` passed on the demo and was rolled back.
+- Going live needs, in order: apply migration 26 to live, confirm the `clearsweep-overdue` cron job exists,
+  then merge and let the production deploy finish.
+
 ### 2026-12-08, night (Detroit time) — 1.4.0, ScrubSite blue buttons
 
 - No database change. Buttons, links, highlights and map pins use ScrubSite blue `#0878b8` (white text

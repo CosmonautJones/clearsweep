@@ -34,6 +34,7 @@ import { opsRpc } from "@/components/ops/rpc";
 import { supabase } from "@/lib/supabase";
 import { money, windowLabel } from "@/lib/format";
 import { isNotSetUp, opsErrorMessage, recurringResult } from "@/lib/ops";
+import { attentionCount, attentionList, attentionRows, type AttentionJob } from "@/lib/attention";
 import { DEFAULT_CENTER } from "@/lib/geo";
 import { IS_LIVE } from "@/lib/mode";
 import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
@@ -45,7 +46,11 @@ interface OverviewInsights {
   period_payouts: number;
   period_tips: number;
   period_completed: number;
-  unassigned_24h: { id: string; scheduled_window: string; address: string; customer_name: string | null; estimated_price: number }[];
+  unassigned_24h: AttentionJob[];
+  late_starts: AttentionJob[];
+  late_start_count: number;
+  missed_unfilled: AttentionJob[];
+  missed_unfilled_count: number;
   pending_scope_count: number;
   touch_up_count: number;
 }
@@ -107,7 +112,11 @@ export default function OwnerOverview() {
         period_payouts: Number(r.period_payouts) || 0,
         period_tips: Number(r.period_tips) || 0,
         period_completed: Number(r.period_completed) || 0,
-        unassigned_24h: Array.isArray(r.unassigned_24h) ? (r.unassigned_24h as OverviewInsights["unassigned_24h"]) : [],
+        unassigned_24h: attentionList(r.unassigned_24h),
+        late_starts: attentionList(r.late_starts),
+        late_start_count: attentionCount(r.late_start_count, attentionList(r.late_starts)),
+        missed_unfilled: attentionList(r.missed_unfilled),
+        missed_unfilled_count: attentionCount(r.missed_unfilled_count, attentionList(r.missed_unfilled)),
         pending_scope_count: Number(r.pending_scope_count) || 0,
         touch_up_count: Number(r.touch_up_count) || 0,
       });
@@ -188,30 +197,49 @@ export default function OwnerOverview() {
       {hubs && <FirstSteps totalJobs={totalJobs} rate={rate} hub={hub} />}
 
       {/* Urgent operational attention */}
-      {insights && (insights.unassigned_24h.length > 0 || insights.pending_scope_count > 0 || insights.touch_up_count > 0) && (
+      {insights &&
+        (insights.unassigned_24h.length > 0 ||
+          insights.late_start_count > 0 ||
+          insights.missed_unfilled_count > 0 ||
+          insights.pending_scope_count > 0 ||
+          insights.touch_up_count > 0) && (
         <section className="rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-4 dark:border-amber-500/40 dark:bg-amber-950/30">
           <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-300">
             <AlertTriangle className="h-4 w-4 shrink-0" /> Needs attention now
           </div>
           <div className="mt-2 space-y-2">
-            {insights.unassigned_24h.slice(0, 4).map((u) => (
+            {attentionRows(insights).map((row) => (
               <Link
-                key={u.id}
-                href={`/owner/jobs?job=${u.id}`}
+                key={`${row.kind}-${row.job.id}`}
+                href={`/owner/jobs?job=${row.job.id}`}
                 className="flex items-center justify-between gap-2 rounded-xl bg-card px-3 py-2 text-sm shadow-sm hover:bg-surface-2"
               >
                 <div className="min-w-0">
-                  <p className="truncate font-bold text-ink">
-                    Unassigned in &lt;24h · {u.customer_name || "Customer"}
-                  </p>
+                  <p className={clsx("truncate font-bold", row.kind === "unassigned_soon" ? "text-ink" : "text-danger")}>{row.title}</p>
                   <p className="truncate text-xs text-ink-3">
-                    {windowLabel(u.scheduled_window)} · {u.address}
+                    {windowLabel(row.job.scheduled_window)} · {row.job.address}
                   </p>
                 </div>
-                <span className="shrink-0 text-xs font-bold text-brand">Assign →</span>
+                <span className="shrink-0 text-xs font-bold text-brand">{row.action}</span>
               </Link>
             ))}
             <div className="flex flex-wrap gap-2">
+              {insights.late_start_count > 0 && (
+                <Link
+                  href="/owner/jobs?status=accepted"
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1.5 text-xs font-bold text-ink shadow-sm hover:bg-surface-2"
+                >
+                  {insights.late_start_count} booked clean{insights.late_start_count === 1 ? "" : "s"} not started →
+                </Link>
+              )}
+              {insights.missed_unfilled_count > 0 && (
+                <Link
+                  href="/owner/jobs?status=open"
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1.5 text-xs font-bold text-ink shadow-sm hover:bg-surface-2"
+                >
+                  {insights.missed_unfilled_count} missed with no cleaner →
+                </Link>
+              )}
               {insights.pending_scope_count > 0 && (
                 <Link
                   href="/owner/jobs?status=scope_adjustment_pending"

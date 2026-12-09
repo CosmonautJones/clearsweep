@@ -8,6 +8,24 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.5.0 — 2026-12-08
+
+**Database change:** `supabase/migrations/20261208000026_missed_clean_alerts.sql`. Apply it before deploying
+this release. Tests: `tests/missed-clean-alerts.sql`. Builds on 1.4.0.
+
+- **Late-start alerts:** when a booked clean is 30 minutes into its arrival window and hasn't been started,
+  the owner and the assigned cleaner each get one alert. The cleaner's says to tap Start cleaning on arrival
+  or hand the clean back. The customer isn't told automatically; the owner decides what to say.
+- **No-cleaner alerts:** when an open clean still has no cleaner 2 hours before its window, the owner gets one
+  alert. Once the window starts, the customer gets one too ("Still finding your cleaner"), and the existing
+  "Your cleaner is confirmed" alert follows when someone is assigned.
+- A new scheduled job, `clearsweep-overdue`, checks every 10 minutes. It only looks at windows from the last
+  12 hours, so old records never send a burst of alerts, and it never cancels or charges anything.
+- **Needs attention now:** the owner's box on Overview now also lists booked cleans that haven't started
+  (last 7 days) and cleans whose time passed with no cleaner (last 14 days), newest first, with counts.
+- **Radar:** cleaners no longer see offers whose arrival window has ended.
+- The bell shows the two new alerts with their own icons.
+
 ## 1.4.0 — 2026-12-08
 
 No database change. Builds on 1.3.0.
