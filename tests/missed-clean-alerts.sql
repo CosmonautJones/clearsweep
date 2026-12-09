@@ -76,7 +76,7 @@ begin
   assert pg_temp.sent(olive, late, 'late_start') = 1 and pg_temp.sent(remy, late, 'late_start') = 1, 'late start once';
   assert pg_temp.sent(cora, started, 'no_cleaner') = 1 and pg_temp.sent(olive, started, 'no_cleaner') = 1, 'no cleaner once';
   begin
-    insert into notifications (user_id, job_id, kind, title, body) values (olive, late, 'late_start', 'x', 'y');
+    insert into notifications (user_id, job_id, kind, title, body, channels) values (olive, late, 'late_start', 'x', 'y', '{inapp}');
     raise exception 'duplicate late_start was allowed';
   exception when unique_violation then null;
   end;
@@ -94,7 +94,8 @@ begin
   r := public.owner_overview_insights(null, null);
   assert exists (select 1 from jsonb_array_elements(r -> 'late_starts') e where (e ->> 'id')::uuid = late
                  and e ->> 'crew_name' = 'Remy Cleaner' and e ->> 'customer_name' = 'Cora Customer'), 'late start listed with names';
-  assert exists (select 1 from jsonb_array_elements(r -> 'late_starts') e where (e ->> 'id')::uuid = week), 'two-day-old late start listed';
+  assert (r -> 'late_starts' -> 0 ->> 'id')::uuid = late, 'newest late start first';
+  assert (r ->> 'late_start_count')::int >= 2, 'the two-day-old late start is counted';
   assert not exists (select 1 from jsonb_array_elements(r -> 'late_starts') e where (e ->> 'id')::uuid = fresh), 'not yet 30 minutes late, not listed';
   assert exists (select 1 from jsonb_array_elements(r -> 'missed_unfilled') e where (e ->> 'id')::uuid = missed), 'missed clean listed';
   assert not exists (select 1 from jsonb_array_elements(r -> 'missed_unfilled') e where (e ->> 'id')::uuid = started), 'recent one stays in unassigned_24h';

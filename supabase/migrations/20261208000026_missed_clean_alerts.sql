@@ -14,7 +14,7 @@
 --    Nothing is cancelled or charged: money and deposits stay as they are, the owner decides.
 -- 2. crew_radar_jobs() hides an offer whose arrival window has ended.
 -- 3. owner_overview_insights() adds late_starts / late_start_count and missed_unfilled /
---    missed_unfilled_count for the owner's "Needs attention" box.
+--    missed_unfilled_count for the owner's "Needs attention" box, newest first, 20 at most each.
 
 -- Each alert goes out once per person and clean, like the two reminders.
 drop index if exists public.notifications_once_idx;
@@ -191,9 +191,9 @@ begin
       where j.status = 'open' and j.scheduled_window <= now() + interval '24 hours'
         and j.scheduled_window >= now() - interval '6 hours'
     ), '[]'::jsonb),
-    -- 1.5.0: booked cleans that should have started 30+ minutes ago and haven't (last 7 days).
+    -- 1.5.0: booked cleans that should have started 30+ minutes ago and haven't (last 7 days), newest first.
     'late_starts', coalesce((
-      select jsonb_agg(x.o order by x.w)
+      select jsonb_agg(x.o order by x.w desc)
       from (
         select j.scheduled_window as w, jsonb_build_object(
           'id', j.id, 'scheduled_window', j.scheduled_window, 'address', j.address,
@@ -205,16 +205,16 @@ begin
         where j.status = 'accepted'
           and j.scheduled_window <= now() - interval '30 minutes'
           and j.scheduled_window > now() - interval '7 days'
-        order by j.scheduled_window limit 20
+        order by j.scheduled_window desc limit 20
       ) x
     ), '[]'::jsonb),
     'late_start_count', (select count(*) from jobs
                          where status = 'accepted'
                            and scheduled_window <= now() - interval '30 minutes'
                            and scheduled_window > now() - interval '7 days'),
-    -- 1.5.0: cleans whose time came and went with no cleaner (older than unassigned_24h shows; last 14 days).
+    -- 1.5.0: cleans whose time came and went with no cleaner (older than unassigned_24h shows; last 14 days), newest first.
     'missed_unfilled', coalesce((
-      select jsonb_agg(x.o order by x.w)
+      select jsonb_agg(x.o order by x.w desc)
       from (
         select j.scheduled_window as w, jsonb_build_object(
           'id', j.id, 'scheduled_window', j.scheduled_window, 'address', j.address,
@@ -224,7 +224,7 @@ begin
         where j.status = 'open'
           and j.scheduled_window < now() - interval '6 hours'
           and j.scheduled_window > now() - interval '14 days'
-        order by j.scheduled_window limit 20
+        order by j.scheduled_window desc limit 20
       ) x
     ), '[]'::jsonb),
     'missed_unfilled_count', (select count(*) from jobs

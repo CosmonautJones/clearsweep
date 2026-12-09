@@ -22,7 +22,7 @@ this release. Tests: `tests/missed-clean-alerts.sql`. Builds on 1.4.0.
 - A new scheduled job, `clearsweep-overdue`, checks every 10 minutes. It only looks at windows from the last
   12 hours, so old records never send a burst of alerts, and it never cancels or charges anything.
 - **Needs attention now:** the owner's box on Overview now also lists booked cleans that haven't started
-  (last 7 days) and cleans whose time passed with no cleaner (last 14 days), most urgent first, with counts.
+  (last 7 days) and cleans whose time passed with no cleaner (last 14 days), newest first, with counts.
 - **Radar:** cleaners no longer see offers whose arrival window has ended.
 - The bell shows the two new alerts with their own icons.
 
