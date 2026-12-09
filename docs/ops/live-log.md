@@ -6,13 +6,13 @@ applied to live, a setting changes or a production deploy is made by hand.
 
 No secrets go in this file. Name an environment variable, never its value.
 
-## How live is set up (as of 2026-12-08, 8:25 PM Detroit time)
+## How live is set up (as of 2026-12-08, 10:15 PM Detroit time)
 
 | Thing | State |
 | --- | --- |
-| App version on production | 1.9.0 (audit fixes; PRs #26 to #30 merged 2026-12-08) |
+| App version on production | 1.9.1 (tab titles on reload, overview running totals; PR #32 merged 2026-12-08) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
-| Migrations applied | 1–30 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 to 30 on 2026-12-08; see below |
+| Migrations applied | 1–31 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 to 31 on 2026-12-08; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
 | Text messages | Off. No Twilio account yet; `NEXT_PUBLIC_SMS_ENABLED` not set |
 | Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-cleanup` `0 7 * * 0`, `clearsweep-overdue` `*/10 * * * *`, `clearsweep-photo-cleanup` `30 7 * * 0`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-rate-hits-cleanup` `15 4 * * *`, `clearsweep-recurring` `0 15 * * *` |
@@ -56,6 +56,16 @@ No secrets go in this file. Name an environment variable, never its value.
   byte-for-byte comparison with the repo will flag them.
 
 ## Log
+
+### 2026-12-08, 10:07–10:15 PM (Detroit time) — 1.9.1 live and on the demo, on Travis's "Ship 1.9.1"
+
+- Migration 31 (`20261209000031_overview_totals.sql`) applied to live at 10:07 PM. Before and after,
+  the owner overview returned exactly the same figures (same fingerprint of the whole answer apart from
+  the map points); `private.overview_totals_drift()` returned `{}`; signed-in users can't read the
+  totals tables.
+- The same migration applied to the demo database at 10:10 PM; drift check `{}` on its 619 cleans.
+- PR #32 (1.9.1) merged; production builds from `main`. The demo project was redeployed by hand from `main`.
+- Not checked in a real browser: a page's tab title after a full reload (checked in the built HTML instead).
 
 ### 2026-12-08, 8:15–8:25 PM (Detroit time) — 1.9.0 live, demo brought up to 1.9.0
 
