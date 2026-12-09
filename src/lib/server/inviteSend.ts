@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { RateLimiter } from "@/lib/geocode/rateLimit";
 import { isUuid } from "@/lib/authLogic";
 import { IS_LIVE } from "@/lib/mode";
-import { bearerToken, userIdFor } from "./auth";
+import { bearerToken, fullUserIdFor } from "./auth";
 import { mailConfig, sendMail, type MailMessage, type MailResult } from "./email";
 import { serverEnv } from "./env";
 import { json, readJsonObject } from "./http";
@@ -23,6 +23,7 @@ export interface InviteDb {
   /** Service-role only. Refuses anyone who is not the owner, an unusable invite, and too many emails. */
   inviteForEmail(ownerId: string, inviteId: string): Promise<{ data: InviteForEmail | null; error: DbError | null }>;
   markEmailed(inviteId: string): Promise<{ error: DbError | null }>;
+  releaseEmailed?(inviteId: string): Promise<{ error: DbError | null }>;
 }
 
 export interface InviteSendDeps {
@@ -58,6 +59,10 @@ function supabaseDb(url: string, serviceKey: string): InviteDb {
       const { error } = await sb.rpc("invite_mark_emailed", { p_invite_id: inviteId });
       return { error };
     },
+    async releaseEmailed(inviteId) {
+      const { error } = await sb.rpc("invite_release_email", { p_invite_id: inviteId });
+      return { error };
+    },
   };
 }
 
@@ -68,7 +73,8 @@ export function defaultDeps(): InviteSendDeps {
   return {
     live: IS_LIVE,
     env: process.env,
-    verify: userIdFor,
+    // Owner-only: a session that still owes the two-step code is treated as signed out.
+    verify: fullUserIdFor,
     db: supabaseDb,
     send: (message, env) => sendMail(message, env),
     limiter: sharedLimiter,
@@ -125,6 +131,8 @@ function ready(deps: InviteSendDeps, request: Request) {
 export async function inviteEmailStatus(request: Request, deps: InviteSendDeps = defaultDeps()): Promise<Response> {
   const who = await signedIn(request, deps);
   if ("response" in who) return who.response;
+  const wait = deps.limiter.check(who.userId);
+  if (wait > 0) return json({ error: "Too many requests. Try again in a minute." }, 429, { "Retry-After": String(wait) });
   return json({ configured: ready(deps, request).configured });
 }
 
@@ -184,6 +192,11 @@ export async function sendInviteEmail(request: Request, deps: InviteSendDeps = d
   const result = await deps.send({ to: invite.email, ...email }, deps.env);
   if (!result.sent) {
     deps.log(`invites: send failed (${result.reason})`);
+    try {
+      await db.releaseEmailed?.(invite.invite_id);
+    } catch {
+      /* best-effort rollback */
+    }
     return json({ sent: false, reason: result.reason === "not_configured" ? "not_configured" : "send_failed" });
   }
   try {

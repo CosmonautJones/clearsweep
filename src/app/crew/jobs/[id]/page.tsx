@@ -7,6 +7,8 @@ import clsx from "clsx";
 import { AlertTriangle, ArrowLeft, Ban, ClipboardCheck, Hourglass, PlayCircle, ScanSearch, SearchX, Send, Undo2, Wand2 } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, Card, EmptyState, ErrorNote, PageLoader, SectionTitle } from "@/components/ui";
+import { PhotoLightbox, type LightboxItem } from "@/components/ui/Lightbox";
+import { Sheet } from "@/components/ui/Sheet";
 import { StagedPhoto } from "@/components/ui/Stage";
 import { ChatButton } from "@/components/chat/ChatDrawer";
 import { ScopeAdjustmentButton } from "@/components/scope/Scope";
@@ -50,6 +52,11 @@ export default function CrewJobPage() {
   const uid = session?.user.id;
   const router = useRouter();
   const [handBackOpen, setHandBackOpen] = useState(false);
+  const [lockoutOpen, setLockoutOpen] = useState(false);
+  const [lockoutNote, setLockoutNote] = useState("");
+  const [lockoutBusy, setLockoutBusy] = useState(false);
+  const [lockoutErr, setLockoutErr] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ items: LightboxItem[]; index: number } | null>(null);
 
   const [job, setJob] = useState<Job | null | undefined>(undefined);
   const [rooms, setRooms] = useState<JobRoom[]>([]);
@@ -195,7 +202,12 @@ export default function CrewJobPage() {
   // 0.8.1: a first submit needs a Before and an After photo in every room (a touch-up only the After).
   const { before: missingBefore, after: missingAfter } = missingPhotos(rooms, (roomId) => (photos[roomId] ?? []).some((p) => p.stage === "before"), job.status);
   const flaggedOpen = touchUp ? rooms.filter((r) => r.flagged && !r.is_completed) : [];
-  const canSubmit = SUBMITTABLE_STATUSES.includes(job.status) && rooms.length > 0 && missingAfter.length === 0 && missingBefore.length === 0;
+  const canSubmit =
+    SUBMITTABLE_STATUSES.includes(job.status) &&
+    rooms.length > 0 &&
+    missingAfter.length === 0 &&
+    missingBefore.length === 0 &&
+    flaggedOpen.length === 0;
   const submitHints: string[] = pending
     ? ["Waiting for the customer to answer your scope change."]
     : missingBefore.length || missingAfter.length
@@ -208,7 +220,13 @@ export default function CrewJobPage() {
   const effectiveOpen = openId === undefined ? (firstOpen?.id ?? null) : openId;
 
   const travel = travelShareOf(job);
-  const payoutData = (mins: number | null): PayoutData => ({ payout: payoutOf(job), clean: cleanShareOf(job), travel, mins });
+  const payoutData = (mins: number | null): PayoutData => ({
+    payout: payoutOf(job),
+    clean: cleanShareOf(job),
+    travel,
+    tip: num(job.tip_amount),
+    mins,
+  });
 
   const run = async (fn: () => Promise<void>) => {
     setActing(true);
@@ -264,6 +282,11 @@ export default function CrewJobPage() {
     }
   };
 
+  const openPhoto = (src: string | null | undefined, alt: string, stage: "customer" | "before" | "after") => {
+    if (!src) return;
+    setLightbox({ items: [{ src, alt, stage, caption: alt }], index: 0 });
+  };
+
   const gallery = (
     <div className="space-y-3">
       {rooms.map((r) => (
@@ -277,8 +300,18 @@ export default function CrewJobPage() {
             )}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <StagedPhoto src={r.crew_before_photo_url} stage="before" alt={`${r.room_name} before`} />
-            <StagedPhoto src={r.crew_after_photo_url} stage="after" alt={`${r.room_name} after`} />
+            <StagedPhoto
+              src={r.crew_before_photo_url}
+              stage="before"
+              alt={`${r.room_name} before`}
+              onClick={r.crew_before_photo_url ? () => openPhoto(r.crew_before_photo_url, `${r.room_name} · Before`, "before") : undefined}
+            />
+            <StagedPhoto
+              src={r.crew_after_photo_url}
+              stage="after"
+              alt={`${r.room_name} after`}
+              onClick={r.crew_after_photo_url ? () => openPhoto(r.crew_after_photo_url, `${r.room_name} · After`, "after") : undefined}
+            />
           </div>
           {r.flagged && r.flag_note && <p className="mt-2 text-xs text-orange-800">Customer note: “{r.flag_note}”</p>}
         </Card>
@@ -289,9 +322,24 @@ export default function CrewJobPage() {
   const hasBar = stage === "accepted" || working;
   const showChat = job.status !== "completed" && job.status !== "cancelled";
 
+  const reportLockout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLockoutBusy(true);
+    setLockoutErr(null);
+    const { error: le } = await supabase().rpc("crew_report_lockout", {
+      p_job_id: job.id,
+      p_note: lockoutNote.trim() || null,
+    });
+    setLockoutBusy(false);
+    if (le) return setLockoutErr(errMsg(le));
+    setLockoutOpen(false);
+    setLockoutNote("");
+    setToast({ msg: "Customer and BrightClean have been notified that you can't get in.", tone: "info" });
+  };
+
   return (
     <div>
-      <Link href="/crew/jobs" className="mb-2 inline-flex items-center gap-1 text-sm font-semibold text-ink-3">
+      <Link href="/crew/jobs" className="mb-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-ink-3 hover:text-ink">
         <ArrowLeft className="h-4 w-4" /> My Jobs
       </Link>
 
@@ -350,7 +398,12 @@ export default function CrewJobPage() {
                   <div className="mb-2 px-1 font-bold">
                     {i + 1}. {r.room_name}
                   </div>
-                  <StagedPhoto src={r.customer_photo_url} stage="customer" alt={r.room_name} />
+                  <StagedPhoto
+                    src={r.customer_photo_url}
+                    stage="customer"
+                    alt={r.room_name}
+                    onClick={r.customer_photo_url ? () => openPhoto(r.customer_photo_url, `${r.room_name} · Customer`, "customer") : undefined}
+                  />
                   <p className={clsx("mt-2 px-1 text-sm", r.customer_note ? "text-ink-2" : "text-ink-3")}>
                     {r.customer_note ? `“${r.customer_note}”` : "No notes for this room."}
                   </p>
@@ -375,14 +428,48 @@ export default function CrewJobPage() {
       )}
 
       {canHandBack(job, uid) && (
-        <Card className="mt-3 p-4">
-          <p className="font-bold">Can&apos;t make this one?</p>
-          <p className="mt-0.5 text-sm text-ink-2">Hand it back early so another cleaner can take it and the customer isn&apos;t left waiting.</p>
-          <Button variant="secondary" full className="mt-3" onClick={() => setHandBackOpen(true)}>
-            <Undo2 className="h-4 w-4" /> Hand back this clean
-          </Button>
+        <Card className="mt-3 space-y-2.5 p-4">
+          <p className="font-bold">Need help or can&apos;t make it?</p>
+          <p className="text-sm text-ink-2">
+            If you&apos;re at the home and can&apos;t get in, alert the customer and BrightClean. Otherwise hand it back early.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button variant="secondary" full onClick={() => { setLockoutErr(null); setLockoutOpen(true); }}>
+              <AlertTriangle className="h-4 w-4 text-amber-600" /> Can&apos;t access home
+            </Button>
+            <Button variant="secondary" full onClick={() => setHandBackOpen(true)}>
+              <Undo2 className="h-4 w-4" /> Hand back this clean
+            </Button>
+          </div>
         </Card>
       )}
+      <Sheet open={lockoutOpen} onClose={() => setLockoutOpen(false)} title="Can't access home?">
+        <form onSubmit={reportLockout} className="space-y-3">
+          <p className="text-sm text-ink-2">
+            This alerts both the customer and BrightClean immediately so they can send a gate code, unlock the door, or record a no-show.
+          </p>
+          <textarea
+            rows={3}
+            maxLength={500}
+            value={lockoutNote}
+            onChange={(e) => setLockoutNote(e.target.value)}
+            placeholder="e.g. Knocked and rang doorbell twice; lockbox code didn't open."
+            aria-label="Lockout details"
+            className="w-full rounded-xl border border-line bg-surface-2 p-3 text-sm"
+          />
+          <ErrorNote>{lockoutErr}</ErrorNote>
+          <div className="flex gap-2">
+            <Button type="button" variant="secondary" full onClick={() => setLockoutOpen(false)}>Cancel</Button>
+            <Button type="submit" full loading={lockoutBusy}>Send lockout alert</Button>
+          </div>
+        </form>
+      </Sheet>
+      <PhotoLightbox
+        items={lightbox?.items ?? []}
+        index={lightbox?.index ?? null}
+        onClose={() => setLightbox(null)}
+        onChange={(idx) => setLightbox((prev) => (prev ? { ...prev, index: idx } : null))}
+      />
       <ConfirmSheet
         open={handBackOpen}
         onClose={() => setHandBackOpen(false)}

@@ -24,13 +24,16 @@ export function PlanStep({
       <div>
         <h2 className="text-xl font-extrabold">Keep it clean after the baseline?</h2>
         <p className="text-sm text-ink-2">
-          Your plan starts when you approve the baseline walk-through or its review window expires.
-          Choosing a plan adds nothing to today’s charge.
+          No membership fee. You pay for each visit at your plan&apos;s discount, and every 12 completed visits earns
+          you a free deep clean. Plans start once your baseline clean is approved.
         </p>
       </div>
 
+      <div role="radiogroup" aria-label="Cleaning plan" className="space-y-3">
       <button
         type="button"
+        role="radio"
+        aria-checked={plan === null}
         onClick={() => onPlan(null)}
         className={clsx(
           "flex w-full items-center gap-3 rounded-2xl border-2 bg-card p-4 text-left transition active:scale-[0.99]",
@@ -60,6 +63,8 @@ export function PlanStep({
             <button
               key={p.id}
               type="button"
+              role="radio"
+              aria-checked={on}
               onClick={() => onPlan(p.id)}
               className={clsx(
                 "relative w-full overflow-hidden rounded-2xl border-2 bg-card text-left shadow-card transition active:scale-[0.99]",
@@ -86,7 +91,7 @@ export function PlanStep({
                   <span className="mt-2 flex flex-wrap gap-1.5">
                     <Tag>{pct(p.maintenance_discount)} off maintenance</Tag>
                     <Tag>
-                      {p.deep_credits_per_year} deep credit{p.deep_credits_per_year === 1 ? "" : "s"}/yr
+                      About {p.deep_credits_per_year} free deep clean{p.deep_credits_per_year === 1 ? "" : "s"}/yr
                     </Tag>
                     {p.rush_discount > 0 && (
                       <Tag>{p.rush_discount >= 1 ? "Free rush" : `${pct(p.rush_discount)} off rush`}</Tag>
@@ -108,6 +113,7 @@ export function PlanStep({
           );
         })
       )}
+      </div>
     </div>
   );
 }

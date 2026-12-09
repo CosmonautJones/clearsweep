@@ -200,6 +200,8 @@ export function RoomTaskCard({
                   <li key={c.label}>
                     <button
                       type="button"
+                      role="checkbox"
+                      aria-checked={c.done}
                       disabled={!editable}
                       onClick={() => toggleCheckpoint(i)}
                       className={clsx(
@@ -325,10 +327,24 @@ export function RoomTaskCard({
               </div>
             ) : (
               <>
-                <Button full variant={hasAfter ? "primary" : "secondary"} disabled={!hasAfter} loading={busy} onClick={() => setCompleted(true)}>
+                <Button
+                  full
+                  variant={hasAfter && (flagged || hasBefore) ? "primary" : "secondary"}
+                  disabled={!hasAfter || (!flagged && !hasBefore)}
+                  loading={busy}
+                  onClick={() => setCompleted(true)}
+                >
                   <Check className="h-4 w-4" /> Mark room complete
                 </Button>
-                {!hasAfter && <p className="text-center text-xs text-ink-3">Add an After photo to complete this room.</p>}
+                {(!hasAfter || (!flagged && !hasBefore)) && (
+                  <p className="text-center text-xs text-ink-3">
+                    {!flagged && !hasBefore && !hasAfter
+                      ? "Add a Before and an After photo to complete this room."
+                      : !flagged && !hasBefore
+                        ? "Add a Before photo to complete this room."
+                        : "Add an After photo to complete this room."}
+                  </p>
+                )}
                 {hasAfter && cps.length > 0 && cpDone < cps.length && (
                   <p className="text-center text-xs text-ink-3">
                     {cps.length - cpDone} checklist item{cps.length - cpDone === 1 ? "" : "s"} still open.

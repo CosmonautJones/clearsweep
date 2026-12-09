@@ -53,7 +53,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/demo/compose_walkthrough.py --dir demo-output \
-            --version "${{ github.event.inputs.app_version || '0.9.0' }}"
+            --logo public/brand/scrubsite-logo-600.png \
+            --version "${{ github.event.inputs.app_version || '1.9.2' }}"
       - name: Publish the raw takes and the video to the media branch
         if: ${{ !cancelled() }}
         run: |

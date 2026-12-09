@@ -53,3 +53,19 @@ export function uniqueRoomName(base: string, existing: string[]): string {
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
 }
+
+/**
+ * Starting room list from the counts given on step 1, so the customer isn't asked twice:
+ * kitchen, living room, then one row per bedroom and bathroom (a half bath counts as one).
+ */
+export function starterRooms(bedrooms: number, bathrooms: number, max = 20): { name: string; type: RoomType }[] {
+  const beds = Math.max(0, Math.min(10, Math.round(bedrooms || 0)));
+  const baths = Math.max(0, Math.min(10, Math.ceil(bathrooms || 0)));
+  const out: { name: string; type: RoomType }[] = [
+    { name: "Kitchen", type: "kitchen" },
+    { name: "Living Room", type: "living" },
+  ];
+  for (let i = 1; i <= beds; i++) out.push({ name: beds === 1 ? "Bedroom" : `Bedroom ${i}`, type: "bedroom" });
+  for (let i = 1; i <= baths; i++) out.push({ name: baths === 1 ? "Bathroom" : `Bathroom ${i}`, type: "bathroom" });
+  return out.slice(0, max);
+}

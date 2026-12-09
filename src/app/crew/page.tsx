@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
-import { AlertTriangle, ChevronRight, Moon, Navigation, Power, Radar, Zap } from "lucide-react";
+import { AlertTriangle, ChevronRight, LayoutList, Map as MapIcon, Moon, Navigation, Power, Radar, Zap } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, ErrorNote, PageLoader, StatusBadge } from "@/components/ui";
 import { JobMap, type MapHub, type MapPin } from "@/components/map/JobMap";
@@ -33,7 +33,7 @@ import { supabase } from "@/lib/supabase";
 import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
 import { DEFAULT_CENTER, milesBetween } from "@/lib/geo";
 import { STATUS_LABEL, errMsg, money } from "@/lib/format";
-import type { Hub, Job, JobStatus } from "@/lib/types";
+import type { Hub, Job, JobRoom, JobStatus } from "@/lib/types";
 import { num } from "@/lib/types";
 
 const RADII = [10, 25, 50] as const;
@@ -80,6 +80,8 @@ export default function CrewRadarPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<"closest" | "pay" | "soonest">("closest");
+  const [listView, setListView] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" | "success" } | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
   // 0.8.1: the accept was refused because this cleaner already has a clean in that arrival window.
@@ -95,38 +97,56 @@ export default function CrewRadarPage() {
       startOfDay.setHours(0, 0, 0, 0);
       const [openRes, mineRes, doneRes] = await Promise.all([
         paused
-          ? Promise.resolve({ data: [] as Job[], error: null })
-          : sb.from("jobs").select("*").eq("status", "open").order("scheduled_window", { ascending: true }),
+          ? Promise.resolve({ data: [] as (Job & { job_rooms?: JobRoom[] })[], error: null, fromRpc: true })
+          : sb.rpc("crew_radar_jobs", { p_radius_miles: 50 }).then(async (r) => {
+              if (!r.error && Array.isArray(r.data)) {
+                return { data: r.data as (Job & { job_rooms?: JobRoom[] })[], error: null, fromRpc: true };
+              }
+              const legacy = await sb.from("jobs").select("*").eq("status", "open").order("scheduled_window", { ascending: true });
+              return { data: (legacy.data ?? []) as (Job & { job_rooms?: JobRoom[] })[], error: legacy.error, fromRpc: false };
+            }),
         sb.from("jobs").select("*").eq("crew_id", uid).in("status", ACTIVE_STATUSES).order("scheduled_window"),
         sb
           .from("jobs")
-          .select("id, crew_payout, approved_at, completed_at, submitted_at")
+          .select("id, crew_payout, tip_amount, approved_at, completed_at, submitted_at")
           .eq("crew_id", uid)
           .eq("status", "completed")
           .gte("updated_at", startOfDay.toISOString()),
       ]);
       if (openRes.error) throw openRes.error;
       if (mineRes.error) throw mineRes.error;
-      const open = ((openRes.data ?? []) as Job[]).map(normalizeJob);
+      const openRaw = openRes.data ?? [];
+      const open = openRaw.map((j) => normalizeJob(j as Job));
       const mine = ((mineRes.data ?? []) as Job[]).map(normalizeJob);
       const [rooms, names] = await Promise.all([
-        fetchRoomsByJob(open.map((j) => j.id)),
-        fetchNames([...open, ...mine].map((j) => j.customer_id)),
+        openRes.fromRpc ? Promise.resolve({} as Record<string, JobRoom[]>) : fetchRoomsByJob(open.map((j) => j.id)),
+        fetchNames([...(openRes.fromRpc ? [] : open), ...mine].map((j) => j.customer_id).filter(Boolean)),
       ]);
       if (seq !== loadSeq.current) return; // a newer load superseded this one
       setOpenJobs(
-        open.map((j) => ({
-          ...j,
-          rooms: rooms[j.id] ?? [],
-          customerName: names[j.customer_id] ?? "Customer",
-          distance: j.lat != null && j.lng != null ? milesBetween(center[0], center[1], j.lat, j.lng) : null,
-        })),
+        open.map((j, idx) => {
+          const raw = openRaw[idx] as (Job & { job_rooms?: JobRoom[]; distance_miles?: number | null }) | undefined;
+          const jobRooms = openRes.fromRpc ? (raw?.job_rooms ?? []) : (rooms[j.id] ?? []);
+          const dist =
+            openRes.fromRpc && raw?.distance_miles != null
+              ? num(raw.distance_miles)
+              : j.lat != null && j.lng != null
+                ? milesBetween(center[0], center[1], j.lat, j.lng)
+                : null;
+          return {
+            ...j,
+            address_redacted: openRes.fromRpc ? true : j.address_redacted,
+            rooms: jobRooms,
+            customerName: j.customer_id ? (names[j.customer_id] ?? "Customer") : "Customer",
+            distance: dist,
+          };
+        }),
       );
       setActive(mine.map((j) => ({ ...j, customerName: names[j.customer_id] ?? "Customer" })).sort(byAttention));
-      // Today: completed today + everything awaiting the customer's walk-through.
-      const doneToday = ((doneRes.data ?? []) as Pick<Job, "crew_payout" | "approved_at" | "completed_at" | "submitted_at">[])
+      // Today: completed today (including tips) + everything awaiting the customer's walk-through.
+      const doneToday = ((doneRes.data ?? []) as Pick<Job, "crew_payout" | "tip_amount" | "approved_at" | "completed_at" | "submitted_at">[])
         .filter((j) => isToday(earnedAt(j)))
-        .reduce((s, j) => s + payoutOf(j), 0);
+        .reduce((s, j) => s + payoutOf(j) + num(j.tip_amount), 0);
       const pending = mine.filter((j) => j.status === "pending_review").reduce((s, j) => s + payoutOf(j), 0);
       setToday(Math.round((doneToday + pending) * 100) / 100);
       setLoadError(null);
@@ -168,9 +188,15 @@ export default function CrewRadarPage() {
     };
   }, []);
 
-  // Live: new jobs appear, taken jobs disappear. RLS scopes which rows we hear about.
+  // Live: new jobs appear (via notifications even under tight open-job RLS), taken jobs disappear.
   const loadSoon = useDebouncedCallback(load, 250);
-  useRealtime([{ table: "jobs" }], () => loadSoon(), [loadSoon]);
+  // Only this cleaner's jobs: the database never sends a cleaner anyone else's job changes anyway, and the
+  // filter spares it a permission check per cleaner on every change. New offers arrive as notifications.
+  useRealtime(
+    uid ? [{ table: "jobs", filter: `crew_id=eq.${uid}` }, { table: "notifications", filter: `user_id=eq.${uid}` }] : [],
+    () => loadSoon(),
+    [loadSoon, uid],
+  );
 
   useEffect(() => {
     const t = setInterval(load, POLL_MS);
@@ -182,13 +208,36 @@ export default function CrewRadarPage() {
     };
   }, [load]);
 
+  const pickRadius = (r: number) => {
+    setRadius(r);
+    void supabase().rpc("save_crew_profile", { p_radius_miles: r });
+  };
+
+  const hasConflict = useCallback(
+    (offer: RadarJob) => {
+      const aStart = new Date(offer.scheduled_window).getTime();
+      const aEnd = offer.scheduled_end ? new Date(offer.scheduled_end).getTime() : aStart + 2 * 3_600_000;
+      return active.some((m) => {
+        if (!["accepted", "in_progress", "scope_adjustment_pending"].includes(m.status)) return false;
+        const bStart = new Date(m.scheduled_window).getTime();
+        const bEnd = m.scheduled_end ? new Date(m.scheduled_end).getTime() : bStart + 2 * 3_600_000;
+        return aStart < bEnd && bStart < aEnd;
+      });
+    },
+    [active],
+  );
+
   const { inRadius, beyond } = useMemo(() => {
-    const all = [...(openJobs ?? [])].sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9));
+    const all = [...(openJobs ?? [])].sort((a, b) => {
+      if (sortBy === "pay") return payoutOf(b) - payoutOf(a);
+      if (sortBy === "soonest") return new Date(a.scheduled_window).getTime() - new Date(b.scheduled_window).getTime();
+      return (a.distance ?? 1e9) - (b.distance ?? 1e9);
+    });
     return {
       inRadius: all.filter((j) => j.distance == null || j.distance <= radius),
       beyond: all.filter((j) => j.distance != null && j.distance > radius),
     };
-  }, [openJobs, radius]);
+  }, [openJobs, radius, sortBy]);
 
   const offers = useMemo(() => (online ? inRadius : []), [online, inRadius]);
 
@@ -369,9 +418,9 @@ export default function CrewRadarPage() {
                   key={r}
                   role="radio"
                   aria-checked={radius === r}
-                  onClick={() => setRadius(r)}
+                  onClick={() => pickRadius(r)}
                   className={clsx(
-                    "h-8 rounded-full px-3 text-xs font-bold transition",
+                    "h-9 rounded-full px-3 text-xs font-bold transition",
                     radius === r ? "bg-white text-zinc-950" : "text-zinc-400",
                   )}
                 >
@@ -442,17 +491,56 @@ export default function CrewRadarPage() {
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between px-5 pb-2 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-2 pt-3">
               <div>
                 <h2 className="text-base font-extrabold">
                   {offers.length ? `${offers.length} offer${offers.length === 1 ? "" : "s"} near you` : "No offers right now"}
                 </h2>
-                <p className="text-xs text-ink-3">Within {radius} mi · closest first</p>
+                <p className="text-xs text-ink-3">
+                  Within {radius} mi · {sortBy === "closest" ? "closest first" : sortBy === "pay" ? "highest pay" : "soonest first"}
+                </p>
               </div>
-              <span className="flex items-center gap-1 text-xs font-bold text-brand">
-                <Zap className="h-3.5 w-3.5" /> Live
-              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setListView((v) => !v)}
+                  aria-pressed={listView}
+                  className="inline-flex h-9 items-center gap-1 rounded-full bg-surface-2 px-3 text-xs font-bold text-ink-2 hover:bg-line"
+                >
+                  {listView ? <MapIcon className="h-3.5 w-3.5" /> : <LayoutList className="h-3.5 w-3.5" />}
+                  {listView ? "Carousel" : "List"}
+                </button>
+                <span className="flex items-center gap-1 text-xs font-bold text-brand">
+                  <Zap className="h-3.5 w-3.5" /> Live
+                </span>
+              </div>
             </div>
+
+            {offers.length > 1 && (
+              <div className="flex gap-1.5 px-5 pb-2" role="radiogroup" aria-label="Sort offers">
+                {(
+                  [
+                    ["closest", "Closest"],
+                    ["pay", "Highest pay"],
+                    ["soonest", "Soonest"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="radio"
+                    aria-checked={sortBy === key}
+                    onClick={() => setSortBy(key)}
+                    className={clsx(
+                      "h-8 rounded-full px-3 text-xs font-bold transition",
+                      sortBy === key ? "bg-ink text-on-ink" : "bg-surface-2 text-ink-2 hover:bg-line",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {loadError && (
               <div className="px-5 pb-2">
@@ -479,18 +567,24 @@ export default function CrewRadarPage() {
               <>
                 <div
                   ref={rail}
-                  onScroll={onRailScroll}
-                  className="relative flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-5 pb-2 pt-1 [scrollbar-width:none]"
+                  onScroll={listView ? undefined : onRailScroll}
+                  className={
+                    listView
+                      ? "space-y-3 px-5 pb-2 pt-1"
+                      : "relative flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-5 pb-2 pt-1 [scrollbar-width:none]"
+                  }
                 >
                   {offers.map((j) => (
                     <RadarJobCard
                       key={j.id}
                       job={j}
+                      fullWidth={listView}
+                      conflict={hasConflict(j)}
                       selected={j.id === selectedId}
                       accepting={acceptingId === j.id}
                       onSelect={() => {
                         setSelectedId(j.id);
-                        scrollToCard(j.id);
+                        if (!listView) scrollToCard(j.id);
                       }}
                       onDetails={() => {
                         setSelectedId(j.id);

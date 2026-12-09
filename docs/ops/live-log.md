@@ -1,21 +1,21 @@
 # Live site log
 
-What has been done to the live ClearSweep site (the `clearsweep-live` Vercel project and its
+What has been done to the live ScrubSite site (built as ClearSweep; the repo and projects keep that name) (the `clearsweep-live` Vercel project and its
 Supabase database), newest first, and how it is set up now. Add an entry whenever a migration is
 applied to live, a setting changes or a production deploy is made by hand.
 
 No secrets go in this file. Name an environment variable, never its value.
 
-## How live is set up (as of 2026-12-05, 11:15 PM Central time)
+## How live is set up (as of 2026-12-08, 10:15 PM Detroit time)
 
 | Thing | State |
 | --- | --- |
-| App version on production | 0.9.0 (merge of PR #20) |
+| App version on production | 1.9.1 (tab titles on reload, overview running totals; PR #32 merged 2026-12-08) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
-| Migrations applied | All 23 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04; see below |
+| Migrations applied | 1–31 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 to 31 on 2026-12-08; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
 | Text messages | Off. No Twilio account yet; `NEXT_PUBLIC_SMS_ENABLED` not set |
-| Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-recurring` `0 15 * * *` |
+| Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-cleanup` `0 7 * * 0`, `clearsweep-overdue` `*/10 * * * *`, `clearsweep-photo-cleanup` `30 7 * * 0`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-rate-hits-cleanup` `15 4 * * *`, `clearsweep-recurring` `0 15 * * *` |
 | Extensions | `pg_cron` 1.6.4, `pg_net` 0.20.4 |
 | Notification hand-off | `private.notify_config` set to `https://clearsweep-live.vercel.app/api/notify/dispatch` with a 64-character secret that matches `NOTIFY_SECRET` |
 | Push alerts | On: `NEXT_PUBLIC_VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set for Production; the owner's phone is subscribed and received a test alert |
@@ -43,13 +43,153 @@ No secrets go in this file. Name an environment variable, never its value.
 
 - **The demo database is separate and runs ahead of live on purpose.** Preview deployments and the
   public demo use the demo Supabase project (simulated payments, demo accounts). A new migration is
-  applied there first and tested before it goes to live. As of 2026-12-04 the demo and live both
-  have migrations 1–22. On the demo, migration 19 was applied without being recorded by the migration
+  applied there first and tested before it goes to live. As of 2026-12-08 the demo and live both
+  have migrations 1–30. On the demo, migration 19 was applied without being recorded by the migration
   tool; its functions were checked against the repo file before 20 was applied.
 - **Migration 22 on live is recorded by the migration tool** under the version stamp of the moment
   it was applied, not the file's own date. Migrations 1–21 on live are not recorded there.
+- **Migrations 24 and 25 on live are recorded in parts** (`v10_security_payments_integrity_part1`–`part7`,
+  `v10_complete_roles_part1`–`part3`), because each file was applied in pieces copied exactly from it.
+  The demo records each as one migration. Every function the two files define matches the file on live.
+- **Older functions on live were applied with Windows line endings.** 21 functions last defined in
+  migrations 1–18 differ from the repo files only by `\r\n` line endings; the logic is the same. A
+  byte-for-byte comparison with the repo will flag them.
 
 ## Log
+
+### 2026-12-08, 10:07–10:15 PM (Detroit time) — 1.9.1 live and on the demo, on Travis's "Ship 1.9.1"
+
+- Migration 31 (`20261209000031_overview_totals.sql`) applied to live at 10:07 PM. Before and after,
+  the owner overview returned exactly the same figures (same fingerprint of the whole answer apart from
+  the map points); `private.overview_totals_drift()` returned `{}`; signed-in users can't read the
+  totals tables.
+- The same migration applied to the demo database at 10:10 PM; drift check `{}` on its 619 cleans.
+- PR #32 (1.9.1) merged; production builds from `main`. The demo project was redeployed by hand from `main`.
+- Not checked in a real browser: a page's tab title after a full reload (checked in the built HTML instead).
+
+### 2026-12-08, 8:15–8:25 PM (Detroit time) — 1.9.0 live, demo brought up to 1.9.0
+
+- Merged PR #30 (1.9.0) into `main`; the production deploy finished with no build or runtime errors. The landing
+  page on the live site shows v1.9.0.
+- Then applied `hardening` (30) to live at 8:18 PM, recorded by the migration tool, with one change from the file
+  as merged: the last step dropped `notifications_undelivered_idx` as a duplicate of `notifications_claimable_idx`,
+  but live never had `notifications_claimable_idx`, so on live that drop would have removed the only index the
+  notification queue uses. The drop now runs only when both indexes exist (the repo file is corrected to match).
+  On live, `notifications_undelivered_idx` is still there.
+- Checked after: `clearsweep-rate-hits-cleanup` runs `15 4 * * *` (9 cron jobs in all); `crew_invite_info` answers
+  `valid: false` for a made-up token; `audit_logs_actor_idx` and `crew_payouts_created_by_idx` were already on live
+  as partial indexes, so those two steps changed nothing.
+- Demo: applied the same corrected `hardening` (30) at 8:19 PM (the demo had both indexes, so it dropped the
+  duplicate), then deployed the demo by hand from `main` at commit `7153745`; it shows v1.9.0. The demo database
+  now has migrations 1–30, the same as live.
+- Clicked through on the demo as Sam (booking: plan credits wording, rooms started from the home's bed and bath
+  counts, optional photos, "Your home" line and "base price (covers homes up to …)" in the estimate) and as the
+  owner at laptop width (left-hand menu, Needs attention listing booked cleans not started and missed cleans).
+  Two-step sign-in shows only on the live owner account, so it wasn't clicked through.
+
+### 2026-12-08, 8:10–8:20 PM (Detroit time) — 1.5.0 to 1.8.0 live, on Travis's "get it live"
+
+- Applied to live, in order, each copied exactly from its repo file and recorded by the migration tool:
+  `missed_clean_alerts` (26, 8:10 PM), `booking_clarity` (27, 8:11 PM), `owner_two_step` (28, 8:12 PM),
+  `scale_and_photo_cleanup` (29, 8:14 PM). Before each, the function it replaces was compared with the live
+  copy: `compute_quote_base` matched migration 24 exactly, `owner_overview_base` matched except the demand
+  filter (and Windows line endings), and `is_owner` was the plain owner check.
+- Checked after: `clearsweep-overdue` runs `*/10 * * * *`; `clearsweep-photo-cleanup` runs `30 7 * * 0`;
+  `notifications_once_idx` covers `review_reminder`, `visit_reminder`, `late_start`, `no_cleaner`;
+  `app_settings.photo_keep_days` = 180; `photo_cleanup_batch` finds 0 photos due (24 photos stored, all in use
+  or recent). No owner has a verified two-step factor yet, so owner access is unchanged until one is added.
+- Merged PRs #26 (1.5.0), #27 (1.6.0), #28 (1.7.0) and #29 (1.8.0) into `main`, each right after its migration.
+- Then 1.9.0 (PR #30): see the entry above.
+
+### 2026-12-08, night (Detroit time) — 1.9.0 hardening and polish (built; live since 2026-12-08, see above)
+
+- Draft PR for 1.9.0, stacked on 1.8.0, with migration 30 (`20261209000030_hardening.sql`). Nothing applied
+  to live and nothing deployed.
+- Demo database: migration 30 not applied yet. `tests/hardening.sql` passed on the demo inside a transaction
+  that was rolled back (the migration's contents were run there and undone).
+- Going live needs, in order: 1.8.0 live first, then **merge and let the production deploy finish**, then
+  apply migration 30 to live, then confirm the `clearsweep-rate-hits-cleanup` cron job exists. (The app goes
+  first this time: 1.9.0 reads the old and new invite answers; 1.8.0 can't read the new one.)
+
+### 2026-12-08, night (Detroit time) — 1.8.0 scale and photo cleanup (built; live since 2026-12-08, see above)
+
+- Draft PR for 1.8.0, stacked on 1.7.0, with migration 29 (`20261209000029_scale_and_photo_cleanup.sql`).
+  Nothing applied to live and nothing deployed.
+- Demo database: migration 29 applied 2026-12-08 (~7:45 PM Detroit) on Travis's go-ahead.
+  `tests/scale-photo-cleanup.sql` passed on the demo (all 5 tests) and was rolled back; nothing left behind.
+- Going live needs, in order: 1.7.0 live first, then apply migration 29 to live, confirm the
+  `clearsweep-photo-cleanup` cron job exists, then merge and let the production deploy finish. The job uses
+  the existing notify config and `NOTIFY_SECRET`; no new setting.
+
+### 2026-12-08, night (Detroit time) — 1.7.0 owner two-step sign-in (built; live since 2026-12-08, see above)
+
+- Draft PR for 1.7.0, stacked on 1.6.0, with migration 28 (`20261209000028_owner_two_step.sql`). Nothing applied
+  to live and nothing deployed.
+- Demo database: migration 28 applied (`is_owner()` now also needs the code once the owner has a verified
+  authenticator). `tests/owner-two-step.sql` passed on the demo and was rolled back. The demo owner has no
+  authenticator, so the demo behaves as before.
+- Going live needs, in order: 1.6.0 live first, then apply migration 28 to live, then merge and let the
+  production deploy finish. Check that Authentication > Multi-Factor in Supabase shows the authenticator app
+  (TOTP) enabled; it is on by default and free.
+- If the owner loses the phone: Supabase > Authentication > Users > the owner > remove the MFA factor. Log it here.
+
+### 2026-12-08, night (Detroit time) — 1.6.0 booking clarity (built; live since 2026-12-08, see above)
+
+- Draft PR for 1.6.0, stacked on 1.5.0, with migration 27 (`20261209000027_booking_clarity.sql`). Nothing applied
+  to live and nothing deployed.
+- Demo database: migration 27 applied (relabels the quote's base line and rewrites the plan perks about credits).
+  `tests/booking-clarity.sql` passed on the demo.
+- Going live needs, in order: 1.5.0 live first, then apply migration 27 to live, then merge and let the
+  production deploy finish.
+
+### 2026-12-08, night (Detroit time) — 1.5.0 missed-clean alerts (built; live since 2026-12-08, see above)
+
+- Draft PR for 1.5.0 with migration 26 (`20261208000026_missed_clean_alerts.sql`). Nothing has been applied to
+  live and nothing is deployed. Live stays on 1.4.0 with 25 migrations and 6 cron jobs.
+- Demo database: migration 26 applied on Travis's yes (2026-12-08, about 7:00 PM). The `clearsweep-overdue` cron job is
+  scheduled there. `tests/missed-clean-alerts.sql` passed on the demo and was rolled back.
+- Going live needs, in order: apply migration 26 to live, confirm the `clearsweep-overdue` cron job exists,
+  then merge and let the production deploy finish.
+
+### 2026-12-08, night (Detroit time) — 1.4.0, ScrubSite blue buttons
+
+- No database change. Buttons, links, highlights and map pins use ScrubSite blue `#0878b8` (white text
+  4.8:1). Error and warning colours stay red and amber, and the emails keep their red to match the
+  Supabase sign-in emails, which were not touched.
+- The theme storage key changed to `scrubsite.theme`, so a phone that had a theme saved starts on blue.
+  The older themes are still in the picker.
+- Deployed the demo from the PR #25 branch first (`78f7f09`) to check the blue in a browser, then
+  merged PR #25 into `main` at the owner's request. Production deploy and the demo redeploy from
+  `main` follow.
+
+### 2026-12-08, evening (Detroit time) — 1.0.0 and the ScrubSite rebrand go live
+
+- **Checked before applying:** `live = true`, `payments_mode = stripe`, 4 profiles, 5 jobs, 10 payments,
+  0 pending notifications, every function the migrations depend on present, and no rows that the new
+  checks would reject.
+- **5:43–5:50 PM** — Applied migration `20261208000024` (security and payments integrity) in 7 parts.
+- **5:55–5:57 PM** — Applied migration `20261208000025` (complete roles: customer CRM, payroll and payouts,
+  refunds, hubs, crew profile, customer billing and skips, audit log, weekly `clearsweep-cleanup` job).
+- Afterwards live and the demo have the same policies, columns, cron jobs and function count. Between
+  the database update and the deploy below, crew on the old 0.9.0 app could not see open jobs on the
+  radar (the new app reads them through `crew_radar_jobs()`).
+- Merged PR #22 (1.1.0–1.3.0: opening animation, Travis's logo art, the app renamed ScrubSite, theme
+  colour `#3ec0fc`, link-preview image) into `release/1.0.0`, then `release/1.0.0` into `main`, at the
+  owner's request. The production deploy and the demo deploy follow below.
+- The Supabase sign-in and invite email templates in `supabase/email-templates/` now say ScrubSite, but they
+  only change once pasted into the live project's Auth settings.
+
+### 2026-12-08 (Detroit time)
+
+- **Status, nothing changed on live:** live still runs 0.9.0 (production deploy of `a618416`, merge of
+  PR #21), and the live database has none of the 1.0.0 migrations. 1.0.0 is on the `release/1.0.0`
+  branch with no pull request yet. Its two migrations (`20261208000024`, `20261208000025`) are on the
+  **demo** database only, applied 11:46 and 11:54 AM. Applying them to live comes before 1.0.0 is
+  deployed there. 1.1.0 (opening animation, no database change) is on a draft pull request based on
+  `release/1.0.0`.
+- **1.2.0, nothing changed on live:** Travis's ScrubSite logo art (icons, favicon, header mark and the
+  splash scrubber) was added to the same draft pull request (#22) as 1.2.0. No database change, nothing
+  deployed.
 
 ### 2026-12-05, late evening (Central time) — 0.9.0 live and on the demo
 

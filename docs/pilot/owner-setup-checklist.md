@@ -22,11 +22,16 @@ provide. Nothing here needs code. Do them in this order; items 1–5 unblock pha
    in Supabase → Authentication → Emails → SMTP settings enter Resend's SMTP details. Without
    this, Supabase only sends a handful of test emails per hour.
    In Supabase → Authentication → URL configuration set the Site URL to the live domain.
-   Turn on "Leaked password protection" in Authentication → Policies.
+   Turn on "Leaked password protection" in Authentication → Policies (needs the Supabase Pro plan,
+   $25 a month; on Free, the minimum length of 10 below is the protection).
 6. **Owner account.** Claude locks the demo accounts in the production database before the
    live site points at it. Then she signs up on the live site with her real email and confirms
    it. Tell Claude the email; Claude runs the one-time `go_live` step that makes her the owner
    and wipes everything demo-related from the production database.
+6a. **Two-step sign-in.** After the owner account exists, open the account menu on the live site,
+   Two-step sign-in, Turn on, and scan the QR code with an authenticator app. From then on every
+   owner sign-in asks for the 6-digit code. Keep a second way to reach Supabase: if the phone is
+   lost, the factor is removed in Supabase → Authentication → Users.
 7. **Supabase Auth settings** (Authentication → Policies / URL configuration): minimum
    password length 10, email confirmation on, and add `/login`, `/reset-password` and
    `/invite/*` on the live domain to the redirect allow-list.

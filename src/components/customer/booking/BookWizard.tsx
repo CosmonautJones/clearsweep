@@ -41,6 +41,7 @@ import { dayFromKey } from "@/lib/monthGrid";
 import { TimeEstimateStep } from "./TimeEstimateStep";
 import { draftPrefix, readDraft, saveDraft, type BookingDraft } from "./draft";
 import { useQuote, type QuoteInput } from "./useQuote";
+import { starterRooms } from "../rooms";
 
 type StepId = "home" | "plan" | "rooms" | "time";
 
@@ -124,9 +125,10 @@ export function BookWizard() {
     condition: "moderate" as Condition,
   }));
   const [rooms, setRooms] = useState<RoomForm[]>(saved?.rooms ?? []);
-  const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? "");
-  const [entryNotes, setEntryNotes] = useState(saved?.entry ?? "");
+  const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? profile?.default_layout_notes ?? "");
+  const [entryNotes, setEntryNotes] = useState(saved?.entry ?? profile?.default_entry_notes ?? "");
   const [prefilled, setPrefilled] = useState(false);
+  const [seeded, setSeeded] = useState(false);
   const days = useMemo(() => nextDays(14), []);
   // Default to the first window a full day out, so the first estimate isn't a rush price.
   const [initial] = useState(() => {
@@ -153,6 +155,31 @@ export function BookWizard() {
   const [error, setError] = useState<string | null>(null);
   const checkoutKey = useRef<string | null>(saved?.request ?? null);
   const bookedId = useRef<string | null>(null);
+
+  // If the customer edits their booking details after closing checkout, mint a fresh request_id
+  // so modified parameters never collide with an earlier checkout session.
+  const quoteSig = JSON.stringify({
+    bookingType,
+    tier,
+    plan,
+    addr: home.address,
+    sqft: home.sqft,
+    beds: home.bedrooms,
+    baths: home.bathrooms,
+    cond: home.condition,
+    day: day ? dayKey(day) : null,
+    win,
+    rc: rooms.length,
+  });
+  const lastCheckoutSig = useRef<string | null>(null);
+  useEffect(() => {
+    if (checkoutOpen) {
+      lastCheckoutSig.current = quoteSig;
+    } else if (lastCheckoutSig.current && lastCheckoutSig.current !== quoteSig) {
+      checkoutKey.current = null;
+      lastCheckoutSig.current = null;
+    }
+  }, [checkoutOpen, quoteSig]);
 
   const leaving = useRef(false);
   const draft: BookingDraft = useMemo(() => ({
@@ -256,7 +283,7 @@ export function BookWizard() {
     };
   }, [hasBaseline, uid]);
 
-  // ---- returning clients: prefill rooms (names + types) from the baseline job ----
+  // ---- returning clients: prefill rooms (names, types & baseline reference photos) from the baseline job ----
   const baselineId = profile?.baseline_job_id ?? null;
   const prefillTried = useRef(!!saved);
   useEffect(() => {
@@ -264,15 +291,19 @@ export function BookWizard() {
     prefillTried.current = true;
     supabase()
       .from("job_rooms")
-      .select("room_name, room_type, sort_order")
+      .select("room_name, room_type, sort_order, crew_after_photo_url, customer_photo_url")
       .eq("job_id", baselineId)
       .order("sort_order")
       .then(({ data }) => {
         if (!data?.length) return;
         const out: RoomForm[] = [];
-        for (const r of (data as { room_name: string; room_type: RoomType | null }[]).slice(0, MAX_ROOMS))
-          out.push(newRoom(r.room_name, r.room_type ?? "other", out.map((o) => o.room_name)));
-        // Runs on mount while the customer is still on step 1, so rooms are empty in practice.
+        for (const r of (data as { room_name: string; room_type: RoomType | null; crew_after_photo_url?: string | null; customer_photo_url?: string | null }[]).slice(0, MAX_ROOMS)) {
+          const item = newRoom(r.room_name, r.room_type ?? "other", out.map((o) => o.room_name));
+          // Reuse baseline photo by default so repeat customers can book in seconds (or tap Retake for any changed room).
+          const basePhoto = r.crew_after_photo_url || r.customer_photo_url || null;
+          if (basePhoto) item.customer_photo_url = basePhoto;
+          out.push(item);
+        }
         setRooms((prev) => (prev.length ? prev : out));
         setPrefilled(true);
       });
@@ -350,7 +381,8 @@ export function BookWizard() {
   const ok: Record<StepId, boolean> = {
     home: !!coords && !outOfArea && !tokenMissing,
     plan: !outOfArea,
-    rooms: rooms.length > 0 && missingPhotos === 0 && !unnamed && !outOfArea,
+    // Photos help the cleaner but are optional: a missing one never blocks booking.
+    rooms: rooms.length > 0 && !unnamed && !outOfArea,
     time: timeOk && !!quote && !quoteLoading && !quoteError && !outOfArea,
   };
   // With real cards an amount under Stripe's minimum is waived, so it is never promised as due.
@@ -368,10 +400,10 @@ export function BookWizard() {
         ? outOfArea
       : step === "rooms" && rooms.length === 0
         ? "Add at least one room"
-        : step === "rooms" && missingPhotos > 0
-          ? `Add an overview photo for every room (${missingPhotos} missing)`
-          : step === "rooms" && unnamed
+        : step === "rooms" && unnamed
             ? "Give every room a name"
+            : step === "rooms" && missingPhotos > 0
+              ? `${missingPhotos} room${missingPhotos === 1 ? "" : "s"} without a photo (optional)`
             : step === "time" && !timeOk
               ? "Pick a day and arrival window"
               : quoteError
@@ -382,6 +414,14 @@ export function BookWizard() {
 
   const go = (i: number) => {
     setError(null);
+    // First visit to the rooms step: start from the bed and bath counts given on step 1.
+    if (steps[i] === "rooms" && rooms.length === 0 && !prefilled) {
+      const seeded: RoomForm[] = [];
+      for (const r of starterRooms(home.bedrooms, home.bathrooms, MAX_ROOMS))
+        seeded.push(newRoom(r.name, r.type, seeded.map((o) => o.room_name)));
+      setRooms((prev) => (prev.length ? prev : seeded));
+      setSeeded(true);
+    }
     setStepIdx(i);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -612,8 +652,11 @@ export function BookWizard() {
     ? [
         ...quote.lines,
         { label: "Clean total", amount: quote.total, muted: true },
-        { label: `Due today (${pct(quote.deposit_pct)} deposit)`, amount: quote.deposit },
-        { label: "Balance on approval or when the review window expires", amount: quote.balance, muted: true },
+        {
+          label: dueToday === 0 && quote.deposit > 0 ? "Due today (deposit under $0.50 waived)" : `Due today (${pct(quote.deposit_pct)} deposit)`,
+          amount: dueToday,
+        },
+        { label: "Balance on approval or when the review window expires", amount: Math.max(0, quote.total - dueToday), muted: true },
       ]
     : [];
 
@@ -622,6 +665,7 @@ export function BookWizard() {
       <StepIndicator
         steps={steps.map((s) => STEP_LABEL[s])}
         current={Math.min(stepIdx, steps.length - 1)}
+        onJump={(i) => go(i)}
         backLabel={stepIdx === 0 ? "Cancel" : "Back"}
         onBack={() => {
           if (stepIdx > 0) return go(stepIdx - 1);
@@ -683,6 +727,7 @@ export function BookWizard() {
           layoutNotes={layoutNotes}
           onLayoutNotes={setLayoutNotes}
           prefilledFromBaseline={prefilled}
+          seededFrom={seeded && !prefilled ? { bedrooms: home.bedrooms, bathrooms: home.bathrooms } : null}
         />
       )}
       {step === "time" && (
@@ -698,6 +743,8 @@ export function BookWizard() {
             error={quoteError}
             bookingType={bookingType}
             roomCount={rooms.length}
+            // Plan and credit cleans are priced from the baseline home, so only show the size typed here when it is used.
+            home={bookingType === "baseline_deep" || bookingType === "one_time" ? { sqft: home.sqft, bedrooms: home.bedrooms, bathrooms: home.bathrooms } : undefined}
           />
           <div className="mt-3">
             <ErrorNote>{error}</ErrorNote>

@@ -9,9 +9,9 @@ import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
  * caption timeline saved beside it. scripts/demo/compose_walkthrough.py later lays the phone video
  * on a 1920x1080 stage with the captions beside it.
  *
- * The ScrubSite look (name and blue-green colours) is applied in the recorded page only, so the
- * video matches the pitch while the app's own rebrand is still in review. Nothing is changed on the
- * server, and BRAND_OVERLAY=0 records the app exactly as it is.
+ * The app carries the ScrubSite name itself from 1.1.0, so pages are recorded as they are.
+ * BRAND_OVERLAY=1 re-applies the on-screen rename used for builds older than that (recorded page
+ * only; nothing is changed on the server).
  */
 
 export const OUT_DIR =
@@ -24,7 +24,7 @@ const BRAND = {
   brandDark: process.env.DEMO_BRAND_DARK || "#0b6fa6",
   brandSoft: process.env.DEMO_BRAND_SOFT || "#e1f2fb",
 };
-const OVERLAY = process.env.BRAND_OVERLAY !== "0";
+const OVERLAY = process.env.BRAND_OVERLAY === "1";
 
 /** Runs in every recorded page before the app's own scripts. */
 function initScript({

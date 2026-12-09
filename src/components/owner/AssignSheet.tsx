@@ -191,18 +191,19 @@ export function AssignSheet({
                 const isCurrent = c.id === current;
                 const on = pick === c.id;
                 const taken = !isCurrent && busyWith.has(c.id);
+                const needsChecks = !isCurrent && unchecked.has(c.id);
                 return (
                   <li key={c.id}>
                     <button
                       type="button"
                       role="radio"
                       aria-checked={on}
-                      disabled={busy || isCurrent || taken}
+                      disabled={busy || isCurrent || taken || needsChecks}
                       onClick={() => setPick(c.id)}
                       className={clsx(
                         "flex min-h-14 w-full items-center gap-3 rounded-2xl border-2 px-3 py-2.5 text-left transition active:scale-[0.99]",
                         on ? "border-brand bg-brand-soft" : "border-line bg-card",
-                        (isCurrent || taken) && "bg-surface-2",
+                        (isCurrent || taken || needsChecks) && "bg-surface-2 opacity-80",
                       )}
                     >
                       <span
@@ -215,7 +216,7 @@ export function AssignSheet({
                           {c.online ? "Online" : "Offline"} · {activeJobsLabel(c.active_jobs)}
                         </span>
                         {taken && <span className="mt-0.5 block text-xs font-semibold text-amber-800">Already has a clean in this arrival window</span>}
-                        {unchecked.has(c.id) && !isCurrent && (
+                        {needsChecks && (
                           <span className="mt-0.5 block text-xs font-semibold text-amber-800">ID and background checks not on file yet</span>
                         )}
                       </span>
@@ -223,6 +224,8 @@ export function AssignSheet({
                         <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800">Assigned now</span>
                       ) : taken ? (
                         <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">Busy then</span>
+                      ) : needsChecks ? (
+                        <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">Needs checks</span>
                       ) : (
                         <span
                           aria-hidden

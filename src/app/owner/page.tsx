@@ -1,12 +1,14 @@
 "use client";
 
 import clsx from "clsx";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowRight,
   BadgeDollarSign,
   Building2,
+  CalendarRange,
   CalendarSync,
   CheckCircle2,
   CircleDollarSign,
@@ -16,6 +18,7 @@ import {
   Navigation,
   PiggyBank,
   Route,
+  Server,
   UserPlus,
   Users,
   Wallet,
@@ -28,17 +31,52 @@ import { UnpaidBalances } from "@/components/owner/UnpaidBalances";
 import { CancelFees, RatingsPanel } from "@/components/owner/FeesAndRatings";
 import { hubRadius, nextHubInsight, useHubs, useOverview, useRateCard } from "@/components/owner/data";
 import { opsRpc } from "@/components/ops/rpc";
-import { money } from "@/lib/format";
-import { opsErrorMessage, recurringResult } from "@/lib/ops";
+import { supabase } from "@/lib/supabase";
+import { money, windowLabel } from "@/lib/format";
+import { isNotSetUp, opsErrorMessage, recurringResult } from "@/lib/ops";
+import { attentionCount, attentionList, attentionRows, type AttentionJob } from "@/lib/attention";
 import { DEFAULT_CENTER } from "@/lib/geo";
+import { IS_LIVE } from "@/lib/mode";
+import { usePaymentsMode } from "@/lib/payments/usePaymentsMode";
 import type { JobStatus } from "@/lib/types";
+
+type PeriodId = "week" | "30d" | "all";
+interface OverviewInsights {
+  period_revenue: number;
+  period_payouts: number;
+  period_tips: number;
+  period_completed: number;
+  unassigned_24h: AttentionJob[];
+  late_starts: AttentionJob[];
+  late_start_count: number;
+  missed_unfilled: AttentionJob[];
+  missed_unfilled_count: number;
+  pending_scope_count: number;
+  touch_up_count: number;
+}
+function isoDate(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function periodDates(p: PeriodId): { p_from: string | null; p_to: string | null } {
+  const now = new Date();
+  if (p === "all") return { p_from: null, p_to: null };
+  if (p === "week") {
+    const mon = new Date(now);
+    mon.setHours(0, 0, 0, 0);
+    mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+    return { p_from: isoDate(mon), p_to: isoDate(now) };
+  }
+  const d = new Date(now);
+  d.setDate(d.getDate() - 29);
+  return { p_from: isoDate(d), p_to: isoDate(now) };
+}
 
 type MapView = "active" | "open" | "done" | "all";
 /** The map opens on what still needs doing; finished cleans are one tap away. */
 const MAP_VIEWS: { id: MapView; label: string }[] = [
   { id: "active", label: "Upcoming & active" },
   { id: "open", label: "Needs a cleaner" },
-  { id: "done", label: "Completed" },
+  { id: "done", label: "Completed (past year)" },
   { id: "all", label: "All" },
 ];
 function inMapView(status: JobStatus, view: MapView): boolean {
@@ -54,10 +92,53 @@ export default function OwnerOverview() {
   const { data, error, loading, reload } = useOverview();
   const { hubs } = useHubs();
   const { rate } = useRateCard();
+  const paymentsMode = usePaymentsMode();
   const [sel, setSel] = useState<string | null>(null);
   const [mapView, setMapView] = useState<MapView>("active");
+  const [period, setPeriod] = useState<PeriodId>("30d");
+  const [insights, setInsights] = useState<OverviewInsights | null>(null);
 
-  const hub = hubs?.find((h) => h.active) ?? hubs?.[0] ?? null;
+  const loadInsights = useCallback(async () => {
+    const { p_from, p_to } = periodDates(period);
+    const { data: res, error: e } = await supabase().rpc("owner_overview_insights", { p_from, p_to });
+    if (e) {
+      if (isNotSetUp(e)) setInsights(null);
+      return;
+    }
+    if (res && typeof res === "object") {
+      const r = res as Record<string, unknown>;
+      setInsights({
+        period_revenue: Number(r.period_revenue) || 0,
+        period_payouts: Number(r.period_payouts) || 0,
+        period_tips: Number(r.period_tips) || 0,
+        period_completed: Number(r.period_completed) || 0,
+        unassigned_24h: attentionList(r.unassigned_24h),
+        late_starts: attentionList(r.late_starts),
+        late_start_count: attentionCount(r.late_start_count, attentionList(r.late_starts)),
+        missed_unfilled: attentionList(r.missed_unfilled),
+        missed_unfilled_count: attentionCount(r.missed_unfilled_count, attentionList(r.missed_unfilled)),
+        pending_scope_count: Number(r.pending_scope_count) || 0,
+        touch_up_count: Number(r.touch_up_count) || 0,
+      });
+    }
+  }, [period]);
+
+  useEffect(() => {
+    void loadInsights();
+  }, [loadInsights, data]);
+
+  const activeHubs = useMemo(() => (hubs ?? []).filter((h) => h.active), [hubs]);
+  const mapHubs = useMemo(
+    () =>
+      activeHubs.map((h) => ({
+        lat: h.lat,
+        lng: h.lng,
+        label: h.name,
+        freeRadiusMiles: hubRadius(h, rate),
+      })),
+    [activeHubs, rate],
+  );
+  const hub = activeHubs[0] ?? hubs?.[0] ?? null;
   const center: [number, number] = hub ? [hub.lat, hub.lng] : DEFAULT_CENTER;
   const radius = hubRadius(hub, rate);
 
@@ -115,10 +196,132 @@ export default function OwnerOverview() {
       {/* Guidance for a business with no jobs yet; gone once the first one exists. */}
       {hubs && <FirstSteps totalJobs={totalJobs} rate={rate} hub={hub} />}
 
+      {/* Urgent operational attention */}
+      {insights &&
+        (insights.unassigned_24h.length > 0 ||
+          insights.late_start_count > 0 ||
+          insights.missed_unfilled_count > 0 ||
+          insights.pending_scope_count > 0 ||
+          insights.touch_up_count > 0) && (
+        <section className="rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-4 dark:border-amber-500/40 dark:bg-amber-950/30">
+          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" /> Needs attention now
+          </div>
+          <div className="mt-2 space-y-2">
+            {attentionRows(insights).map((row) => (
+              <Link
+                key={`${row.kind}-${row.job.id}`}
+                href={`/owner/jobs?job=${row.job.id}`}
+                className="flex items-center justify-between gap-2 rounded-xl bg-card px-3 py-2 text-sm shadow-sm hover:bg-surface-2"
+              >
+                <div className="min-w-0">
+                  <p className={clsx("truncate font-bold", row.kind === "unassigned_soon" ? "text-ink" : "text-danger")}>{row.title}</p>
+                  <p className="truncate text-xs text-ink-3">
+                    {windowLabel(row.job.scheduled_window)} · {row.job.address}
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs font-bold text-brand">{row.action}</span>
+              </Link>
+            ))}
+            <div className="flex flex-wrap gap-2">
+              {insights.late_start_count > 0 && (
+                <Link
+                  href="/owner/jobs?status=accepted"
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1.5 text-xs font-bold text-ink shadow-sm hover:bg-surface-2"
+                >
+                  {insights.late_start_count} booked clean{insights.late_start_count === 1 ? "" : "s"} not started →
+                </Link>
+              )}
+              {insights.missed_unfilled_count > 0 && (
+                <Link
+                  href="/owner/jobs?status=open"
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1.5 text-xs font-bold text-ink shadow-sm hover:bg-surface-2"
+                >
+                  {insights.missed_unfilled_count} missed with no cleaner →
+                </Link>
+              )}
+              {insights.pending_scope_count > 0 && (
+                <Link
+                  href="/owner/jobs?status=scope_adjustment_pending"
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1.5 text-xs font-bold text-ink shadow-sm hover:bg-surface-2"
+                >
+                  {insights.pending_scope_count} pending scope change{insights.pending_scope_count === 1 ? "" : "s"} →
+                </Link>
+              )}
+              {insights.touch_up_count > 0 && (
+                <Link
+                  href="/owner/jobs?status=touch_up"
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1.5 text-xs font-bold text-ink shadow-sm hover:bg-surface-2"
+                >
+                  {insights.touch_up_count} touch-up{insights.touch_up_count === 1 ? "" : "s"} in progress →
+                </Link>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Period revenue strip */}
+      {insights && (
+        <Panel
+          title={
+            <span className="flex items-center gap-1.5">
+              <CalendarRange className="h-4 w-4 text-brand" /> Period summary
+            </span>
+          }
+          action={
+            <div role="group" aria-label="Revenue period" className="flex gap-1">
+              {(
+                [
+                  { id: "week", label: "This week" },
+                  { id: "30d", label: "30 days" },
+                  { id: "all", label: "All time" },
+                ] as { id: PeriodId; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={period === opt.id}
+                  onClick={() => setPeriod(opt.id)}
+                  className={clsx(
+                    "rounded-full border px-2.5 py-1 text-[11px] font-bold transition",
+                    period === opt.id ? "border-ink bg-ink text-on-ink" : "border-line bg-surface text-ink-2 hover:bg-surface-2",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          }
+        >
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-xl bg-surface p-2.5">
+              <p className="text-[11px] font-semibold text-ink-3">Revenue</p>
+              <p className="text-base font-black tabular-nums">{money(insights.period_revenue)}</p>
+              <p className="text-[11px] text-ink-3">{insights.period_completed} completed</p>
+            </div>
+            <div className="rounded-xl bg-surface p-2.5">
+              <p className="text-[11px] font-semibold text-ink-3">Business take</p>
+              <p className="text-base font-black tabular-nums text-brand">
+                {money(Math.round((insights.period_revenue - insights.period_payouts) * 100) / 100)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-surface p-2.5">
+              <p className="text-[11px] font-semibold text-ink-3">Crew payouts</p>
+              <p className="text-base font-bold tabular-nums">{money(insights.period_payouts)}</p>
+            </div>
+            <div className="rounded-xl bg-surface p-2.5">
+              <p className="text-[11px] font-semibold text-ink-3">Crew tips</p>
+              <p className="text-base font-bold tabular-nums">{money(insights.period_tips)}</p>
+            </div>
+          </div>
+        </Panel>
+      )}
+
       {/* Money */}
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
-        <KpiTile tone="brand" label="Completed revenue" icon={CircleDollarSign} value={money(data.revenue_completed)} sub="Approved walk-throughs" />
-        <KpiTile tone="dark" label="Business take" icon={PiggyBank} value={money(take)} sub={margin != null ? `${margin}% after cleaner pay` : "Revenue − payouts"} />
+        <KpiTile tone="brand" label="Revenue, all time" icon={CircleDollarSign} value={money(data.revenue_completed)} sub="Approved walk-throughs" />
+        <KpiTile tone="dark" label="Business take, all time" icon={PiggyBank} value={money(take)} sub={margin != null ? `${margin}% after cleaner pay` : "Revenue − payouts"} />
         <KpiTile label="Cleaner payouts" icon={HandCoins} value={money(data.cleaner_payouts)} sub="On completed jobs" />
         <KpiTile label="Deposits held" icon={Wallet} value={money(data.deposits_held)} sub="Upcoming & active" />
         <KpiTile label="Pipeline value" icon={BadgeDollarSign} value={money(data.pipeline_value)} sub="Not yet completed" />
@@ -172,6 +375,7 @@ export default function OwnerOverview() {
           <JobMap
             center={center}
             radiusMiles={radius}
+            hubs={mapHubs}
             pins={pins}
             selectedId={sel}
             onSelect={(id) => setSel((s) => (s === id ? null : id))}
@@ -239,6 +443,30 @@ export default function OwnerOverview() {
           </div>
         </div>
       </section>
+
+      {/* System health */}
+      <Panel
+        title={
+          <span className="flex items-center gap-1.5">
+            <Server className="h-4 w-4 text-brand" /> System status
+          </span>
+        }
+      >
+        <div className="grid grid-cols-3 gap-2 text-xs">
+          <div className="rounded-xl bg-surface p-2.5">
+            <p className="text-ink-3">Environment</p>
+            <p className="mt-0.5 font-extrabold">{IS_LIVE ? "Live" : "Demo"}</p>
+          </div>
+          <div className="rounded-xl bg-surface p-2.5">
+            <p className="text-ink-3">Payments</p>
+            <p className="mt-0.5 font-extrabold capitalize">{paymentsMode}</p>
+          </div>
+          <div className="rounded-xl bg-surface p-2.5">
+            <p className="text-ink-3">Web Push</p>
+            <p className="mt-0.5 font-extrabold">{process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ? "Configured" : "Off"}</p>
+          </div>
+        </div>
+      </Panel>
     </div>
   );
 }

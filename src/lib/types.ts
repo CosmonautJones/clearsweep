@@ -62,6 +62,11 @@ export interface Profile {
   sms_phone?: string | null;
   sms_consent_at?: string | null;
   sms_opted_out_at?: string | null;
+  /** v1.0: loyalty visit progress toward next deep-clean credit (1 credit per 12 visits), saved defaults, crew availability. */
+  plan_visits_completed?: number;
+  default_entry_notes?: string | null;
+  default_layout_notes?: string | null;
+  crew_availability?: Record<string, boolean> | null;
 }
 
 /** A row of `notifications` as the signed-in user reads it (the bell). */
@@ -90,6 +95,8 @@ export interface Job {
   credits_redeemed: number;
   layout_notes: string | null;
   address: string;
+  /** True on Crew Radar open-job previews where exact street address is hidden until accept. */
+  address_redacted?: boolean;
   lat: number | null;
   lng: number | null;
   accepted_at: string | null;
@@ -352,11 +359,18 @@ export interface JobPerson {
   role: Role;
 }
 
-/** `crew_invite_info(p_token)`. */
+/**
+ * `crew_invite_info(p_token)` (trimmed in 1.9.0). A signed-out visitor gets only a first name and a
+ * hint of the address; `email` is filled only when the signed-in account is the invited one.
+ */
 export interface CrewInviteInfo {
-  email: string | null;
-  full_name: string | null;
   valid: boolean;
+  first_name: string | null;
+  /** e.g. `p•••@example.com`. */
+  email_hint: string | null;
+  /** Null when signed out; otherwise whether the signed-in account is the invited one. */
+  email_matches: boolean | null;
+  email: string | null;
 }
 
 /** `invite_crew(p_email, p_full_name)` — the only time the token is returned. */

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useDebouncedCallback, useRealtime } from "@/lib/realtime";
+import { liveRoomFilter } from "./liveRoomFilter";
 import { usePagedRpc } from "@/components/usePagedRpc";
 import { errMsg } from "@/lib/format";
 import { num, type Job, type JobPhoto, type JobRoom, type JobStatus, type SubscriptionPlan } from "@/lib/types";
@@ -166,11 +167,13 @@ export function useMyJobs(uid: string | undefined, scope: "all" | "current" = "a
   }, [legacy, loadAll, refreshCurrent, refreshPast, scope]);
   const reloadSoon = useDebouncedCallback(load, 250);
 
-  // job_rooms can't be filtered by customer; RLS limits events to rooms this user can see.
+  // Rooms change only on cleans still under way, so listen to those cleans' rooms alone. An unfiltered
+  // job_rooms listener made the database check every room change in the business against every customer.
+  const roomFilter = liveRoomFilter(legacy ? all : current.rows);
   useRealtime(
-    uid ? [{ table: "jobs", filter: `customer_id=eq.${uid}` }, { table: "job_rooms" }] : [],
+    uid ? [{ table: "jobs", filter: `customer_id=eq.${uid}` }, ...(roomFilter ? [{ table: "job_rooms" as const, filter: roomFilter }] : [])] : [],
     () => reloadSoon(),
-    [uid, reloadSoon],
+    [uid, reloadSoon, roomFilter],
   );
 
   const waiting = current.state === "loading" || (scope === "all" && past.state === "loading");

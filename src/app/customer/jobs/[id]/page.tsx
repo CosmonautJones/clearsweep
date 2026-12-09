@@ -228,6 +228,12 @@ export default function JobTrackerPage() {
     for (const r of baselineRooms) if (r.crew_after_photo_url && !m.has(roomKey(r.room_name))) m.set(roomKey(r.room_name), r);
     return m;
   }, [baselineRooms]);
+  const baselinePhotoUrls = useMemo(() => {
+    if (!baselineMap) return undefined;
+    const out = new Map<string, string>();
+    for (const [k, r] of baselineMap) if (r.crew_after_photo_url) out.set(k, r.crew_after_photo_url);
+    return out;
+  }, [baselineMap]);
   const photoMap = useMemo(() => groupPhotos(photos), [photos]);
 
   if (job === undefined) return <PageLoader />;
@@ -298,6 +304,7 @@ export default function JobTrackerPage() {
           job={job}
           rooms={rooms}
           photos={photoMap}
+          baselinePhotos={baselinePhotoUrls}
           onApproved={(s) => {
             setFinalized(s);
             loadJob();
@@ -344,7 +351,7 @@ export default function JobTrackerPage() {
             </span>
             <div className="min-w-0 flex-1">
               <p className="font-extrabold">Finding a crew near you</p>
-              <p className="text-sm text-ink-2">Nearby crews can see your room photos and their payout right now.</p>
+              <p className="text-sm text-ink-2">Nearby crews see your neighborhood, room count, and payout. Your exact address and photos unlock once a cleaner accepts.</p>
             </div>
             {/* Nobody is assigned yet: messages go to the office, which answers as BrightClean. */}
             <ChatButton inline jobId={job.id} otherPartyName="BrightClean" />
@@ -491,11 +498,92 @@ export default function JobTrackerPage() {
       {/* Outside the canCancel guard so the refund/kept result stays visible after status flips to cancelled. */}
       <CancelSheet onCancelled={() => { void loadJob(); void refreshProfile(); }} job={job} open={cancelOpen} onClose={() => setCancelOpen(false)} />
 
-      <SectionTitle>Payments</SectionTitle>
+      <SectionTitle
+        action={
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="text-xs font-bold text-brand hover:underline print:hidden"
+          >
+            Print receipt
+          </button>
+        }
+      >
+        Payments
+      </SectionTitle>
       <PaymentHistory key={job.id + job.status} jobId={job.id} />
+
+      {completed && <ReportIssueCard jobId={job.id} />}
 
       {review && <ActionBarSpacer />}
     </div>
+  );
+}
+
+function ReportIssueCard({ jobId }: { jobId: string }) {
+  const [open, setOpen] = useState(false);
+  const [details, setDetails] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!details.trim()) return;
+    setBusy(true);
+    setErr(null);
+    const { error } = await supabase().rpc("customer_report_issue", { p_job_id: jobId, p_details: details.trim() });
+    setBusy(false);
+    if (error) return setErr(errMsg(error));
+    setSent(true);
+    setDetails("");
+  };
+
+  if (sent) {
+    return (
+      <Card className="p-4 text-sm text-emerald-800 bg-emerald-50 border border-emerald-200">
+        <p className="font-bold">Issue reported to BrightClean</p>
+        <p className="mt-0.5 text-xs">Our team has been notified and will follow up with you promptly.</p>
+      </Card>
+    );
+  }
+
+  return (
+    <Card className="p-4 print:hidden">
+      {!open ? (
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-bold">Something missed or damaged?</p>
+            <p className="text-xs text-ink-3">Report an issue to BrightClean within 30 days.</p>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
+            Report issue
+          </Button>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="space-y-2.5">
+          <p className="text-sm font-bold">Tell BrightClean what happened</p>
+          <textarea
+            rows={3}
+            maxLength={1000}
+            value={details}
+            onChange={(e) => setDetails(e.target.value)}
+            placeholder="Describe the room or item so our team can make it right…"
+            aria-label="Issue details"
+            className="w-full rounded-xl border border-line bg-surface-2 p-3 text-sm"
+          />
+          <ErrorNote>{err}</ErrorNote>
+          <div className="flex gap-2">
+            <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" loading={busy} disabled={!details.trim()}>
+              Send to BrightClean
+            </Button>
+          </div>
+        </form>
+      )}
+    </Card>
   );
 }
 

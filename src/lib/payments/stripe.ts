@@ -199,7 +199,9 @@ export function fromPaymentIntent(pi: ApiPaymentIntent): Intent {
     status: pi.status,
     amount: cents(pi.amount),
     amountReceived: cents(pi.amount_received),
-    amountRefunded: charge?.refunded ? Math.max(cents(charge.amount_refunded), 1) : cents(charge?.amount_refunded),
+    amountRefunded: charge?.refunded
+      ? Math.max(cents(charge.amount_refunded), cents(pi.amount_received), 1)
+      : cents(charge?.amount_refunded),
     clientSecret: pi.client_secret ?? null,
     customer: idOf(pi.customer),
     metadata: pi.metadata ?? {},

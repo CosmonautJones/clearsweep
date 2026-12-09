@@ -1,5 +1,5 @@
 // Pure account / auth helpers: no React, no Supabase client, so everything here is unit-tested.
-import type { Role } from "./types";
+import type { CrewInviteInfo, Role } from "./types";
 
 export const MIN_PASSWORD = 10;
 
@@ -62,7 +62,9 @@ export function formatPhone(phone: string | null | undefined): string {
 }
 
 export function initialsOf(name: string | null | undefined): string {
-  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  // "Jordan Lee · Sparkle Squad" is a person and their team: initials come from the person (JL).
+  const person = (name ?? "").split("·")[0];
+  const parts = person.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "";
   const first = [...parts[0]][0] ?? "";
   const last = parts.length > 1 ? ([...parts[parts.length - 1]][0] ?? "") : "";
@@ -77,7 +79,7 @@ const asErr = (e: unknown): ErrLike =>
   typeof e === "string" ? { message: e } : e && typeof e === "object" ? (e as ErrLike) : {};
 
 const GENERIC = "Something went wrong. Please try again.";
-export const OFFLINE_MESSAGE = "We couldn't reach ClearSweep. Check your connection and try again.";
+export const OFFLINE_MESSAGE = "We couldn't reach ScrubSite. Check your connection and try again.";
 
 function isNetworkError(e: ErrLike, msg: string): boolean {
   return (
@@ -222,19 +224,68 @@ export function isCrewPaused(profile: { role: Role; crew_active?: boolean | null
 
 export type InviteView = "invalid" | "signed_out" | "wrong_email" | "already_crew" | "not_eligible" | "ready";
 
-/** Which state `/invite/[token]` shows, given the invite lookup and who (if anyone) is signed in. */
+/**
+ * Which state `/invite/[token]` shows, given the invite lookup and who (if anyone) is signed in.
+ * `emailMatches` comes from the database (1.9.0), which compares the signed-in account's address.
+ */
 export function inviteView(input: {
   valid: boolean;
-  inviteEmail: string | null | undefined;
+  emailMatches: boolean | null | undefined;
   sessionEmail: string | null | undefined;
   role: Role | null | undefined;
 }): InviteView {
   if (!input.sessionEmail) return input.valid ? "signed_out" : "invalid";
   if (input.role === "crew") return "already_crew";
   if (!input.valid) return "invalid";
-  if (normalizeEmail(input.sessionEmail) !== normalizeEmail(input.inviteEmail ?? "")) return "wrong_email";
+  if (input.emailMatches !== true) return "wrong_email";
   if (input.role === "owner") return "not_eligible";
   return "ready";
+}
+
+/** Same hint as the database's `invite_email_hint`: `pat@example.com` → `p•••@example.com`. */
+export function emailHint(email: string | null | undefined): string | null {
+  const e = normalizeEmail(email ?? "");
+  const at = e.indexOf("@");
+  if (at < 1) return null;
+  return `${e[0]}•••@${e.slice(at + 1)}`;
+}
+
+/** Whether a typed address could be the one an invite hints at (no hint: anything goes). */
+export function fitsEmailHint(email: string, hint: string | null | undefined): boolean {
+  return !hint || emailHint(email) === hint;
+}
+
+const firstWord = (s: string | null | undefined) => (s ?? "").trim().split(/\s+/)[0] || null;
+
+/**
+ * Reads a `crew_invite_info` answer. Understands the 1.9.0 shape and the older one (full email and
+ * name), so the app works on either side of the migration; with the older one the match is worked
+ * out here from the signed-in address.
+ */
+export function parseInviteInfo(data: unknown, sessionEmail: string | null | undefined): CrewInviteInfo {
+  const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+  if ("email_hint" in d || "email_matches" in d) {
+    const valid = d.valid === true;
+    return {
+      valid,
+      first_name: valid ? str(d.first_name) : null,
+      email_hint: valid ? str(d.email_hint) : null,
+      email_matches: valid && typeof d.email_matches === "boolean" ? d.email_matches : null,
+      email: valid && d.email_matches === true ? str(d.email) : null,
+    };
+  }
+  const email = str(d.email);
+  const valid = d.valid === true && !!email;
+  if (!valid) return { valid: false, first_name: null, email_hint: null, email_matches: null, email: null };
+  const matches = sessionEmail ? normalizeEmail(sessionEmail) === normalizeEmail(email) : null;
+  return {
+    valid,
+    first_name: firstWord(str(d.full_name)),
+    email_hint: emailHint(email),
+    email_matches: matches,
+    email: matches ? email : null,
+  };
 }
 
 // ---------- Email confirmed while another account is signed in ----------

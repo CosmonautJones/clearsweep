@@ -8,6 +8,7 @@ import type { BookingType, Quote } from "@/lib/types";
 import { WindowPicker } from "@/components/schedule/WindowPicker";
 import type { WindowKey } from "@/lib/schedule";
 import { lateFee } from "@/lib/fees";
+import { homeSummary, type HomeSize } from "./homeSummary";
 
 export function TimeEstimateStep({
   days,
@@ -20,6 +21,7 @@ export function TimeEstimateStep({
   error,
   bookingType,
   roomCount,
+  home,
 }: {
   days: Date[];
   day: Date | null;
@@ -31,12 +33,13 @@ export function TimeEstimateStep({
   error: string | null;
   bookingType: BookingType;
   roomCount: number;
+  home?: HomeSize;
 }) {
   return (
     <div className="space-y-6">
       <WindowPicker days={days} day={day} onDay={onDay} win={win} onWin={onWin} />
 
-      <QuoteCard quote={quote} loading={loading} error={error} bookingType={bookingType} roomCount={roomCount} />
+      <QuoteCard quote={quote} loading={loading} error={error} bookingType={bookingType} roomCount={roomCount} home={home} />
     </div>
   );
 }
@@ -48,12 +51,14 @@ export function QuoteCard({
   error,
   bookingType,
   roomCount,
+  home,
 }: {
   quote: Quote | null;
   loading: boolean;
   error: string | null;
   bookingType: BookingType;
   roomCount: number;
+  home?: HomeSize;
 }) {
   if (!quote)
     return (
@@ -82,6 +87,7 @@ export function QuoteCard({
         <p className="mb-3 text-xs text-ink-3">
           {BOOKING_LABEL[bookingType]} · {TIER_LABEL[quote.tier]} · {roomCount} room{roomCount === 1 ? "" : "s"}
         </p>
+        {home && <p className="mb-3 -mt-2 text-xs font-semibold text-ink-2">Your home: {homeSummary(home)}</p>}
         <ul className="space-y-2 text-sm">
           {quote.lines.map((l, i) => (
             <li key={`${l.label}-${i}`} className={clsx("flex justify-between gap-3", l.muted ? "text-ink-3" : "text-ink-2")}>

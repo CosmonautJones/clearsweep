@@ -35,29 +35,39 @@ type Decision = { flag: boolean; note: string };
  * then approve (balance charged) or send flagged rooms back to the crew.
  * Renders a fixed bottom ActionBar: the page must end with <ActionBarSpacer /> while this is shown.
  */
+const TOUCHUP_CHIPS = ["Missed spot", "Streaks on glass", "Floor needs pass", "Dust remaining"];
+
 export function WalkThrough({
   job,
   rooms,
   photos,
+  baselinePhotos,
   onApproved,
   onFlagged,
 }: {
   job: Job;
   rooms: JobRoom[];
   photos: Map<string, JobPhoto[]>;
+  baselinePhotos?: Map<string, string>;
   onApproved: (s: FinalizeSummary) => void;
   onFlagged: (n: number) => void;
 }) {
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [busy, setBusy] = useState<"approve" | "flag" | null>(null);
+  const [confirmApprove, setConfirmApprove] = useState(false);
+  const [compareBaseline, setCompareBaseline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewer, setViewer] = useState<Viewer>(null);
   const countdown = useAutoApproveLabel(job.auto_approve_at);
 
+  const hasBaseline = !!baselinePhotos && baselinePhotos.size > 0 && job.booking_type !== "baseline_deep";
   const flagged = rooms.filter((r) => decisions[r.id]?.flag);
+  const missingFlagNote = flagged.some((r) => !(decisions[r.id]?.note ?? "").trim());
   const balance = balanceOf(job);
-  const set = (id: string, patch: Partial<Decision>) =>
+  const set = (id: string, patch: Partial<Decision>) => {
+    setConfirmApprove(false);
     setDecisions((d) => ({ ...d, [id]: { ...(d[id] ?? { flag: false, note: "" }), ...patch } }));
+  };
 
   const approve = async () => {
     setBusy("approve");
@@ -70,6 +80,10 @@ export function WalkThrough({
   };
 
   const requestTouchUp = async () => {
+    if (missingFlagNote) {
+      setError("Add a quick note (or tap a chip) explaining what needs a touch-up.");
+      return;
+    }
     setBusy("flag");
     setError(null);
     const { data, error: e } = await supabase().rpc("review_job", {
@@ -86,11 +100,23 @@ export function WalkThrough({
     <>
       <Card className="overflow-hidden border-2 border-violet-300">
         <div className="bg-violet-600 p-4 text-white">
-          <p className="flex items-center gap-2 text-lg font-extrabold">
-            <ClipboardCheck className="h-5 w-5" /> Walk through your home
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="flex items-center gap-2 text-lg font-extrabold">
+              <ClipboardCheck className="h-5 w-5" /> Walk through your home
+            </p>
+            {hasBaseline && (
+              <button
+                type="button"
+                aria-pressed={compareBaseline}
+                onClick={() => setCompareBaseline((v) => !v)}
+                className="rounded-full bg-white/20 px-3 py-1 text-xs font-bold text-white hover:bg-white/30"
+              >
+                {compareBaseline ? "Showing: Baseline vs After" : "Compare to Baseline"}
+              </button>
+            )}
+          </div>
           <p className="mt-0.5 text-sm text-white/85">
-            Your crew finished. Slide each room from Before to After, then approve or ask for a touch-up.
+            Your crew finished. Slide each room from {compareBaseline ? "Baseline" : "Before"} to After, then approve or ask for a touch-up.
           </p>
           {/* rounded-xl (not a full pill) so it still looks right when it wraps on narrow phones */}
           {countdown && (
@@ -103,13 +129,24 @@ export function WalkThrough({
         <div className="divide-y divide-line">
           {rooms.map((room) => {
             const d = decisions[room.id];
-            const before = room.crew_before_photo_url;
+            const basePhoto = baselinePhotos?.get(room.room_name.trim().toLowerCase()) ?? null;
+            const leftPhoto = compareBaseline && basePhoto ? basePhoto : room.crew_before_photo_url;
+            const leftStage = compareBaseline && basePhoto ? "baseline" : "before";
             const after = room.crew_after_photo_url;
+            const doneChecks = (room.checkpoints ?? []).filter((c) => c.done).length;
+            const totalChecks = (room.checkpoints ?? []).length;
             return (
               <div key={room.id} className="space-y-2.5 p-3.5">
-                <p className="font-extrabold">{room.room_name}</p>
-                {before && after ? (
-                  <CompareSlider left={before} right={after} leftStage="before" rightStage="after" />
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-extrabold">{room.room_name}</p>
+                  {totalChecks > 0 && (
+                    <span className="text-xs font-semibold text-ink-3">
+                      {doneChecks}/{totalChecks} checkpoints
+                    </span>
+                  )}
+                </div>
+                {leftPhoto && after ? (
+                  <CompareSlider left={leftPhoto} right={after} leftStage={leftStage} rightStage="after" />
                 ) : (
                   <StagedPhoto
                     src={after}
@@ -146,16 +183,29 @@ export function WalkThrough({
                   </button>
                 </div>
                 {d?.flag && (
-                  <textarea
-                    autoFocus
-                    value={d.note}
-                    onChange={(e) => set(room.id, { note: e.target.value })}
-                    placeholder="What needs another pass? (e.g. streaks on the mirror)"
-                    aria-label={`Touch-up note for ${room.room_name}`}
-                    rows={2}
-                    maxLength={300}
-                    className="w-full resize-none rounded-xl border-2 border-orange-200 bg-card px-3 py-2 text-sm outline-none focus:border-orange-400"
-                  />
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {TOUCHUP_CHIPS.map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => set(room.id, { note: d.note ? `${d.note}; ${chip}` : chip })}
+                          className="rounded-full border border-orange-300 bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-900 hover:bg-orange-100"
+                        >
+                          + {chip}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      value={d.note}
+                      onChange={(e) => set(room.id, { note: e.target.value })}
+                      placeholder="What needs another pass? (required, e.g. streaks on the mirror)"
+                      aria-label={`Touch-up note for ${room.room_name}`}
+                      rows={2}
+                      maxLength={300}
+                      className="w-full resize-none rounded-xl border-2 border-orange-200 bg-card px-3 py-2 text-sm outline-none focus:border-orange-400"
+                    />
+                  </div>
                 )}
               </div>
             );
@@ -200,8 +250,17 @@ export function WalkThrough({
               </span>
             </Button>
           </>
+        ) : confirmApprove ? (
+          <>
+            <Button variant="secondary" size="lg" className="shrink-0 px-4" disabled={!!busy} onClick={() => setConfirmApprove(false)}>
+              Back
+            </Button>
+            <Button size="lg" className="min-w-0 flex-1" loading={busy === "approve"} onClick={approve}>
+              {balance > 0 ? `Confirm & pay ${money(balance)}` : "Confirm approval"}
+            </Button>
+          </>
         ) : (
-          <Button size="lg" full loading={busy === "approve"} onClick={approve}>
+          <Button size="lg" full loading={busy === "approve"} onClick={() => setConfirmApprove(true)}>
             {balance > 0 ? `Approve & pay balance ${money(balance)}` : "Approve clean"}
           </Button>
         )}

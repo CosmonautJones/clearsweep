@@ -92,11 +92,27 @@ export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={clsx("h-6 w-6 animate-spin text-brand", className)} />;
 }
 
+/**
+ * 1.9.0: a page-shaped placeholder instead of a lone spinner. The page's outline (title, a row of
+ * tiles, a few cards) shows at once, so the first second reads as "arriving", not "stuck". It fades
+ * in after a beat so a quick load never flashes it, and only pulses when the device allows motion.
+ */
 export function PageLoader() {
   return (
-    <div role="status" className="flex min-h-[50vh] items-center justify-center">
-      <span className="sr-only">Loading ClearSweep</span>
-      <Spinner />
+    <div role="status" aria-live="polite" className="space-y-4 pt-1 animate-[fade-in_200ms_ease-out_150ms_both]">
+      <span className="sr-only">Loading ScrubSite</span>
+      <div aria-hidden="true" className="space-y-4 motion-safe:animate-pulse">
+        <div className="space-y-2">
+          <div className="h-3 w-24 rounded-full bg-surface-2" />
+          <div className="h-7 w-48 rounded-lg bg-surface-2" />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="h-20 rounded-2xl bg-surface-2" />
+          <div className="h-20 rounded-2xl bg-surface-2" />
+        </div>
+        <div className="h-28 rounded-2xl bg-surface-2" />
+        <div className="h-28 rounded-2xl bg-surface-2" />
+      </div>
     </div>
   );
 }

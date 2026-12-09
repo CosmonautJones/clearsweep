@@ -21,6 +21,7 @@ export default function CrewLayout({ children }: { children: React.ReactNode }) 
   return (
     <AppShell
       role="crew"
+      wide
       nav={[
         { href: "/crew", label: "Radar", icon: Radar, prefix: false },
         { href: "/crew/jobs", label: "My Jobs", icon: Briefcase },

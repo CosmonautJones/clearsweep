@@ -277,7 +277,7 @@ def main() -> None:
     srt: list[str] = []
     clock = 0.0
 
-    built_on = f"the working BrightClean app{f' (v{args.version})' if args.version else ''}"
+    built_on = f"the working ScrubSite app{f' (v{args.version})' if args.version else ''}"
     intro = work / "intro.png"
     title_card(args.logo, args.brand, "Every room, verified clean.\nLocal cleaning companies, one trusted app.", "Product walkthrough", "").save(intro)
     still_clip(intro, 4.0, work / "00-intro.mp4")
@@ -313,7 +313,7 @@ def main() -> None:
         args.brand,
         "Customers book. Verified cleaners deliver.\nLocal companies grow, hub by hub.",
         "ScrubSite for customers  ·  ScrubScene for cleaning companies",
-        f"Recorded on {built_on} with the {args.brand} name and colours applied. Figures are simulated demo data and all fees are placeholders.",
+        f"Recorded on {built_on}. Figures are simulated demo data and all fees are placeholders.",
     ).save(outro)
     still_clip(outro, 6.0, work / "99-outro.mp4")
     parts.append(work / "99-outro.mp4")

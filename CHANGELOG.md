@@ -8,19 +8,222 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
-## 0.9.1 — 2026-12-08
+## 1.9.2 — 2026-12-09
 
 No database change. Nothing in the app changes for customers, cleaners or owners.
 
 - **Demo walkthrough video.** A Playwright recorder (`npm run demo:record`) walks the public demo as
   a customer booking, a cleaner working the job, a customer approving and paying, and the owner
   running the hub, with plain-language captions. A compose script (`npm run demo:compose`) puts it
-  in a phone frame with an intro, section chips and an outro, and writes an `.mp4` and `.srt`. A new
-  GitHub workflow ("Demo walkthrough video") records it on demand. It uses the demo database only and
-  resets the demo data before and after. See [docs/demo/walkthrough.md](docs/demo/walkthrough.md).
-- The recording shows the ScrubSite name and colours on screen only; the app itself is unchanged.
+  in a phone frame with the ScrubSite logo, an intro, section chips and an outro, and writes an `.mp4`
+  and `.srt`. A new GitHub workflow ("Demo walkthrough video") records it on demand. It uses the demo
+  database only and resets the demo data before and after. See [docs/demo/walkthrough.md](docs/demo/walkthrough.md).
+- The app now carries the ScrubSite name itself, so the recorder shows it as it is. The on-screen
+  rename used for the first pitch recording is still there behind `BRAND_OVERLAY=1`.
 - If the demo's cleaner radar shows no open offers, the cleaner part starts at My Jobs instead of failing.
-  The recording is kept at the page size, so the app fills the whole phone frame.
+
+## 1.9.1 — 2026-12-08
+
+**Database change:** `supabase/migrations/20261209000031_overview_totals.sql`. Deploy and migration can go in
+either order: the overview returns the same keys and the same figures before and after. Tests:
+`tests/overview-totals.sql` (database, rolls back) and `src/components/TitleSync.test.ts`. Builds on 1.9.0 and
+fixes two items the 1.9.0 check found not fully met. On the demo database (Dec 8 and 9, each run rolled back) the
+overview gave the same answer before and after the migration, and `tests/overview-totals.sql` found the totals
+matching a full recount after every step.
+
+- **Tab titles survive a full reload:** 1.9.0 set the tab title after the page loaded, but on a full page load
+  Next.js streamed the site-wide title in afterwards and overwrote it, so a reloaded page showed
+  "ScrubSite — See every room get clean". Each page's title ("Jobs · ScrubSite") is now part of the page itself,
+  in the HTML the server sends, and the site-wide title is gone. Share previews keep their title.
+- **Owner overview no longer re-adds every past clean:** the overview's all-time figures (revenue, payouts,
+  travel fees, deposits held, money collected, jobs by status, average distance) now come from running totals
+  that the database keeps up to date on every change to a clean or a payment, instead of adding up all history
+  on each load. The map's demand points show open cleans and cleans completed in the last year. The figures are
+  the same as before; `private.overview_totals_drift()` recounts everything and returns `{}` when the totals agree.
+  The second check found two rare timing gaps (a payment saved while its clean was being deleted, or while the
+  clean's payments mode was switching, could leave the money-collected total off). The triggers that keep the
+  totals now take one shared lock, so those writes wait for each other. The test covers new, changed, moved and
+  deleted cleans and payments and a payments mode switch; it does not cover truncating tables or two sessions
+  writing at once.
+- **Indexes for the overview's remaining recent-only counts:** payments by kind and date, reviews by date, open
+  payment tasks, recently completed cleans and active subscribers.
+- `owner_overview_v07()` is no longer used by the overview and is left in place for now.
+
+## 1.9.0 — 2026-12-08
+
+**Database change:** `supabase/migrations/20261209000030_hardening.sql`. Unlike earlier releases, **deploy
+this release first, then apply the migration**: the new invite page reads both the old and the new answer
+from the database, but the 1.8.0 invite page can't read the new one. Tests: `tests/hardening.sql`. Builds on 1.8.0.
+
+- **Crew invite links show less:** someone who opens an invite link without being signed in as the invited
+  person now sees only the first name and a masked address (`j•••@example.com`), not the full name and email.
+  Sign-up asks for the address the invite went to and checks it against the mask; the database still only
+  accepts the invite from that exact address.
+- **Wrong-area pages never flash:** a check that runs before `/customer`, `/crew` and `/owner` pages are sent
+  sends a signed-out visitor to sign-in, and a signed-in person to their own area, before anything of the
+  page shows. It reads cookies only. The in-app check and the database rules are unchanged behind it.
+- **Address lookup limits hold across servers:** the daily caps on address lookups (200 per person, 2,500 for
+  the business, `GEOCODE_DAILY_CAP`) are now counted in the database, so they hold however many server
+  copies are running. Old counters are cleared nightly.
+- **Owner on a laptop:** from laptop width the owner's menu moves to a left-hand rail and the pages use the
+  full width, instead of a phone-width column with a bottom bar.
+- **Loading looks like the page:** pages show a light outline of what's coming instead of a spinner, and it
+  only appears if loading takes more than a moment.
+- **Small fixes:** browser tabs name the page ("Jobs · ScrubSite"); "Standard" cleans are called
+  "Maintenance" everywhere, matching the booking screen; the owner's money tiles say "Revenue, all time" and
+  "Business take, all time"; on a phone, saving prices offers a button straight to the updated quote;
+  initials ignore the business name after "·".
+- **Database tidy-up:** two missing indexes added (audit log by person, payouts by creator) and one duplicate
+  index removed. The removal only runs where both copies exist: the live database never had
+  `notifications_claimable_idx`, so there `notifications_undelivered_idx` is the one the notification queue uses
+  and it stays. (Corrected after merge, before it was applied anywhere.)
+- **Kept on purpose, now written down:** the Content-Security-Policy keeps `'unsafe-inline'` for scripts
+  (reason in `next.config.ts`), and `pg_net` stays in the `public` schema because Supabase can't move it
+  without breaking the scheduled calls.
+
+## 1.8.0 — 2026-12-08
+
+**Database change:** `supabase/migrations/20261209000029_scale_and_photo_cleanup.sql`. Apply it before
+deploying this release. Tests: `tests/scale-photo-cleanup.sql`. Builds on 1.7.0.
+
+- **Old photos are cleaned up:** photos of cleans that finished more than 180 days ago are deleted every
+  Sunday, and so are photos uploaded during a booking that was never finished (after a week). Storage on
+  Supabase's Free plan is 1 GB, about 250 cleans' worth of photos, so without this it would fill within
+  months. The period is `app_settings.photo_keep_days` (30 to 3650 days); see `supabase/README.md`.
+- **Owner overview reloads less and sends less:** a burst of job changes now causes one reload of the
+  overview 1.5 seconds after the last one, not one per change, and the demand map holds open cleans and
+  the last 12 months of finished ones instead of every clean ever. The map chip reads "Completed (past year)".
+- **Live updates are narrower:** a cleaner's home screen listens only to their own jobs, and a customer's
+  list listens only to the rooms of their cleans still under way, instead of every room change in the
+  business. What people see is unchanged.
+
+## 1.7.0 — 2026-12-08
+
+**Database change:** `supabase/migrations/20261209000028_owner_two_step.sql`. Apply it before deploying
+this release. Tests: `tests/owner-two-step.sql`. Builds on 1.6.0.
+
+- **Two-step sign-in for the owner:** on the live site the owner can turn on a 6-digit code from an
+  authenticator app (Google Authenticator, 1Password, Authy and the like) under the account menu, Two-step
+  sign-in. Once it's on, every owner sign-in asks for the code before any owner screen opens, and the
+  database (and the server route that emails crew invites) refuses owner access to a session that hasn't
+  passed the code, so a stolen password alone can't
+  reach the business. It can be turned off again from the same place. Owners who don't turn it on sign in as
+  before. Lost phone: remove the factor in Supabase (Authentication > Users > the owner > MFA factors) and the
+  password works alone again. The demo never asks for a code.
+- **Terms at sign-up:** the sign-up form now says "By creating an account you agree to the Terms and Privacy
+  Policy", with both linked.
+- **Account emails say ScrubSite:** the subjects and sender name in `supabase/email-templates/README.md` now
+  match the ScrubSite templates. They change on the live site only once pasted into Supabase Auth settings.
+
+## 1.6.0 — 2026-12-08
+
+**Database change:** `supabase/migrations/20261209000027_booking_clarity.sql`. Apply it before deploying
+this release. Tests: `tests/booking-clarity.sql`. Builds on 1.5.0.
+
+- **Estimate no longer looks like the wrong home size:** the first price line used to read
+  "Deep-clean base · up to 1,200 sq ft, 3 bd / 2 ba" (demo rates), which customers read as their own home. It now says
+  "Deep-clean base price (covers homes up to …)", and the estimate shows "Your home: 2 bed · 1 bath · 1,200 sq ft"
+  under its heading for first and one-time cleans. Prices are unchanged.
+- **Rooms aren't asked twice:** the rooms step now starts from the bedroom and bathroom counts given on step 1
+  (kitchen, living room, each bedroom, each bathroom). Customers remove or add rooms from there.
+- **Room photos are optional:** a missing photo no longer blocks booking. The step shows how many rooms have
+  no photo and says photos help the cleaner arrive ready.
+- **Privacy note corrected:** it now says the assigned cleaner sees the rooms and photos too (it used to say
+  only the customer and the business).
+- **Plan step says one thing about credits:** plans earn a free deep clean every 12 completed visits; the
+  plan cards and perks now say "About N free deep cleans a year (1 per 12 visits)" instead of "N credits / year".
+  The owner's Pricing page uses the same words.
+- **Shorter first step:** entry instructions (door code, lockbox, pets) sit behind an "Add entry instructions"
+  button unless some are already on file.
+
+## 1.5.0 — 2026-12-08
+
+**Database change:** `supabase/migrations/20261208000026_missed_clean_alerts.sql`. Apply it before deploying
+this release. Tests: `tests/missed-clean-alerts.sql`. Builds on 1.4.0.
+
+- **Late-start alerts:** when a booked clean is 30 minutes into its arrival window and hasn't been started,
+  the owner and the assigned cleaner each get one alert. The cleaner's says to tap Start cleaning on arrival
+  or hand the clean back. The customer isn't told automatically; the owner decides what to say.
+- **No-cleaner alerts:** when an open clean still has no cleaner 2 hours before its window, the owner gets one
+  alert. Once the window starts, the customer gets one too ("Still finding your cleaner"), and the existing
+  "Your cleaner is confirmed" alert follows when someone is assigned.
+- A new scheduled job, `clearsweep-overdue`, checks every 10 minutes. It only looks at windows from the last
+  12 hours, so old records never send a burst of alerts, and it never cancels or charges anything.
+- **Needs attention now:** the owner's box on Overview now also lists booked cleans that haven't started
+  (last 7 days) and cleans whose time passed with no cleaner (last 14 days), newest first, with counts.
+- **Radar:** cleaners no longer see offers whose arrival window has ended.
+- The bell shows the two new alerts with their own icons.
+
+## 1.4.0 — 2026-12-08
+
+No database change. Builds on 1.3.0.
+
+- **Blue buttons:** the app's buttons, links, highlights and map pins are ScrubSite blue (`#0878b8`) in place
+  of red. It's the logo's sky blue, deepened so white text on a button stays easy to read (4.8:1, a little
+  better than the old red). Light tints use `#e2f4fd`. Dark mode lifts the blue text the same way it did the red.
+- **Theme picker:** "ScrubSite Blue" is the new default and first choice. The other themes, including Dasher Red,
+  are still there. The saved choice moved to a new storage key, so a phone that had red saved starts on blue.
+- Error and warning colours stay red and amber. Emails keep their red for now, so the crew invite and alert
+  emails still match the Supabase sign-in emails, which change only when the templates are pasted in.
+
+## 1.3.0 — 2026-12-08
+
+No database change. Builds on 1.2.0.
+
+- **ScrubSite everywhere:** the app now says ScrubSite instead of ClearSweep: the header, sign-in, home page,
+  help, privacy and terms pages, the version line, alert and email text, the offline page and the install
+  name on a phone's home screen. "by BrightClean" stays where it was.
+- **Theme colour:** the phone's browser bar and the installed app's colour are ScrubSite sky blue (`#3ec0fc`)
+  in place of red. The buttons inside the app keep their current colours.
+- **Link preview:** sharing a link to the app shows the ScrubSite logo (`public/brand/scrubsite-og.png`).
+- The Supabase sign-in email templates in `supabase/email-templates/` say ScrubSite too; they only change for
+  real emails once they are pasted into each project's Auth settings.
+
+## 1.2.0 — 2026-12-08
+
+No database change. Builds on 1.1.0.
+
+- **Logo and icons:** Travis's ScrubSite logo replaces the placeholder art. The smiling scrubber character is
+  now the app icon, the favicon, the phone home-screen icons (iPhone and Android) and the small mark in the
+  app header, sign-in screen and home page. The full logo and the wordmark are in `public/brand/` as
+  transparent PNG and SVG.
+- **Opening animation:** the scrubber that scrubs the name in is now his character, a little larger, with
+  bubbles and glow in its own blue and green.
+- **Brand colours:** sky blue `#3ec0fc`, bristle `#ceeefe`, leaf `#cbfbc7` and `#a6ec78`, forest outline
+  `#0a3a1c` and cream `#fdf4e5`, taken from the logo.
+- The app's name text, the install name and the red theme colour still say ClearSweep until the full rename.
+
+## 1.1.0 — 2026-12-08
+
+No database change. Builds on 1.0.0 (branch `release/1.0.0`).
+
+- **Opening animation:** on a black screen the ScrubSite scrubber drops in, tilts and scrubs across, and its
+  bubble trail reveals the name in white before the app opens. It runs 3 seconds, plays once per browser tab,
+  and a tap or key press skips it. It doesn't play for automated browsers or when the device asks for less
+  motion. `?splash=on` forces it, `?splash=off` skips it and `?splash=at:<seconds>` holds one moment for
+  screenshots.
+- **Brand files:** the name lives in one place (`BRAND_NAME` in `src/lib/brand.ts`), and the scrubber mark and
+  the logo on black and on white are in `public/brand/` as placeholder vector art. See
+  [docs/brand/README.md](docs/brand/README.md).
+
+## 1.0.0 — 2026-12-08
+
+Migrations `20261208000024_v10_security_payments_integrity.sql` and `20261208000025_v10_complete_roles.sql` (apply in order to Demo first, then Live, before deploying).
+
+Complete-system audit and 1.0 release covering security, payment & accounting integrity, performance, accessibility, and full feature parity across Owner, Crew, and Customer roles.
+
+### Security, Privacy & Database Integrity
+- **Plan credit & rush-fee fairness:** Deep-clean credits accrue at 1 credit per 12 completed paid maintenance visits (`plan_visits_completed`) instead of upfront on baseline completion. Redeemed `credit_deep` cleans are locked to the baseline home's specs, and plan rush discounts apply only after the baseline clean is complete. Late cancels and customer no-shows forfeit redeemed credits (refunded only inside the free cancel window).
+- **Pre-accept home privacy on Crew Radar:** Open jobs on the Radar now return approximate area (`city, state zip`) and jittered coordinates (`crew_radar_jobs`); exact street addresses and customer interior room photos are revealed only after a cleaner accepts the job.
+- **HTTP security headers & CSP:** Added `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, and disabled `X-Powered-By`. Removed inline event handlers from `offline.html` and bumped service worker cache to `v2`.
+- **Inbound Twilio SMS webhook (`/api/twilio/webhook`):** Verifies Twilio HMAC-SHA1 signatures and processes `STOP` / `START` / `HELP` keywords via `pay_record_sms_opt`.
+- **Payments, webhooks & accounting:** Guarded `tip_job` against duplicate tips and `outcome_unknown` tasks; declined `tip` and `cancel_fee` tasks fail immediately instead of silent retry; added `payment_intent.payment_failed` task-id fallback and `charge.refunded` external refund syncing; customers can self-retry declined late-cancellation fees; fixed Stripe baseline address fallback and delinquent-customer skip in `generate_recurring_visits`; fixed waived `<$0.50` deposits and offline overpayment refunds in `finalize_job`; fixed `owner_write_off_payment` and `owner_overview` accounting.
+- **Database performance & reliability:** Eliminated `auth_rls_initplan` per-row re-evaluation across RLS policies, added 13 missing FK/query indexes, added crash-safe notification claiming (`notify_claim_batch` / `notify_finish`), added owner `audit_logs`, added weekly retention cleanup cron (`clearsweep-cleanup`), and hardened `realtime.ts` reconnection on wake/online.
+
+### Complete 3-Role Experience (Owner, Crew, Customer)
+- **Owner Console:** New **Clients** CRM tab (`/owner/customers`) with search, filters (`All`, `Plan members`, `Unpaid`, `Needs baseline`), detail drawer, and deep-clean credit adjustments; **Crew Payroll** tab on `/owner/crew` with period filters, `Record payout` ledger (`crew_payouts`), 90-day ratings, active-job deactivation warnings, and CSV export; **Issue Refund** (full/partial) and enriched **Job Detail** drawer (customer phone/email links, entry notes, scope adjustments with withdraw, ratings, tips, photo lightbox); **Urgent Attention** alerts, period revenue strip, clickable status filters, all-hub map rings, and System Status on Overview; safe hub deletion (`owner_delete_hub`); CSV exports on Jobs, Clients, and Payroll; live-mode copy fixes on Pricing.
+- **Crew App:** Sort pills (`Closest`, `Highest pay`, `Soonest`), Carousel/List toggle, proactive schedule-conflict badge, persisted radar radius, and instant Realtime updates on Radar; photo lightbox, `"Can't access home"` lockout alert (`crew_report_lockout`), scope-request withdrawal (`withdraw_scope_adjustment`), and Before+After validation on Job page; pay-period filter, recorded payroll history, tips included across cards/payouts, and CSV export on Earnings; editable base address, radius, and weekly availability in Account menu.
+- **Customer App:** Full plan management (join, switch tier, pause/resume, skip next visit, cancel plan) and 12-visit deep-clean credit progress bar on Home; reusable baseline room photos and prefilled saved entry/layout notes in Booking wizard; Compare-to-Baseline toggle, touch-up quick chips, and 2-step approve confirmation in Walk-Through; post-clean issue reporting (`customer_report_issue`), self-retry for failed cancel fees, and printable receipts; centralized **Billing & Receipts** page (`/customer/billing`); full-screen photo lightbox; Terms, Privacy, Help, custom 404, and Error boundary pages.
 
 ## 0.9.0 — 2026-12-06
 

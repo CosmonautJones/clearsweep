@@ -22,7 +22,6 @@ for (const edited of [false, true]) {
     const next = page.getByRole("button", { name: "Continue", exact: true });
     await next.click();
     await next.click();
-    await page.getByRole("button", { name: "Kitchen", exact: true }).click();
     await page.getByRole("button", { name: /Use sample photos/ }).click();
     await next.click();
     await page.reload();

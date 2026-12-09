@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, ChevronDown, Loader2, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Loader2, WifiOff } from "lucide-react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { APP_VERSION } from "@/lib/version";
 import { homeFor, ROLE_INFO } from "@/lib/supabase";
@@ -14,6 +15,7 @@ import { AccountMenu } from "@/components/AccountMenu";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { IS_LIVE } from "@/lib/mode";
 import { guardDecision } from "@/lib/authLogic";
+import { OwnerTwoStepGate } from "@/components/auth/OwnerTwoStep";
 import { ROLE_ICON, ROLE_SHORT as SHORT, ROLES, useRoleSwitch } from "@/components/demo/useRoleSwitch";
 import { MorePeople, useDemoCast } from "@/components/demo/MorePeople";
 import type { Role } from "@/lib/types";
@@ -138,7 +140,8 @@ function RoleSwitcher({ role }: { role: Role }) {
 /**
  * Role-guarded app frame: sticky header (brand, version, then the account menu in live mode or the
  * role switcher + demo menu in demo mode),
- * scrollable content, thumb-friendly bottom nav. `wide` lets dashboards (owner) grow on desktop.
+ * scrollable content, thumb-friendly bottom nav. `wide` lets dashboards (owner) grow on desktop;
+ * from laptop width (lg) a wide shell moves the nav to a left rail so the page gets the full width.
  */
 export function AppShell({
   role,
@@ -154,6 +157,18 @@ export function AppShell({
   const { session, profile, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setOffline(typeof navigator !== "undefined" && !navigator.onLine);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
 
   // Role guard: one pure decision (authLogic.guardDecision) shared by /customer, /crew and /owner.
   const decision = guardDecision({
@@ -170,16 +185,14 @@ export function AppShell({
   }, [redirectTo, router]);
 
   const ready = decision.kind === "allow";
-  const width = wide ? "max-w-md md:max-w-3xl" : "max-w-md";
+  const width = wide ? "max-w-md md:max-w-3xl lg:max-w-6xl" : "max-w-md";
 
   return (
     <div className={clsx("mx-auto flex min-h-dvh flex-col bg-surface", width)}>
       <header className="sticky top-0 z-[500] flex items-center justify-between gap-2 border-b border-line/70 bg-card/95 px-4 py-2.5 backdrop-blur max-[359px]:gap-1.5 max-[359px]:px-2.5">
-        <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ClearSweep home, version ${APP_VERSION}`}>
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
-            <Sparkles className="h-4 w-4" />
-          </span>
-          <span className="truncate text-[17px] font-extrabold tracking-tight max-[359px]:text-[15px]">ClearSweep</span>
+        <Link href={homeFor(role)} className={clsx("flex min-w-0 items-center gap-1.5", IS_LIVE && "min-h-10")} aria-label={`ScrubSite home, version ${APP_VERSION}`}>
+          <BrandMark size={28} className="h-7 w-auto shrink-0" />
+          <span className="truncate text-[17px] font-extrabold tracking-tight max-[359px]:text-[15px]">ScrubSite</span>
           <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-3 min-[360px]:ml-1">
             v{APP_VERSION}
           </span>
@@ -197,38 +210,53 @@ export function AppShell({
         </div>
       </header>
 
-      <main className="flex-1 px-4 pb-28 pt-3">{ready ? children : <PageLoader />}</main>
+      <div className={clsx("flex flex-1 flex-col", wide && "lg:flex-row-reverse")}>
+        <main className={clsx("flex-1 px-4 pb-28 pt-3", wide && "lg:min-w-0 lg:px-8 lg:pb-10")}>
+          {offline && (
+            <div role="status" className="mb-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              <span>You&apos;re offline. Reconnect to sync changes or upload photos.</span>
+            </div>
+          )}
+          {!ready ? <PageLoader /> : role === "owner" && IS_LIVE ? <OwnerTwoStepGate>{children}</OwnerTwoStepGate> : children}
+        </main>
 
-      <nav
-        className={clsx(
-          "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]",
-          width,
-        )}
-      >
-        <ul className="flex">
-          {nav.map((n) => {
-            const active = n.prefix === false ? pathname === n.href : pathname === n.href || pathname.startsWith(n.href + "/");
-            const exactRoot = nav.some((o) => o !== n && o.href.startsWith(n.href + "/") && pathname.startsWith(o.href));
-            const on = active && !exactRoot;
-            const Icon = n.icon;
-            return (
-              <li key={n.href} className="flex-1">
-                <Link
-                  href={n.href}
-                  aria-current={on ? "page" : undefined}
-                  className={clsx(
-                    "flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold",
-                    on ? "text-brand" : "text-ink-3",
-                  )}
-                >
-                  <Icon className="h-6 w-6" />
-                  <span className="max-w-full truncate px-0.5">{n.label}</span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
+        <nav
+          aria-label="Main navigation"
+          className={clsx(
+            "fixed bottom-0 left-1/2 z-[500] w-full -translate-x-1/2 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]",
+            width,
+            wide &&
+              "lg:sticky lg:top-[60px] lg:left-auto lg:bottom-auto lg:z-auto lg:h-[calc(100dvh-60px)] lg:w-56 lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:self-start lg:border-r lg:border-t-0 lg:bg-surface lg:pb-0 lg:pt-4",
+          )}
+        >
+          <ul className={clsx("flex", wide && "lg:flex-col lg:gap-1 lg:px-3")}>
+            {nav.map((n) => {
+              const active = n.prefix === false ? pathname === n.href : pathname === n.href || pathname.startsWith(n.href + "/");
+              const exactRoot = nav.some((o) => o !== n && o.href.startsWith(n.href + "/") && pathname.startsWith(o.href));
+              const on = active && !exactRoot;
+              const Icon = n.icon;
+              return (
+                <li key={n.href} className="flex-1">
+                  <Link
+                    href={n.href}
+                    aria-current={on ? "page" : undefined}
+                    className={clsx(
+                      "flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold",
+                      on ? "text-brand" : "text-ink-3",
+                      wide && "lg:flex-row lg:gap-3 lg:rounded-xl lg:px-3 lg:py-2.5 lg:text-sm lg:hover:bg-surface-2",
+                      wide && on && "lg:bg-brand-soft",
+                    )}
+                  >
+                    <Icon className={clsx("h-6 w-6", wide && "lg:h-5 lg:w-5")} />
+                    <span className="max-w-full truncate px-0.5">{n.label}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      </div>
     </div>
   );
 }

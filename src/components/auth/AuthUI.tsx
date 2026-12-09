@@ -3,7 +3,8 @@
 import { useId, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
-import { Camera, ClipboardCheck, Eye, EyeOff, Lock, Receipt, Sparkles } from "lucide-react";
+import { Camera, ClipboardCheck, Eye, EyeOff, Lock, Receipt } from "lucide-react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { APP_VERSION } from "@/lib/version";
 import { MIN_PASSWORD } from "@/lib/authLogic";
 import { ColorModeButton } from "@/components/ColorModeButton";
@@ -34,12 +35,12 @@ export function AuthFrame({
         <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-white/10 md:h-72 md:w-72" />
         <div className="pointer-events-none absolute -bottom-24 -left-10 h-44 w-44 rounded-full bg-black/10 md:h-80 md:w-80" />
         <div className="relative flex items-center gap-2">
-          <Link href="/" className="flex min-h-10 items-center gap-2" aria-label={`ClearSweep home, version ${APP_VERSION}`}>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-brand">
-              <Sparkles className="h-5 w-5" />
+          <Link href="/" className="flex min-h-10 items-center gap-2" aria-label={`ScrubSite home, version ${APP_VERSION}`}>
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white">
+              <BrandMark size={24} className="h-6 w-auto" />
             </span>
             <span className="leading-tight">
-              <span className="block text-lg font-black tracking-tight">ClearSweep</span>
+              <span className="block text-lg font-black tracking-tight">ScrubSite</span>
               <span className="block text-[10px] font-semibold uppercase tracking-wider text-white/80">by BrightClean</span>
             </span>
           </Link>
@@ -49,7 +50,7 @@ export function AuthFrame({
         <div className="relative md:my-auto md:py-10">
           <h1 className="mt-6 text-[28px] font-black leading-[1.08] tracking-tight md:mt-0 md:text-[40px] lg:text-[44px]">{title}</h1>
           {subtitle && <p className="mt-1.5 text-[15px] leading-snug text-white/90 md:mt-3 md:max-w-sm md:text-lg">{subtitle}</p>}
-          {/* Wide screens only: the panel has room to say what ClearSweep is. */}
+          {/* Wide screens only: the panel has room to say what ScrubSite is. */}
           <ul className="mt-9 hidden max-w-sm space-y-3.5 md:block">
             {POINTS.map(({ icon: Icon, text }) => (
               <li key={text} className="flex items-center gap-3 text-[15px] font-medium leading-snug text-white/90">

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import clsx from "clsx";
 import { STATUS_LABEL } from "@/lib/format";
 import type { JobStatus } from "@/lib/types";
@@ -79,10 +80,15 @@ export function StatusStack({ counts }: { counts: Partial<Record<JobStatus, numb
       </div>
       <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5">
         {items.map(({ s, n }) => (
-          <li key={s} className="flex items-center gap-2 text-sm">
-            <span className={clsx("h-2.5 w-2.5 shrink-0 rounded-full", BAR[s])} />
-            <span className="min-w-0 flex-1 truncate text-ink-2">{STATUS_LABEL[s]}</span>
-            <span className="font-bold tabular-nums">{n}</span>
+          <li key={s}>
+            <Link
+              href={`/owner/jobs?status=${s}`}
+              className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-sm transition hover:bg-surface-2"
+            >
+              <span className={clsx("h-2.5 w-2.5 shrink-0 rounded-full", BAR[s])} />
+              <span className="min-w-0 flex-1 truncate text-ink-2">{STATUS_LABEL[s]}</span>
+              <span className="font-bold tabular-nums">{n}</span>
+            </Link>
           </li>
         ))}
       </ul>

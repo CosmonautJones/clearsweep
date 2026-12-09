@@ -121,10 +121,14 @@ function LoginForm() {
     }
   };
 
-  const signupHref = inviteToken ? `/signup?invite=${inviteToken}` : "/signup";
+  const signupHref = inviteToken
+    ? `/signup?invite=${inviteToken}`
+    : next
+      ? `/signup?next=${encodeURIComponent(next)}`
+      : "/signup";
 
   return (
-    <AuthFrame title="Log in" subtitle={inviteToken ? "Log in to accept your crew invite." : "Welcome back to ClearSweep."}>
+    <AuthFrame title="Log in" subtitle={inviteToken ? "Log in to accept your crew invite." : "Welcome back to ScrubSite."}>
       <Card className="p-5">
         <form onSubmit={submit} noValidate className="space-y-4">
           {confirmed && !linkError && !error && (
@@ -175,7 +179,7 @@ function LoginForm() {
         </form>
       </Card>
       <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-sm text-ink-2">
-        New to ClearSweep? <TextLink href={signupHref}>Create an account</TextLink>
+        New to ScrubSite? <TextLink href={signupHref}>Create an account</TextLink>
       </p>
     </AuthFrame>
   );

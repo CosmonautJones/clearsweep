@@ -65,12 +65,15 @@ export function RoomScopeStep({
   layoutNotes,
   onLayoutNotes,
   prefilledFromBaseline,
+  seededFrom = null,
 }: {
   rooms: RoomForm[];
   onRooms: (updater: (prev: RoomForm[]) => RoomForm[]) => void;
   layoutNotes: string;
   onLayoutNotes: (v: string) => void;
   prefilledFromBaseline: boolean;
+  /** Set when the list was started from the bed and bath counts on step 1. */
+  seededFrom?: { bedrooms: number; bathrooms: number } | null;
 }) {
   const [custom, setCustom] = useState<string | null>(null);
   const full = rooms.length >= MAX_ROOMS;
@@ -96,14 +99,27 @@ export function RoomScopeStep({
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-extrabold">Show us each room</h2>
-        <p className="text-sm text-ink-2">{IS_DEMO ? "Use a sample photo or upload an overview for each room." : "Upload an overview photo of each room."} Your photos are private: only you and the BrightClean team can see them.</p>
+        <h2 className="text-xl font-extrabold">Check your rooms</h2>
+        <p className="text-sm text-ink-2">
+          Remove any room you want skipped and add any we missed. A photo of each room is optional but helps your
+          cleaner arrive ready.
+        </p>
       </div>
 
       <Notice tone="sky">
-        <span className="font-extrabold">Why photos?</span> Crews see the exact layout and mess level before they
-        accept, so the price is accurate and nobody gets surprised on arrival.
+        <span className="font-extrabold">Who sees your photos?</span> Only you, the BrightClean team and the cleaner
+        who takes your job. Cleaners see the rooms and photos before they accept, so nobody is surprised on arrival.
       </Notice>
+
+      {seededFrom && (
+        <Notice tone="brand">
+          <span className="flex items-start gap-1.5">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            We started this list from your {seededFrom.bedrooms} bedroom{seededFrom.bedrooms === 1 ? "" : "s"} and{" "}
+            {seededFrom.bathrooms} bathroom{seededFrom.bathrooms === 1 ? "" : "s"}.
+          </span>
+        </Notice>
+      )}
 
       {IS_DEMO && rooms.some(room => !room.customer_photo_url) && (
         <button type="button" className="min-h-11 rounded-full bg-brand-soft px-4 text-sm font-bold text-brand-dark"
@@ -118,8 +134,8 @@ export function RoomScopeStep({
         <Notice tone="brand">
           <span className="flex items-start gap-1.5">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            Rooms prefilled from your Baseline Deep Clean. Add a fresh photo of each so the crew sees today&apos;s state,
-            and remove any you want skipped.
+            Rooms prefilled from your Baseline Deep Clean. A fresh photo of any changed room helps the cleaner see
+            today&apos;s state. Remove any you want skipped.
           </span>
         </Notice>
       )}
@@ -160,6 +176,7 @@ export function RoomScopeStep({
                 autoFocus
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
+                aria-label="Custom room name"
                 placeholder="e.g. Sunroom, Kids' playroom"
                 maxLength={40}
                 className="h-11 flex-1 rounded-full border border-line bg-card px-4 text-sm outline-none focus:border-brand"
@@ -223,7 +240,7 @@ export function RoomScopeStep({
                   <button
                     type="button"
                     onClick={() => remove(room.key)}
-                    className="flex h-9 w-9 items-center justify-center rounded-full text-ink-3 hover:bg-red-50 hover:text-danger"
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-ink-3 hover:bg-red-50 hover:text-danger"
                     aria-label={`Remove ${room.room_name}`}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -240,7 +257,7 @@ export function RoomScopeStep({
                   {room.customer_photo_url && <StageBadge stage="customer" className="pointer-events-none absolute left-2 top-2" />}
                 </div>
                 {!room.customer_photo_url && (
-                  <p className="-mt-1.5 text-xs font-semibold text-warn">Overview photo required</p>
+                  <p className="-mt-1.5 text-xs text-ink-3">Photo optional</p>
                 )}
 
                 <div>
@@ -266,6 +283,7 @@ export function RoomScopeStep({
                 <textarea
                   value={room.customer_note}
                   onChange={(e) => update(room.key, { customer_note: e.target.value })}
+                  aria-label={`Notes for ${room.room_name || "room"}`}
                   placeholder="Focus areas or notes (e.g. grease on stovetop, skip the desk)"
                   rows={2}
                   maxLength={300}

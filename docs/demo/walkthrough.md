@@ -19,10 +19,9 @@ The demo data is reset before and after, through the Demo menu.
 
 ## Branding
 
-The recording applies the current name (ScrubSite) and light-blue/green colours **on screen only**,
-with a small script injected into the recorded pages (`tests/demo/director.ts`). The app itself is
-unchanged. Set `BRAND_OVERLAY=0` to record the app exactly as it is, or `BRAND_NAME`,
-`BRAND_PRIMARY` (and `BRAND_PRIMARY_DARK`, `BRAND_SOFT`) to try another name or colour.
+The app carries the ScrubSite name and colours itself (from 1.1.0), so the recorder shows pages as
+they are. For a demo still on an older build, `BRAND_OVERLAY=1` re-applies the name and colours on
+screen only, with a small script injected into the recorded pages (`tests/demo/director.ts`).
 The outro says the figures are simulated demo data and all fees are placeholders.
 
 ## How to make it
@@ -31,10 +30,10 @@ The outro says the figures are simulated demo data and all fees are placeholders
   recorder changes on a `demo/**` branch. The video, captions (`.srt`) and raw takes are uploaded as
   an artifact and force-pushed to the `media/demo-walkthrough` branch.
 - **On a computer:** `npm run demo:record` (needs Playwright's Chromium), then
-  `npm run demo:compose -- --version 0.9.0` (needs ffmpeg with libass, Python 3 with Pillow and the
+  `npm run demo:compose -- --version 1.9.2 --logo public/brand/scrubsite-logo-600.png` (needs ffmpeg with libass, Python 3 with Pillow and the
   Inter font). Output goes to `demo-output/`.
 
-Swap in the real logo with `--logo path/to/logo.png` (square PNG, transparent background is fine).
+The workflow uses `public/brand/scrubsite-logo-600.png` for the title cards; `--logo` takes any square PNG.
 
 ## Files
 

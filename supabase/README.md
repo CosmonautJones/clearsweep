@@ -68,6 +68,8 @@ supabase db push
 | `clearsweep-notify-flush` | `*/5 * * * *` | `private.flush_notifications()` | Re-pokes the dispatch route while notifications from the last 24 h have been undelivered for over a minute. |
 | `clearsweep-payments-flush` | `*/5 * * * *` | `private.flush_payments()` | Expires unpaid checkout sessions, forgets webhook ids older than 90 days, and pokes `/api/payments/run` while a payment task is due or stuck. |
 
+| `clearsweep-rate-hits-cleanup` | `15 4 * * *` | inline `delete` | 1.9.0 (migration 30). Deletes expired rows of `private.rate_hits`, the shared rate-limit counters. |
+
 Check them with `select jobname, schedule, command, active from cron.job;`.
 
 ## Recurring visits
@@ -88,6 +90,8 @@ In-app notifications are just rows in `notifications`; they need no configuratio
    ```
 
    The URL must be `https://` and the secret at least 16 characters. The request is `net.http_post(url, headers => {"x-notify-secret": <secret>}, body => '{}')`. To switch the hand-off off: `select private.set_notify_config(null, null);`. The function and the `private.notify_config` table cannot be reached through the API; the secret is stored there in plain text, so treat database access accordingly and rotate it by calling the function again.
+
+**Photo cleanup (1.8.0).** The weekly `clearsweep-photo-cleanup` cron job (Sundays 07:30 UTC) calls the app's `POST /api/photos/cleanup` on the same address and secret as above (the `/api/notify/dispatch` URL with that last part swapped). The route asks `photo_cleanup_batch()` what is due (photos of cleans that finished more than `app_settings.photo_keep_days` ago, 180 by default, plus uploads nothing uses a week later), deletes those files through the Storage API, then calls `photo_cleanup_forget()` so screens show no photo instead of a broken one. Both functions are service-role only. To keep photos longer: `update app_settings set photo_keep_days = 365 where id = 1;` (30 to 3650). Without the notify config the job does nothing.
 
 **Texts (0.8).** Only `visit_reminder` and `on_the_way` get the `sms` channel (the `notifications_add_sms` trigger), and only people who turned texts on under Notifications (`set_sms_alerts`, which stores the number and the consent time) are texted. Every text starts with "ClearSweep:" and ends with "Reply STOP to opt out." Twilio error 21610 (the number replied STOP) sets `profiles.sms_opted_out_at`. Twilio has no idempotency key, so a text whose send timed out is not retried; a 429 or 5xx is.
 
@@ -168,7 +172,7 @@ Signed-in demo accounts can use **Demo settings → Reset demo data** to restore
 - **Deactivated crew** (`set_crew_active(user, false)`) no longer see or accept open jobs and cannot go online, but keep access to the jobs already assigned to them.
 - **Photos.** The `job-photos` bucket is private. Uploads go to `<user id>/...` and are stored in the database as `sb://job-photos/<object path>`; a reference must point into the caller's own folder. An object is readable by its uploader, the owner, and anyone who may view a job that references it (`can_view_photo`). Clients display photos through signed URLs.
 - **Service area.** Quotes carry `serviceable` and `max_service_miles` (`rate_card.max_service_miles`, default 30, owner-editable 1–500). Booking outside the area fails with error code `CS005`.
-- **Functions.** Signed-out visitors (`anon`) can execute exactly one function, `crew_invite_info(token)`. New functions in `public` get no `PUBLIC` / `anon` / `authenticated` execute privilege (default privileges plus the `clearsweep_lock_new_function` event trigger), so **every migration that adds an RPC must `grant execute ... to authenticated` explicitly.**
+- **Functions.** Signed-out visitors (`anon`) can execute exactly one function, `crew_invite_info(token)`. Since 1.9.0 it returns only the invitee's first name and a masked address (`email_hint`, like `j•••@example.com`) to anyone not signed in with the invited address; the full `email` comes back only when the session's address matches (`email_matches`). `take_rate_hit(key, limit, window_seconds)` is for the service role only. New functions in `public` get no `PUBLIC` / `anon` / `authenticated` execute privilege (default privileges plus the `clearsweep_lock_new_function` event trigger), so **every migration that adds an RPC must `grant execute ... to authenticated` explicitly.**
 
 - **Operations (v0.5).** Only the owner may `assign_job`, `owner_cancel_job`, `report_no_show`, `set_owner_note`, `list_assignable_crew` and `generate_recurring_now`; a cleaner hands back an accepted job with `release_job`; `reschedule_job` is for the owner, or for the customer while the current window is at least the quoted free-cancellation hours away and the new one at least `rate_card.rush_hours` away. `profiles.notify_email` / `notify_push` are self-service columns; the visit preference is not.
 

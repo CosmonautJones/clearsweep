@@ -3,11 +3,11 @@
 /* `dark:` utilities follow the class on <html> (src/lib/colorScheme.ts), not only the device setting. */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Brand colors are runtime-swappable (see src/lib/themes.ts). Defaults = Dasher Red. */
+/* Brand colors are runtime-swappable (see src/lib/themes.ts). Defaults = ScrubSite Blue. */
 :root {
-  --brand: #eb1700;
-  --brand-dark: #c41300;
-  --brand-soft: #ffe8e3;
+  --brand: #0878b8;
+  --brand-dark: #065e91;
+  --brand-soft: #e2f4fd;
 
   /* What the brand utilities actually paint. Dark mode re-points these (see html.dark below). */
   --brand-fill: var(--brand);
@@ -16,7 +16,7 @@
   /* App neutrals (light). Dark values are in html.dark below. */
   --cs-ink: #111214;
   --cs-ink-2: #3d4047;
-  --cs-ink-3: #767a83;
+  --cs-ink-3: #595d66;
   --cs-line: #e7e8eb;
   --cs-surface: #f6f7f8;
   --cs-surface-2: #eff0f2;
