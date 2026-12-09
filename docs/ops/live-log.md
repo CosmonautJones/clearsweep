@@ -6,13 +6,13 @@ applied to live, a setting changes or a production deploy is made by hand.
 
 No secrets go in this file. Name an environment variable, never its value.
 
-## How live is set up (as of 2026-12-09, 8:25 PM Detroit time)
+## How live is set up (as of 2026-12-08, 8:25 PM Detroit time)
 
 | Thing | State |
 | --- | --- |
-| App version on production | 1.9.0 (audit fixes; PRs #26 to #30 merged 2026-12-09) |
+| App version on production | 1.9.0 (audit fixes; PRs #26 to #30 merged 2026-12-08) |
 | Database | `live = true`, `payments_mode = stripe`, `max_days_ahead = 90`, `require_crew_vetting = false` |
-| Migrations applied | 1–30 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 and 25 on 2026-12-08, 26–30 on 2026-12-09; see below |
+| Migrations applied | 1–30 in `supabase/migrations/`. 20, 21 and 22 were applied on 2026-12-03, 23 on 2026-12-04, 24 to 30 on 2026-12-08; see below |
 | Tips, ratings, late-cancellation fee | On. Fee is $40 (Pricing → Policies), charged only on cleans booked after 11:41 PM on 2026-12-03. Google review link not set |
 | Text messages | Off. No Twilio account yet; `NEXT_PUBLIC_SMS_ENABLED` not set |
 | Cron jobs (UTC) | `clearsweep-auto-approve` `*/10 * * * *`, `clearsweep-cleanup` `0 7 * * 0`, `clearsweep-overdue` `*/10 * * * *`, `clearsweep-photo-cleanup` `30 7 * * 0`, `clearsweep-notify-due` `*/10 * * * *`, `clearsweep-notify-flush` `*/5 * * * *`, `clearsweep-payments-flush` `*/5 * * * *`, `clearsweep-rate-hits-cleanup` `15 4 * * *`, `clearsweep-recurring` `0 15 * * *` |
@@ -43,7 +43,7 @@ No secrets go in this file. Name an environment variable, never its value.
 
 - **The demo database is separate and runs ahead of live on purpose.** Preview deployments and the
   public demo use the demo Supabase project (simulated payments, demo accounts). A new migration is
-  applied there first and tested before it goes to live. As of 2026-12-09 the demo and live both
+  applied there first and tested before it goes to live. As of 2026-12-08 the demo and live both
   have migrations 1–30. On the demo, migration 19 was applied without being recorded by the migration
   tool; its functions were checked against the repo file before 20 was applied.
 - **Migration 22 on live is recorded by the migration tool** under the version stamp of the moment
@@ -57,7 +57,7 @@ No secrets go in this file. Name an environment variable, never its value.
 
 ## Log
 
-### 2026-12-09, 8:15–8:25 PM (Detroit time) — 1.9.0 live, demo brought up to 1.9.0
+### 2026-12-08, 8:15–8:25 PM (Detroit time) — 1.9.0 live, demo brought up to 1.9.0
 
 - Merged PR #30 (1.9.0) into `main`; the production deploy finished with no build or runtime errors. The landing
   page on the live site shows v1.9.0.
@@ -77,7 +77,7 @@ No secrets go in this file. Name an environment variable, never its value.
   owner at laptop width (left-hand menu, Needs attention listing booked cleans not started and missed cleans).
   Two-step sign-in shows only on the live owner account, so it wasn't clicked through.
 
-### 2026-12-09, 8:10–8:20 PM (Detroit time) — 1.5.0 to 1.8.0 live, on Travis's "get it live"
+### 2026-12-08, 8:10–8:20 PM (Detroit time) — 1.5.0 to 1.8.0 live, on Travis's "get it live"
 
 - Applied to live, in order, each copied exactly from its repo file and recorded by the migration tool:
   `missed_clean_alerts` (26, 8:10 PM), `booking_clarity` (27, 8:11 PM), `owner_two_step` (28, 8:12 PM),
@@ -91,7 +91,7 @@ No secrets go in this file. Name an environment variable, never its value.
 - Merged PRs #26 (1.5.0), #27 (1.6.0), #28 (1.7.0) and #29 (1.8.0) into `main`, each right after its migration.
 - Then 1.9.0 (PR #30): see the entry above.
 
-### 2026-12-09, night (Detroit time) — 1.9.0 hardening and polish (built; live since 2026-12-09, see above)
+### 2026-12-08, night (Detroit time) — 1.9.0 hardening and polish (built; live since 2026-12-08, see above)
 
 - Draft PR for 1.9.0, stacked on 1.8.0, with migration 30 (`20261209000030_hardening.sql`). Nothing applied
   to live and nothing deployed.
@@ -101,17 +101,17 @@ No secrets go in this file. Name an environment variable, never its value.
   apply migration 30 to live, then confirm the `clearsweep-rate-hits-cleanup` cron job exists. (The app goes
   first this time: 1.9.0 reads the old and new invite answers; 1.8.0 can't read the new one.)
 
-### 2026-12-09, night (Detroit time) — 1.8.0 scale and photo cleanup (built; live since 2026-12-09, see above)
+### 2026-12-08, night (Detroit time) — 1.8.0 scale and photo cleanup (built; live since 2026-12-08, see above)
 
 - Draft PR for 1.8.0, stacked on 1.7.0, with migration 29 (`20261209000029_scale_and_photo_cleanup.sql`).
   Nothing applied to live and nothing deployed.
-- Demo database: migration 29 applied 2026-12-09 (~7:45 PM Detroit) on Travis's go-ahead.
+- Demo database: migration 29 applied 2026-12-08 (~7:45 PM Detroit) on Travis's go-ahead.
   `tests/scale-photo-cleanup.sql` passed on the demo (all 5 tests) and was rolled back; nothing left behind.
 - Going live needs, in order: 1.7.0 live first, then apply migration 29 to live, confirm the
   `clearsweep-photo-cleanup` cron job exists, then merge and let the production deploy finish. The job uses
   the existing notify config and `NOTIFY_SECRET`; no new setting.
 
-### 2026-12-09, night (Detroit time) — 1.7.0 owner two-step sign-in (built; live since 2026-12-09, see above)
+### 2026-12-08, night (Detroit time) — 1.7.0 owner two-step sign-in (built; live since 2026-12-08, see above)
 
 - Draft PR for 1.7.0, stacked on 1.6.0, with migration 28 (`20261209000028_owner_two_step.sql`). Nothing applied
   to live and nothing deployed.
@@ -123,7 +123,7 @@ No secrets go in this file. Name an environment variable, never its value.
   (TOTP) enabled; it is on by default and free.
 - If the owner loses the phone: Supabase > Authentication > Users > the owner > remove the MFA factor. Log it here.
 
-### 2026-12-08, night (Detroit time) — 1.6.0 booking clarity (built; live since 2026-12-09, see above)
+### 2026-12-08, night (Detroit time) — 1.6.0 booking clarity (built; live since 2026-12-08, see above)
 
 - Draft PR for 1.6.0, stacked on 1.5.0, with migration 27 (`20261209000027_booking_clarity.sql`). Nothing applied
   to live and nothing deployed.
@@ -132,7 +132,7 @@ No secrets go in this file. Name an environment variable, never its value.
 - Going live needs, in order: 1.5.0 live first, then apply migration 27 to live, then merge and let the
   production deploy finish.
 
-### 2026-12-08, night (Detroit time) — 1.5.0 missed-clean alerts (built; live since 2026-12-09, see above)
+### 2026-12-08, night (Detroit time) — 1.5.0 missed-clean alerts (built; live since 2026-12-08, see above)
 
 - Draft PR for 1.5.0 with migration 26 (`20261208000026_missed_clean_alerts.sql`). Nothing has been applied to
   live and nothing is deployed. Live stays on 1.4.0 with 25 migrations and 6 cron jobs.
