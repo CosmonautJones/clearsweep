@@ -1,0 +1,38 @@
+{
+  "name": "02-cleaner",
+  "kicker": "Cleaner · crew app",
+  "start": 1.983,
+  "end": 34.753,
+  "cues": [
+    {
+      "at": 1.983,
+      "kicker": "Cleaner · crew app",
+      "text": "Cleaners see open jobs nearby, with the customer's room photos and their pay shown up front."
+    },
+    {
+      "at": 7.39,
+      "kicker": "Cleaner · crew app",
+      "text": "Before accepting, a cleaner sees the area only. The street address and entry note stay hidden."
+    },
+    {
+      "at": 11.851,
+      "kicker": "Cleaner · crew app",
+      "text": "Accepted. Now the cleaner gets the exact address and the entry note, private to this one job."
+    },
+    {
+      "at": 18.802,
+      "kicker": "Cleaner · crew app",
+      "text": "On a clean in progress, every room needs a Before and an After photo. The cleaner can't submit until all are done."
+    },
+    {
+      "at": 25.137,
+      "kicker": "Cleaner · crew app",
+      "text": "(In the demo, one tap fills in the photos and checklists.)"
+    },
+    {
+      "at": 30.095,
+      "kicker": "Cleaner · crew app",
+      "text": "Sent to the customer for a walk-through. The cleaner's payout is pending until they approve."
+    }
+  ]
+}

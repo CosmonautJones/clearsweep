@@ -1,0 +1,33 @@
+{
+  "name": "03-customer-approves",
+  "kicker": "Customer · walk-through",
+  "start": 1.331,
+  "end": 32.377,
+  "cues": [
+    {
+      "at": 1.331,
+      "kicker": "Customer · walk-through",
+      "text": "Alex, a plan member, gets a walk-through as soon as the cleaner submits."
+    },
+    {
+      "at": 6.133,
+      "kicker": "Customer · walk-through",
+      "text": "Before and after photos, room by room. Approve, or flag a room for a free touch-up."
+    },
+    {
+      "at": 18.233,
+      "kicker": "Customer · walk-through",
+      "text": "Only when the customer is happy is the balance charged."
+    },
+    {
+      "at": 22.777,
+      "kicker": "Customer · walk-through",
+      "text": "Approved. The balance is charged and the cleaner's payout is released."
+    },
+    {
+      "at": 27.508,
+      "kicker": "Customer · walk-through",
+      "text": "The customer rates the cleaner, and can tip. Tips go 100% to the cleaner."
+    }
+  ]
+}

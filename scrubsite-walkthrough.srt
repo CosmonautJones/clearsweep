@@ -1,0 +1,107 @@
+1
+00:00:04,300 --> 00:00:11,717
+Customers book a vetted local cleaning company in a few taps, and see every room get cleaned.
+
+2
+00:00:11,717 --> 00:00:18,455
+New customers start with a Baseline Deep Clean, so the first visit sets the standard for every visit after.
+
+3
+00:00:18,455 --> 00:00:21,601
+Address and entry notes. Only the cleaner who takes the job will ever see the entry note.
+
+4
+00:00:21,601 --> 00:00:27,687
+Home size and plan shape the quote. Members get regular visits and deep-clean credits.
+
+5
+00:00:27,687 --> 00:00:32,077
+Customers add a photo of each room. Photos feed pricing, timing and which cleaner fits the job.
+
+6
+00:00:32,077 --> 00:00:34,641
+Pick a day and a three-hour arrival window.
+
+7
+00:00:34,641 --> 00:00:41,207
+An itemized quote. A deposit holds the booking; the balance waits until the customer approves the finished work. (Demo payments are simulated.)
+
+8
+00:00:41,207 --> 00:00:47,470
+Booked. The job now goes out to verified cleaners near this hub.
+
+9
+00:00:47,770 --> 00:00:53,177
+Cleaners see open jobs nearby, with the customer's room photos and their pay shown up front.
+
+10
+00:00:53,177 --> 00:00:57,638
+Before accepting, a cleaner sees the area only. The street address and entry note stay hidden.
+
+11
+00:00:57,638 --> 00:01:04,589
+Accepted. Now the cleaner gets the exact address and the entry note, private to this one job.
+
+12
+00:01:04,589 --> 00:01:10,924
+On a clean in progress, every room needs a Before and an After photo. The cleaner can't submit until all are done.
+
+13
+00:01:10,924 --> 00:01:15,882
+(In the demo, one tap fills in the photos and checklists.)
+
+14
+00:01:15,882 --> 00:01:20,540
+Sent to the customer for a walk-through. The cleaner's payout is pending until they approve.
+
+15
+00:01:20,840 --> 00:01:25,642
+Alex, a plan member, gets a walk-through as soon as the cleaner submits.
+
+16
+00:01:25,642 --> 00:01:37,742
+Before and after photos, room by room. Approve, or flag a room for a free touch-up.
+
+17
+00:01:37,742 --> 00:01:42,286
+Only when the customer is happy is the balance charged.
+
+18
+00:01:42,286 --> 00:01:47,017
+Approved. The balance is charged and the cleaner's payout is released.
+
+19
+00:01:47,017 --> 00:01:51,886
+The customer rates the cleaner, and can tip. Tips go 100% to the cleaner.
+
+20
+00:01:52,186 --> 00:01:56,186
+Each cleaning company runs its hub from one console. This is BrightClean, the first company on the platform.
+
+21
+00:01:56,186 --> 00:02:04,724
+Revenue, cleaner payouts, deposits held and the pipeline at a glance. (Six months of simulated demo data.)
+
+22
+00:02:04,724 --> 00:02:10,192
+The demand map shows where jobs cluster around each hub's free service radius.
+
+23
+00:02:10,192 --> 00:02:15,752
+It suggests where to open the next hub, and how much in travel fees that would save customers.
+
+24
+00:02:15,752 --> 00:02:20,317
+Hubs: each one has a free radius and a per-mile travel fee beyond it.
+
+25
+00:02:20,317 --> 00:02:25,918
+Crew: the company invites its cleaners and tracks ID, background and insurance checks.
+
+26
+00:02:25,918 --> 00:02:32,132
+Pricing & policies: rates, deposit and cancellation rules. All fees shown are placeholders.
+
+27
+00:02:32,132 --> 00:02:39,859
+Every job, with its photos, messages and payments, in one place.

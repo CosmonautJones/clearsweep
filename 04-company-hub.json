@@ -1,0 +1,48 @@
+{
+  "name": "04-company-hub",
+  "kicker": "Cleaning company · hub console",
+  "start": 2.38,
+  "end": 50.053,
+  "cues": [
+    {
+      "at": 2.38,
+      "kicker": "Cleaning company · hub console",
+      "text": "Each cleaning company runs its hub from one console. This is BrightClean, the first company on the platform."
+    },
+    {
+      "at": 6.38,
+      "kicker": "Cleaning company · hub console",
+      "text": "Revenue, cleaner payouts, deposits held and the pipeline at a glance. (Six months of simulated demo data.)"
+    },
+    {
+      "at": 14.918,
+      "kicker": "Cleaning company · hub console",
+      "text": "The demand map shows where jobs cluster around each hub's free service radius."
+    },
+    {
+      "at": 20.386,
+      "kicker": "Cleaning company · hub console",
+      "text": "It suggests where to open the next hub, and how much in travel fees that would save customers."
+    },
+    {
+      "at": 25.946,
+      "kicker": "Cleaning company · hub console",
+      "text": "Hubs: each one has a free radius and a per-mile travel fee beyond it."
+    },
+    {
+      "at": 30.511,
+      "kicker": "Cleaning company · hub console",
+      "text": "Crew: the company invites its cleaners and tracks ID, background and insurance checks."
+    },
+    {
+      "at": 36.112,
+      "kicker": "Cleaning company · hub console",
+      "text": "Pricing & policies: rates, deposit and cancellation rules. All fees shown are placeholders."
+    },
+    {
+      "at": 42.326,
+      "kicker": "Cleaning company · hub console",
+      "text": "Every job, with its photos, messages and payments, in one place."
+    }
+  ]
+}

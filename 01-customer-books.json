@@ -1,0 +1,48 @@
+{
+  "name": "01-customer-books",
+  "kicker": "Customer · ScrubSite app",
+  "start": 0.935,
+  "end": 44.105,
+  "cues": [
+    {
+      "at": 0.935,
+      "kicker": "Customer · ScrubSite app",
+      "text": "Customers book a vetted local cleaning company in a few taps, and see every room get cleaned."
+    },
+    {
+      "at": 8.352,
+      "kicker": "Customer · ScrubSite app",
+      "text": "New customers start with a Baseline Deep Clean, so the first visit sets the standard for every visit after."
+    },
+    {
+      "at": 15.09,
+      "kicker": "Customer · ScrubSite app",
+      "text": "Address and entry notes. Only the cleaner who takes the job will ever see the entry note."
+    },
+    {
+      "at": 18.236,
+      "kicker": "Customer · ScrubSite app",
+      "text": "Home size and plan shape the quote. Members get regular visits and deep-clean credits."
+    },
+    {
+      "at": 24.322,
+      "kicker": "Customer · ScrubSite app",
+      "text": "Customers add a photo of each room. Photos feed pricing, timing and which cleaner fits the job."
+    },
+    {
+      "at": 28.712,
+      "kicker": "Customer · ScrubSite app",
+      "text": "Pick a day and a three-hour arrival window."
+    },
+    {
+      "at": 31.276,
+      "kicker": "Customer · ScrubSite app",
+      "text": "An itemized quote. A deposit holds the booking; the balance waits until the customer approves the finished work. (Demo payments are simulated.)"
+    },
+    {
+      "at": 37.842,
+      "kicker": "Customer · ScrubSite app",
+      "text": "Booked. The job now goes out to verified cleaners near this hub."
+    }
+  ]
+}
