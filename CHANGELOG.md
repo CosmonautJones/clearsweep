@@ -13,7 +13,9 @@ separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for eac
 **Database change:** `supabase/migrations/20261209000031_overview_totals.sql`. Deploy and migration can go in
 either order: the overview returns the same keys and the same figures before and after. Tests:
 `tests/overview-totals.sql` (database, rolls back) and `src/components/TitleSync.test.ts`. Builds on 1.9.0 and
-fixes two items the 1.9.0 check found not fully met.
+fixes two items the 1.9.0 check found not fully met. Both database tests passed on the demo database on Dec 8 and
+rolled back: the overview gave the same answer before and after the change, and the totals matched a full recount
+after every step.
 
 - **Tab titles survive a full reload:** 1.9.0 set the tab title after the page loaded, but on a full page load
   Next.js streamed the site-wide title in afterwards and overwrote it, so a reloaded page showed

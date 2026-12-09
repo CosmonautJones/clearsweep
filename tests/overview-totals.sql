@@ -8,7 +8,7 @@
 begin;
 
 create function pg_temp.as_user(uid uuid) returns void language sql as $$
-  select set_config('request.jwt.claims', jsonb_build_object('sub', uid, 'role', 'authenticated')::text, true);
+  select set_config('request.jwt.claims', jsonb_build_object('sub', uid, 'role', 'authenticated', 'aal', 'aal2')::text, true);
 $$;
 
 create temp table t191_log (step text, drift jsonb);
