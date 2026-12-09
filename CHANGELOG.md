@@ -8,6 +8,22 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.8.0 — 2026-12-09
+
+**Database change:** `supabase/migrations/20261209000029_scale_and_photo_cleanup.sql`. Apply it before
+deploying this release. Tests: `tests/scale-photo-cleanup.sql`. Builds on 1.7.0.
+
+- **Old photos are cleaned up:** photos of cleans that finished more than 180 days ago are deleted every
+  Sunday, and so are photos uploaded during a booking that was never finished (after a week). Storage on
+  Supabase's Free plan is 1 GB, about 250 cleans' worth of photos, so without this it would fill within
+  months. The period is `app_settings.photo_keep_days` (30 to 3650 days); see `supabase/README.md`.
+- **Owner overview reloads less and sends less:** a burst of job changes now causes one reload of the
+  overview 1.5 seconds after the last one, not one per change, and the demand map holds open cleans and
+  the last 12 months of finished ones instead of every clean ever. The map chip reads "Completed (past year)".
+- **Live updates are narrower:** a cleaner's home screen listens only to their own jobs, and a customer's
+  list listens only to the rooms of their cleans still under way, instead of every room change in the
+  business. What people see is unchanged.
+
 ## 1.7.0 — 2026-12-09
 
 **Database change:** `supabase/migrations/20261209000028_owner_two_step.sql`. Apply it before deploying

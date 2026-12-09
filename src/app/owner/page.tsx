@@ -76,7 +76,7 @@ type MapView = "active" | "open" | "done" | "all";
 const MAP_VIEWS: { id: MapView; label: string }[] = [
   { id: "active", label: "Upcoming & active" },
   { id: "open", label: "Needs a cleaner" },
-  { id: "done", label: "Completed" },
+  { id: "done", label: "Completed (past year)" },
   { id: "all", label: "All" },
 ];
 function inMapView(status: JobStatus, view: MapView): boolean {
