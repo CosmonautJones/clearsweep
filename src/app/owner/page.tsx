@@ -320,8 +320,8 @@ export default function OwnerOverview() {
 
       {/* Money */}
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
-        <KpiTile tone="brand" label="Completed revenue" icon={CircleDollarSign} value={money(data.revenue_completed)} sub="Approved walk-throughs" />
-        <KpiTile tone="dark" label="Business take" icon={PiggyBank} value={money(take)} sub={margin != null ? `${margin}% after cleaner pay` : "Revenue − payouts"} />
+        <KpiTile tone="brand" label="Revenue, all time" icon={CircleDollarSign} value={money(data.revenue_completed)} sub="Approved walk-throughs" />
+        <KpiTile tone="dark" label="Business take, all time" icon={PiggyBank} value={money(take)} sub={margin != null ? `${margin}% after cleaner pay` : "Revenue − payouts"} />
         <KpiTile label="Cleaner payouts" icon={HandCoins} value={money(data.cleaner_payouts)} sub="On completed jobs" />
         <KpiTile label="Deposits held" icon={Wallet} value={money(data.deposits_held)} sub="Upcoming & active" />
         <KpiTile label="Pipeline value" icon={BadgeDollarSign} value={money(data.pipeline_value)} sub="Not yet completed" />

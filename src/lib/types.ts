@@ -359,11 +359,18 @@ export interface JobPerson {
   role: Role;
 }
 
-/** `crew_invite_info(p_token)`. */
+/**
+ * `crew_invite_info(p_token)` (trimmed in 1.9.0). A signed-out visitor gets only a first name and a
+ * hint of the address; `email` is filled only when the signed-in account is the invited one.
+ */
 export interface CrewInviteInfo {
-  email: string | null;
-  full_name: string | null;
   valid: boolean;
+  first_name: string | null;
+  /** e.g. `p•••@example.com`. */
+  email_hint: string | null;
+  /** Null when signed out; otherwise whether the signed-in account is the invited one. */
+  email_matches: boolean | null;
+  email: string | null;
 }
 
 /** `invite_crew(p_email, p_full_name)` — the only time the token is returned. */

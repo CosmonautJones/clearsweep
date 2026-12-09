@@ -19,7 +19,7 @@ export const TIER_INFO: Record<ServiceTier, { label: string; blurb: string; chec
     label: "Deep Clean",
     blurb: "Top-to-bottom reset. Every new client starts here: it sets your photo baseline.",
     checklist: [
-      "Everything in Standard",
+      "Everything in Maintenance",
       "Baseboards, door frames and switches",
       "Inside microwave & oven exterior degrease",
       "Grout scrub & soap-scum removal",

@@ -57,6 +57,16 @@ No secrets go in this file. Name an environment variable, never its value.
 
 ## Log
 
+### 2026-12-09, night (Detroit time) — 1.9.0 hardening and polish (not live)
+
+- Draft PR for 1.9.0, stacked on 1.8.0, with migration 30 (`20261209000030_hardening.sql`). Nothing applied
+  to live and nothing deployed.
+- Demo database: migration 30 not applied yet. `tests/hardening.sql` passed on the demo inside a transaction
+  that was rolled back (the migration's contents were run there and undone).
+- Going live needs, in order: 1.8.0 live first, then **merge and let the production deploy finish**, then
+  apply migration 30 to live, then confirm the `clearsweep-rate-hits-cleanup` cron job exists. (The app goes
+  first this time: 1.9.0 reads the old and new invite answers; 1.8.0 can't read the new one.)
+
 ### 2026-12-09, night (Detroit time) — 1.8.0 scale and photo cleanup (not live)
 
 - Draft PR for 1.8.0, stacked on 1.7.0, with migration 29 (`20261209000029_scale_and_photo_cleanup.sql`).

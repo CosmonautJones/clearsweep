@@ -22,7 +22,8 @@ provide. Nothing here needs code. Do them in this order; items 1–5 unblock pha
    in Supabase → Authentication → Emails → SMTP settings enter Resend's SMTP details. Without
    this, Supabase only sends a handful of test emails per hour.
    In Supabase → Authentication → URL configuration set the Site URL to the live domain.
-   Turn on "Leaked password protection" in Authentication → Policies.
+   Turn on "Leaked password protection" in Authentication → Policies (needs the Supabase Pro plan,
+   $25 a month; on Free, the minimum length of 10 below is the protection).
 6. **Owner account.** Claude locks the demo accounts in the production database before the
    live site points at it. Then she signs up on the live site with her real email and confirms
    it. Tell Claude the email; Claude runs the one-time `go_live` step that makes her the owner

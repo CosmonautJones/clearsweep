@@ -7,6 +7,7 @@ import { signLocation } from "@/lib/geocode/token";
 import { IS_LIVE } from "@/lib/mode";
 import { bearerToken, userIdFor } from "@/lib/server/auth";
 import { serverEnv } from "@/lib/server/env";
+import { databaseTakeHit, sharedLimit } from "@/lib/server/sharedLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,10 +15,13 @@ export const dynamic = "force-dynamic";
 const PROVIDER_TIMEOUT_MS = 8000;
 const limiter = new RateLimiter(20, 60_000);
 // Daily caps protect the provider quota: live bookings need a picked suggestion, so an exhausted
-// quota would stop all bookings. Counters are per server instance; a shared store comes in phase 2.
-const DAY_MS = 24 * 60 * 60 * 1000;
-const dailyPerUser = new RateLimiter(200, DAY_MS);
-const dailyAll = new RateLimiter(Math.max(1, Number(process.env.GEOCODE_DAILY_CAP) || 2500), DAY_MS, 4);
+// quota would stop all bookings. 1.9.0: counted in the database, shared by every server instance;
+// the in-memory limiters below only decide when the database can't be asked.
+const DAY_S = 24 * 60 * 60;
+const PER_USER_DAY = 200;
+const ALL_DAY = Math.max(1, Number(process.env.GEOCODE_DAILY_CAP) || 2500);
+const dailyPerUser = new RateLimiter(PER_USER_DAY, DAY_S * 1000);
+const dailyAll = new RateLimiter(ALL_DAY, DAY_S * 1000, 4);
 
 function json(body: { results: GeocodeResult[] } | { error: string }, status = 200, headers?: Record<string, string>) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store", ...headers } });
@@ -49,7 +53,7 @@ export async function GET(request: Request) {
 
   const wait = limiter.check(uid);
   if (wait > 0) return json({ error: "Too many address lookups. Try again in a minute." }, 429, { "Retry-After": String(wait) });
-  if (dailyPerUser.check(uid) > 0) return json({ error: "Too many address lookups today. Try again tomorrow." }, 429);
+  if ((await sharedLimit(databaseTakeHit(), `geocode:user:${uid}`, PER_USER_DAY, DAY_S, dailyPerUser)) > 0) return json({ error: "Too many address lookups today. Try again tomorrow." }, 429);
 
   const q = cleanQuery(new URL(request.url).searchParams.get("q"));
   if (!q) return json({ error: "Enter 3 to 200 characters" }, 400);
@@ -61,7 +65,7 @@ export async function GET(request: Request) {
     return json({ results: [{ label: q, lat, lng }] });
   }
 
-  if (dailyAll.check("all") > 0) {
+  if ((await sharedLimit(databaseTakeHit(), "geocode:all", ALL_DAY, DAY_S, dailyAll)) > 0) {
     console.error("geocode: daily cap reached");
     return json({ error: "Address lookup is busy. Try again later." }, 503);
   }

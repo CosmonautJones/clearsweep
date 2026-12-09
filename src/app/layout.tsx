@@ -5,6 +5,7 @@ import "./splash.css";
 import "leaflet/dist/leaflet.css";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { RegisterSW } from "@/components/RegisterSW";
+import { TitleSync } from "@/components/TitleSync";
 import { THEME_BOOT_SCRIPT } from "@/lib/themeList";
 import { COLOR_MODE_BOOT_SCRIPT } from "@/lib/colorMode";
 import { SPLASH_BOOT_SCRIPT } from "@/lib/brand";
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Splash />
         <AuthProvider>{children}</AuthProvider>
         <RegisterSW />
+        <TitleSync />
       </body>
     </html>
   );

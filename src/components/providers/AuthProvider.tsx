@@ -9,6 +9,7 @@ import { useRealtime } from "@/lib/realtime";
 import { errMsg } from "@/lib/format";
 import { IS_LIVE } from "@/lib/mode";
 import { isDemoEmail } from "@/lib/demoCast";
+import { rememberRole } from "@/lib/roleCookie";
 import { authErrorMessage, inviteTokenFromPath, invitePath, normalizeEmail, rpcErrorMessage } from "@/lib/authLogic";
 import { Button, Card } from "@/components/ui";
 
@@ -69,6 +70,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (currentUid.current !== next?.user.id) {
           profileVersion.current++;
           currentUid.current = next?.user.id;
+          // The page guard's role hint belongs to the old account: drop it until the new profile loads.
+          rememberRole(null);
           setProfile(null);
           setProblem(null);
         }
@@ -96,6 +99,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { data, error } = await supabase().from("profiles").select("*").eq("id", uid).single();
       if (error || !data) throw error ?? new Error("Account profile unavailable");
       if (profileVersion.current === version) {
+        // Written before React re-renders, so a redirect that follows already sees the new role.
+        rememberRole((data as Profile).role);
         setProfile(data as Profile);
         setProblem(null);
       }

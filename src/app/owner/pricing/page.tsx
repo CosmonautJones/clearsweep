@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Crown, PencilLine } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDown, Crown, PencilLine } from "lucide-react";
 import { Button, ErrorNote, PageLoader } from "@/components/ui";
 import { Panel } from "@/components/owner/OwnerUI";
 import { RateCardForm, ReviewLinkForm } from "@/components/owner/RateCardForm";
@@ -14,6 +14,23 @@ export default function OwnerPricing() {
   const { rate, error, loading, reload } = useRateCard();
   const { plans, error: planErr } = usePlans();
   const [dirty, setDirty] = useState(false);
+  // 1.9.0: on a phone the quote preview sits below the long rate form. After a save, a button
+  // takes the owner straight to it instead of a long scroll.
+  const [saved, setSaved] = useState(false);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const onSaved = async () => {
+    setSaved(true);
+    await reload();
+  };
+  useEffect(() => {
+    if (!saved) return;
+    const t = setTimeout(() => setSaved(false), 10_000);
+    return () => clearTimeout(t);
+  }, [saved]);
+  const showPreview = () => {
+    setSaved(false);
+    previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   if (loading) return <PageLoader />;
   if (!rate)
@@ -44,12 +61,14 @@ export default function OwnerPricing() {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_minmax(0,22rem)] md:items-start">
         <div className="space-y-4 md:order-1">
-          <RateCardForm rate={rate} onSaved={reload} onDirty={setDirty} />
+          <RateCardForm rate={rate} onSaved={onSaved} onDirty={setDirty} />
           <ReviewLinkForm rate={rate} onSaved={reload} />
         </div>
 
         <div className="space-y-4 md:sticky md:top-16 md:order-2">
-          <QuotePreview dirty={dirty} version={rate.updated_at} />
+          <div ref={previewRef} className="scroll-mt-16">
+            <QuotePreview dirty={dirty} version={rate.updated_at} />
+          </div>
 
           <Panel
             title={
@@ -91,6 +110,13 @@ export default function OwnerPricing() {
           </Panel>
         </div>
       </div>
+      {saved && !dirty && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[600] flex justify-center px-4 md:hidden">
+          <Button className="pointer-events-auto shadow-lg" onClick={showPreview}>
+            <ArrowDown className="h-4 w-4" /> Saved. See the new quote
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
