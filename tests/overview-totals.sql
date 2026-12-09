@@ -17,7 +17,7 @@ do $$
 declare
   owner uuid := (select id from profiles where role = 'owner' order by created_at limit 1);
   c uuid := (select id from profiles where role = 'customer' order by created_at limit 1);
-  j uuid; p2 uuid; p3 uuid; o jsonb;
+  j uuid; j2 uuid; p2 uuid; p3 uuid; p4 uuid; o jsonb;
 begin
   perform pg_temp.as_user(owner);
   insert into t191_log values ('0 as migrated', private.overview_totals_drift());
@@ -46,17 +46,33 @@ begin
   update public.jobs set payments_mode = 'stripe' where id = j;
   insert into t191_log values ('4 payments mode switch', private.overview_totals_drift());
 
+  -- A second clean in the other payments mode; a payment moves between them and changes kind and amount.
+  insert into public.jobs (customer_id, status, booking_type, service_tier, scheduled_window, scheduled_end,
+    address, lat, lng, estimated_price, clean_subtotal, crew_payout, deposit_amount, travel_fee, distance_miles, quote)
+  values (c, 'open', 'one_time', 'standard', now() + interval '4 days', now() + interval '4 days 2 hours',
+    '3 Main St, Ypsilanti', 42.25, -83.62, 120, 120, 90, 0, 0, null,
+    jsonb_build_object('clean_subtotal', 120, 'rush_fee', 0, 'travel_fee_cleaner', 0, 'crew_payout', 90,
+                       'cancel_free_hours', 48, 'lines', '[]'::jsonb))
+  returning id into j2;
+  update public.jobs set payments_mode = 'simulated' where id = j2 and payments_mode is distinct from 'simulated';
+  insert into public.payments (job_id, customer_id, amount, kind, status) values (j2, c, 40, 'adjustment', 'succeeded') returning id into p4;
+  update public.payments set job_id = j where id = p4;           -- moves to the card-mode clean
+  update public.payments set amount = 55 where id = p4;          -- amount changes
+  update public.payments set kind = 'tip' where id = p4;         -- stops counting
+  update public.payments set kind = 'cancel_fee' where id = p4;  -- counts again
+  update public.payments set status = 'refunded', kind = 'refund', amount = -55 where id = p4;  -- a refund that went out
+  update public.payments set status = 'succeeded' where id = p2 and kind = 'balance';  -- no change to tracked columns
+  insert into t191_log values ('4b payment moved and changed', private.overview_totals_drift());
+
   delete from public.payments where id = p3;
   update public.jobs set status = 'completed', completed_at = now() where id = j;
   update public.jobs set status = 'cancelled' where id = j;
   insert into t191_log values ('5 payment removed, clean completed, then cancelled', private.overview_totals_drift());
 
-  begin
-    delete from public.jobs where id = j;
-    insert into t191_log values ('6 clean deleted', private.overview_totals_drift());
-  exception when others then
-    insert into t191_log values ('6 clean delete refused by existing rules: ' || sqlerrm, private.overview_totals_drift());
-  end;
+  -- Deleting a clean deletes its payments too (on delete cascade). This must go through.
+  delete from public.jobs where id = j;
+  if found is not true then raise exception 'the test clean was not deleted'; end if;
+  insert into t191_log values ('6 clean and its payments deleted', private.overview_totals_drift());
 
   -- The overview's figures equal the pre-1.9.1 formulas, recounted the slow way.
   o := public.owner_overview();

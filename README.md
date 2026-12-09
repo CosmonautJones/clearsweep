@@ -39,7 +39,7 @@ results are in [docs/qa/](docs/qa/).
 - `npm run lint` checks the codebase.
 - `npm run build` type-checks and builds the production app.
 - `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/booking-workflow.sql` tests checkout retries, quote changes, walkthroughs, plan activation, refunds and reset isolation on a migrated disposable database. The test rolls back its changes.
-- `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/overview-totals.sql` checks that the owner overview's running totals (1.9.1) match a full recount after every kind of change to cleans and payments. It rolls back too.
+- `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/overview-totals.sql` checks that the owner overview's running totals (1.9.1) match a full recount after adding, changing, moving and deleting cleans and payments and switching a clean's payments mode. It rolls back too.
 
 Apply all three November 28 migrations before deploying the v0.3 frontend. They add confirmed booking and cancellation, version-checked rate changes, and the first-time customer account. Publish the frontend immediately after the migrations. Users with an older tab open must refresh before booking, cancelling, or saving rates.
 

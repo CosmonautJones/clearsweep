@@ -74,12 +74,23 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- 2. Keeping them current
 -- ---------------------------------------------------------------------------
--- Rows are always written in status / mode order, so two writers never wait on each other's rows
--- in opposite orders.
+-- Every tracking trigger first takes one transaction-level lock (private.overview_totals_lock()), so
+-- totals are changed by one transaction at a time, each reading what the previous one committed.
+-- That closes two gaps a reviewer found: a payment counted against a clean that another transaction
+-- was deleting at the same moment, and a payment counted under a payments mode that another
+-- transaction was switching. Writes that change the totals wait for each other until commit; at this
+-- business's size that is a few milliseconds. Postgres can still end one of two transactions that
+-- wait on each other in other ways (a deadlock); it then rolls that one back whole, so the totals
+-- stay right. Within a call, rows are written in status / mode order.
+create or replace function private.overview_totals_lock() returns void
+language sql volatile set search_path = pg_catalog as $$
+  select pg_advisory_xact_lock(7310191);  -- any fixed number; only these triggers use it
+$$;
 
 create or replace function private.overview_jobs_track() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
+  perform private.overview_totals_lock();
   insert into private.overview_job_totals as t
     (status, jobs, price, payout, travel, deposits, distance_sum, distance_n, travel_n, baseline_n)
   select d.status, sum(d.jobs), sum(d.price), sum(d.payout), sum(d.travel), sum(d.deposits),
@@ -132,6 +143,7 @@ create or replace function private.overview_payments_track() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare v_old_mode text; v_new_mode text; v_old numeric := 0; v_new numeric := 0;
 begin
+  perform private.overview_totals_lock();
   -- A payment whose clean is gone counted for nothing (its clean's delete already took it out).
   if tg_op in ('UPDATE', 'DELETE') and old.job_id is not null and private.overview_payment_counts(old.status, old.kind) then
     select payments_mode into v_old_mode from public.jobs where id = old.job_id;
@@ -158,6 +170,7 @@ create or replace function private.overview_jobs_mode_track() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare v numeric;
 begin
+  perform private.overview_totals_lock();
   select sum(amount) into v from public.payments
   where job_id = new.id and private.overview_payment_counts(status, kind);
   perform private.overview_collected_add(old.payments_mode, -v, new.payments_mode, v);
@@ -169,13 +182,15 @@ create trigger overview_jobs_mode_track after update on public.jobs
   for each row when (old.payments_mode is distinct from new.payments_mode)
   execute function private.overview_jobs_mode_track();
 
--- A deleted clean's payments stay (their clean is set to null) but no longer count. Taken out just
--- before the delete, while they still point at the clean. Named to run after the other
--- before-delete triggers, so it only runs when the delete goes ahead.
+-- A deleted clean's payments are deleted with it (on delete cascade), and by then their clean is gone,
+-- so the payments trigger can't find its mode. So they are taken out here, just before the delete,
+-- while they still point at the clean. Named to run after the other before-delete triggers, so it
+-- only runs when the delete goes ahead.
 create or replace function private.overview_jobs_delete_payments() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare v numeric;
 begin
+  perform private.overview_totals_lock();
   select sum(amount) into v from public.payments
   where job_id = old.id and private.overview_payment_counts(status, kind);
   perform private.overview_collected_add(old.payments_mode, -v, null, null);
