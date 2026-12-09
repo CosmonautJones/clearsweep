@@ -24,8 +24,8 @@ export function PlanStep({
       <div>
         <h2 className="text-xl font-extrabold">Keep it clean after the baseline?</h2>
         <p className="text-sm text-ink-2">
-          $0/mo membership fee — you only pay per scheduled visit at your discounted rate, and earn 1 free Deep Clean
-          credit every 12 completed maintenance visits. Plans activate after your baseline is approved.
+          No membership fee. You pay for each visit at your plan&apos;s discount, and every 12 completed visits earns
+          you a free deep clean. Plans start once your baseline clean is approved.
         </p>
       </div>
 
@@ -91,7 +91,7 @@ export function PlanStep({
                   <span className="mt-2 flex flex-wrap gap-1.5">
                     <Tag>{pct(p.maintenance_discount)} off maintenance</Tag>
                     <Tag>
-                      {p.deep_credits_per_year} deep credit{p.deep_credits_per_year === 1 ? "" : "s"}/yr
+                      About {p.deep_credits_per_year} free deep clean{p.deep_credits_per_year === 1 ? "" : "s"}/yr
                     </Tag>
                     {p.rush_discount > 0 && (
                       <Tag>{p.rush_discount >= 1 ? "Free rush" : `${pct(p.rush_discount)} off rush`}</Tag>

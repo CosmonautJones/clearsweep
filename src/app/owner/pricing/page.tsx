@@ -72,7 +72,7 @@ export default function OwnerPricing() {
                     <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] font-bold">
                       <span className="rounded-full bg-brand-soft px-2 py-0.5 text-brand-dark">−{pct(p.maintenance_discount)} maintenance</span>
                       <span className="rounded-full bg-surface-2 px-2 py-0.5 text-ink-2">
-                        {p.deep_credits_per_year} deep credit{p.deep_credits_per_year === 1 ? "" : "s"}/yr
+                        About {p.deep_credits_per_year} free deep clean{p.deep_credits_per_year === 1 ? "" : "s"}/yr
                       </span>
                       {p.rush_discount > 0 && (
                         <span className="rounded-full bg-surface-2 px-2 py-0.5 text-ink-2">

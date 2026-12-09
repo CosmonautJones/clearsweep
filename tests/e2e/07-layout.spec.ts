@@ -28,7 +28,6 @@ test.describe("Layout guard: no horizontal overflow at 390px and 320px", () => {
     await expectNoHorizontalOverflow(page);
     await next.click();
     await expect(page.getByText("Step 3 of 4")).toBeVisible();
-    await page.getByRole("button", { name: "Kitchen", exact: true }).click();
     await page.getByRole("button", { name: /Use sample photos/ }).click();
     await expect(page.getByRole("img", { name: "Overview of Kitchen" })).toBeVisible();
     await expectNoHorizontalOverflow(page);

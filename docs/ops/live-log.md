@@ -57,6 +57,15 @@ No secrets go in this file. Name an environment variable, never its value.
 
 ## Log
 
+### 2026-12-08, night (Detroit time) — 1.6.0 booking clarity (not live)
+
+- Draft PR for 1.6.0, stacked on 1.5.0, with migration 27 (`20261209000027_booking_clarity.sql`). Nothing applied
+  to live and nothing deployed.
+- Demo database: migration 27 applied (relabels the quote's base line and rewrites the plan perks about credits).
+  `tests/booking-clarity.sql` passed on the demo.
+- Going live needs, in order: 1.5.0 live first, then apply migration 27 to live, then merge and let the
+  production deploy finish.
+
 ### 2026-12-08, night (Detroit time) — 1.5.0 missed-clean alerts (not live)
 
 - Draft PR for 1.5.0 with migration 26 (`20261208000026_missed_clean_alerts.sql`). Nothing has been applied to

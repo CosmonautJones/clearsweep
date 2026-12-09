@@ -8,6 +8,27 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.6.0 — 2026-12-09
+
+**Database change:** `supabase/migrations/20261209000027_booking_clarity.sql`. Apply it before deploying
+this release. Tests: `tests/booking-clarity.sql`. Builds on 1.5.0.
+
+- **Estimate no longer looks like the wrong home size:** the first price line used to read
+  "Deep-clean base · up to 1,200 sq ft, 3 bd / 2 ba" (demo rates), which customers read as their own home. It now says
+  "Deep-clean base price (covers homes up to …)", and the estimate shows "Your home: 2 bed · 1 bath · 1,200 sq ft"
+  under its heading for first and one-time cleans. Prices are unchanged.
+- **Rooms aren't asked twice:** the rooms step now starts from the bedroom and bathroom counts given on step 1
+  (kitchen, living room, each bedroom, each bathroom). Customers remove or add rooms from there.
+- **Room photos are optional:** a missing photo no longer blocks booking. The step shows how many rooms have
+  no photo and says photos help the cleaner arrive ready.
+- **Privacy note corrected:** it now says the assigned cleaner sees the rooms and photos too (it used to say
+  only the customer and the business).
+- **Plan step says one thing about credits:** plans earn a free deep clean every 12 completed visits; the
+  plan cards and perks now say "About N free deep cleans a year (1 per 12 visits)" instead of "N credits / year".
+  The owner's Pricing page uses the same words.
+- **Shorter first step:** entry instructions (door code, lockbox, pets) sit behind an "Add entry instructions"
+  button unless some are already on file.
+
 ## 1.5.0 — 2026-12-08
 
 **Database change:** `supabase/migrations/20261208000026_missed_clean_alerts.sql`. Apply it before deploying
