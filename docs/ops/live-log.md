@@ -23,6 +23,12 @@ No secrets go in this file. Name an environment variable, never its value.
 | Preview deployments | Point at the demo Supabase project (Preview-only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_MODE`). The live values are Production-only |
 | Leaked-password protection | Off. Supabase offers it on the Pro plan and above; the project is on Free |
 
+### Waiting for Travis's go
+
+- **1.10.0, booking by AI assistant** (draft PR, not merged). Needs migration 32
+  (`20261213000032_assistant_door.sql`) on the demo and then live, a merge, and the demo deployed by hand.
+  Nothing from it has been applied or deployed anywhere yet.
+
 ### Still to do for 0.8.0
 
 - Optional: set the Google review link under Pricing.
