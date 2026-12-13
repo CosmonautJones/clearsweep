@@ -104,6 +104,17 @@ Authoritative state transitions, pricing math, financial accounting, and authori
 
 ---
 
+### AI Assistant Booking Door (1.10.0)
+
+A public, sign-in-free door lets a customer's own AI assistant price a clean, list open arrival windows and
+make a booking link: `POST /api/mcp` (remote MCP server, Streamable HTTP, stateless JSON) and
+`/api/assistant/v1/{services,quote,availability,booking-requests,openapi.json}`, plus `/llms.txt`. Both doors
+share `src/lib/assistant/door.ts`. It runs on the public anon key and can reach only two database functions,
+`assistant_rules()` and `assistant_quote()` (migration 32), which return rate-card prices and policies and no
+customer, hub, distance or payout data. Nothing is written: the link (`/customer/book/assist/<code>`) opens
+`BookWizard` prefilled, and the customer adds the address and pays the deposit through the normal checkout.
+Per-caller limits use `take_rate_hit` when the service key is set. Details: `docs/assistants/booking-door.md`.
+
 ## 3. Core Data Model & State Machines
 
 ### Database Tables

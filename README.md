@@ -25,6 +25,12 @@ Enter as **Cleaning Crew** in another browser profile or device. Accept Sam’s 
 
 All accounts and test payments are shared demo data. Sample photos are included for every room type. Uploaded photos have public links. Arrival windows use Michigan local time.
 
+## AI assistants
+
+Customers' AI assistants can price a clean, see open times and make a booking link through `/api/mcp` (MCP)
+or `/api/assistant/v1/` (JSON, see `openapi.json`); `/llms.txt` explains it. The customer still books and pays
+the deposit in the app. See [docs/assistants/booking-door.md](docs/assistants/booking-door.md).
+
 ## Releases
 
 Every version is listed in [CHANGELOG.md](CHANGELOG.md). Changes made to the live site (migrations,
@@ -39,6 +45,7 @@ results are in [docs/qa/](docs/qa/).
 - `npm run lint` checks the codebase.
 - `npm run build` type-checks and builds the production app.
 - `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/booking-workflow.sql` tests checkout retries, quote changes, walkthroughs, plan activation, refunds and reset isolation on a migrated disposable database. The test rolls back its changes.
+- `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/assistant-door.sql` checks the AI assistant door's database functions (1.10.0): anyone can call them, they return no addresses or payouts, and their prices match the booking screen's. It rolls back.
 - `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/overview-totals.sql` checks that the owner overview's running totals (1.9.1) match a full recount after adding, changing, moving and deleting cleans and payments and switching a clean's payments mode. It rolls back too.
 
 Apply all three November 28 migrations before deploying the v0.3 frontend. They add confirmed booking and cancellation, version-checked rate changes, and the first-time customer account. Publish the frontend immediately after the migrations. Users with an older tab open must refresh before booking, cancelling, or saving rates.

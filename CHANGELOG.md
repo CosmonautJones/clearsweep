@@ -8,6 +8,30 @@ What has actually been run against the live site (migrations applied, deploys, s
 separately in [docs/ops/live-log.md](docs/ops/live-log.md). Test results for each review are in
 [docs/qa/](docs/qa/).
 
+## 1.10.0 — 2026-12-13
+
+**Database change:** `supabase/migrations/20261213000032_assistant_door.sql`. Deploy and migration can go in either
+order: until the migration is applied, the new assistant door answers "isn't switched on yet" (503) and nothing
+else changes. Tests: `tests/assistant-door.sql` (database, rolls back) and the new tests in `src/lib/assistant/`
+and `src/app/api/mcp/route.test.ts`. On the demo database (Dec 13, run and rolled back) the migration applied
+cleanly and every check in `tests/assistant-door.sql` passed; nothing was left behind.
+
+- **Customers' AI assistants can set up a clean.** A new public booking door lets an assistant price a first
+  clean, list open arrival windows and make a booking link, as a remote MCP server (`/api/mcp`) and as a JSON
+  API (`/api/assistant/v1/`, described in `openapi.json`), with a plain guide at `/llms.txt`. It can't book,
+  hold a time or take money: the link opens the booking screen with the home and time filled in, and the
+  customer checks it, adds the address and pays the deposit themselves. See
+  [docs/assistants/booking-door.md](docs/assistants/booking-door.md).
+- **New customers still start with the Baseline Deep Clean.** A maintenance request is priced as the baseline
+  first, and the booking screen keeps its usual rules for who can book what.
+- **No customer data goes out.** Two new database functions, `assistant_rules()` and `assistant_quote()`, give
+  the price lines, total, deposit and policies from the rate card and nothing else (no addresses, hubs,
+  distances or payouts). The travel fee is added in the app once the customer enters the address.
+- **Limits on the public door:** 30 requests a minute, 600 a day and 40 booking links a day per caller, plus a
+  site-wide daily cap (`ASSISTANT_DAILY_CAP`). Unknown fields are refused.
+- **Booking screen:** a link from an assistant opens at `/customer/book/assist/<code>`, keeps its own draft,
+  and shows "Your AI assistant filled this in" until the customer moves on.
+
 ## 1.9.1 — 2026-12-08
 
 **Database change:** `supabase/migrations/20261209000031_overview_totals.sql`. Deploy and migration can go in

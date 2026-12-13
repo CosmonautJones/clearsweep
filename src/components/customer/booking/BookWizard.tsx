@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, BellRing, CalendarCheck, Info } from "lucide-react";
+import { ArrowRight, BellRing, Bot, CalendarCheck, Info } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Button, Card, ErrorNote, PageLoader } from "@/components/ui";
 import { SimulatedCheckout, type CheckoutLine } from "@/components/checkout/SimulatedCheckout";
@@ -41,6 +41,7 @@ import { dayFromKey } from "@/lib/monthGrid";
 import { TimeEstimateStep } from "./TimeEstimateStep";
 import { draftPrefix, readDraft, saveDraft, type BookingDraft } from "./draft";
 import { useQuote, type QuoteInput } from "./useQuote";
+import { dayKeyOf, type AssistPrefill } from "@/lib/assistant/link";
 import { starterRooms } from "../rooms";
 
 type StepId = "home" | "plan" | "rooms" | "time";
@@ -54,7 +55,18 @@ const STEP_LABEL: Record<StepId, string> = { home: "Your home", plan: "Plan", ro
 const BOOKING_TYPES: BookingType[] = ["baseline_deep", "one_time", "subscription_maintenance", "credit_deep"];
 const PLAN_IDS: PlanId[] = ["essential", "plus", "premium"];
 
-export function BookWizard() {
+/**
+ * 1.10.0: what a booking link from a customer's AI assistant asks for, in the wizard's own terms.
+ * A first clean (deep or move-out) is the Baseline Deep Clean for a new customer and a one-time clean
+ * for a returning one; maintenance needs a plan (the usual notice explains when it isn't open).
+ */
+function assistBookingType(a: AssistPrefill, hasBaseline: boolean): BookingType {
+  if (a.service === "maintenance") return "subscription_maintenance";
+  return hasBaseline ? "one_time" : "baseline_deep";
+}
+const ASSIST_TIER: Record<AssistPrefill["service"], ServiceTier> = { deep: "deep", move_out: "move_out", maintenance: "standard" };
+
+export function BookWizard({ assist = null, assistCode = "" }: { assist?: AssistPrefill | null; assistCode?: string } = {}) {
   const { profile, session, refreshProfile } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -78,9 +90,10 @@ export function BookWizard() {
     return out;
   }, [hasBaseline, planActive, credits]);
 
-  const requested = params.get("type") as BookingType | null;
+  const requested = (assist ? assistBookingType(assist, hasBaseline) : params.get("type")) as BookingType | null;
   // AppShell mounts the wizard after the authenticated customer and profile are available.
-  const draftKey = `${draftPrefix}${session?.user.id}:${ownParams}`;
+  // An assistant's link keeps its own draft, apart from the plain booking screen's.
+  const draftKey = `${draftPrefix}${session?.user.id}:${assist ? `assist/${assistCode}:` : ""}${ownParams}`;
   const [stored] = useState(() => readDraft(draftKey));
   const [saved] = useState(() => stored && available.includes(stored.type) ? stored : null);
   const [recovering, setRecovering] = useState(!!stored?.request);
@@ -104,7 +117,7 @@ export function BookWizard() {
   }, [requested, available, hasBaseline, planActive]);
 
   const [tier, setTier] = useState<ServiceTier>(() => {
-    const t = params.get("tier") as ServiceTier | null;
+    const t = (assist ? ASSIST_TIER[assist.service] : params.get("tier")) as ServiceTier | null;
     const allowed = tiersFor(bookingType);
     return saved && allowed.includes(saved.tier) ? saved.tier : t && allowed.includes(t) ? t : allowed[0];
   });
@@ -123,6 +136,8 @@ export function BookWizard() {
     bathrooms: profile?.home_bathrooms != null ? num(profile.home_bathrooms) : 1,
     flooring: (profile?.home_flooring ?? []) as Flooring[],
     condition: "moderate" as Condition,
+    // What the assistant said about the home (never the address: the customer adds or confirms that).
+    ...(assist ? { ...assist.home, flooring: [...assist.home.flooring] as Flooring[] } : {}),
   }));
   const [rooms, setRooms] = useState<RoomForm[]>(saved?.rooms ?? []);
   const [layoutNotes, setLayoutNotes] = useState(saved?.notes ?? profile?.default_layout_notes ?? "");
@@ -139,6 +154,12 @@ export function BookWizard() {
       if (restored && slot && windowAvailable(restored, slot)) return { day: restored, win: slot.key };
       // An expired date must be chosen again before checkout.
       return { day: null, win: null };
+    }
+    // The time the assistant asked for, when it can still be booked; otherwise the usual default.
+    if (assist?.slot) {
+      const asked = dayFromKey(dayKeyOf(assist.slot.date));
+      const slot = TIME_WINDOWS.find(w => w.key === assist.slot?.window);
+      if (asked && slot && windowAvailable(asked, slot)) return { day: asked, win: slot.key as WindowKey };
     }
     const later = new Date(Date.now() + 24 * 3_600_000);
     for (const d of days) {
@@ -682,6 +703,20 @@ export function BookWizard() {
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
                 <b>{BEING_SET_UP}.</b> You can look at prices, but booking isn&apos;t open yet.
+              </span>
+            </span>
+          </Notice>
+        </div>
+      )}
+
+      {assist && stepIdx === 0 && (
+        <div className="mb-4">
+          <Notice>
+            <span className="flex items-start gap-1.5">
+              <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                <b>Your AI assistant filled this in.</b> Check each detail and add your address. Nothing is booked until you pay
+                the deposit yourself.
               </span>
             </span>
           </Notice>
